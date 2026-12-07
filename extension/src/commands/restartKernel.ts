@@ -1,4 +1,3 @@
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Effect, Option } from "effect";
 
 import * as Mirror from "../binding/Mirror.ts";
@@ -26,7 +25,7 @@ const handler = Effect.fn("command.restartKernel")(function* (
     return;
   }
   yield* client.Notebook.restart({
-    params: { notebookId: Schemas.NotebookId.make(notebookId.value) },
+    params: { notebookId: notebookId.value },
     headers: { idempotencyKey: crypto.randomUUID() },
   }).pipe(
     Effect.catchTag("NoRuntimeProblem", () =>

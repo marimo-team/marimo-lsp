@@ -86,7 +86,7 @@ const program = Effect.gen(function* () {
     executable: python,
     working_directory: state,
   });
-  const params = { notebookId: Schemas.NotebookId.make(notebookId) };
+  const params = { notebookId };
 
   const catalog = yield* Effect.promise(async () => {
     const response = await fetch(`${server.url}/events`, {
@@ -122,6 +122,12 @@ const program = Effect.gen(function* () {
     Effect.timeout("60 seconds"),
     Effect.forkChild,
   );
+
+  // The host's problems reach the client as the endpoint's errors.
+  const refused = yield* Effect.flip(
+    client.Notebook.restart({ params, headers: key() }),
+  );
+  NodeAssert.equal(refused._tag, "NoRuntimeProblem");
 
   const started = yield* client.Notebook.start({
     params,

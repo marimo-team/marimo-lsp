@@ -67,13 +67,12 @@ const item = (mime: string, data: string): Item | undefined => {
 const media = ({ mimetype, data }: Media): ReadonlyArray<Item> => {
   if (mimetype === MARIMO_ERROR) return [];
   if (mimetype === MIMEBUNDLE) {
-    let bundle: unknown;
+    let bundle: Readonly<Record<string, unknown>>;
     try {
       bundle = JSON.parse(data);
     } catch {
       return [];
     }
-    if (typeof bundle !== "object" || bundle === null) return [];
     return Object.entries(bundle).flatMap(([mime, value]) => {
       const text = typeof value === "string" ? value : JSON.stringify(value);
       const found = item(mime, text);

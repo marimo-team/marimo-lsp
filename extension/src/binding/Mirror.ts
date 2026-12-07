@@ -38,9 +38,11 @@ import { cellMetadata, notebookMetadata } from "./Serializer.ts";
 export interface Interface {
   /** The open marimo notebooks, by the host's notebook id. */
   readonly notebooks: SubscriptionRef.SubscriptionRef<
-    ReadonlyMap<string, vscode.NotebookDocument>
+    ReadonlyMap<Bridge.NotebookId, vscode.NotebookDocument>
   >;
-  readonly idOf: (document: vscode.NotebookDocument) => Option.Option<string>;
+  readonly idOf: (
+    document: vscode.NotebookDocument,
+  ) => Option.Option<Bridge.NotebookId>;
   /** The host's id of each cell, in order. */
   readonly cellIds: (
     document: vscode.NotebookDocument,
@@ -82,9 +84,9 @@ export const layer = Layer.effect(
     const { LanguageId } = yield* Constants.Service;
 
     const notebooks = yield* SubscriptionRef.make<
-      ReadonlyMap<string, vscode.NotebookDocument>
+      ReadonlyMap<Bridge.NotebookId, vscode.NotebookDocument>
     >(new Map());
-    const ids = new WeakMap<vscode.NotebookDocument, string>();
+    const ids = new WeakMap<vscode.NotebookDocument, Bridge.NotebookId>();
     const minted = new WeakMap<vscode.NotebookCell, string>();
     // Notebooks whose change events belong to an edit the host asked for.
     const applying = new Set<vscode.NotebookDocument>();
@@ -164,7 +166,8 @@ export const layer = Layer.effect(
       yield* bridge.close(id);
     });
 
-    const changed = Effect.fn("Mirror.changed")(function* (
+    /** Sends the document's state, unless it is mid-way through a host edit. */
+    const sync = Effect.fn("Mirror.sync")(function* (
       document: vscode.NotebookDocument,
     ) {
       const id = ids.get(document);
@@ -279,7 +282,7 @@ export const layer = Layer.effect(
       return edit;
     };
 
-    const documentOf = (notebookId: string) =>
+    const documentOf = (notebookId: Bridge.NotebookId) =>
       Effect.map(SubscriptionRef.get(notebooks), (map) =>
         Option.fromNullishOr(map.get(notebookId)),
       );
@@ -324,7 +327,7 @@ export const layer = Layer.effect(
     );
     yield* code.workspace.notebookDocumentChanges.pipe(
       Stream.filter(mirrored),
-      Stream.runForEach((event) => changed(event.notebook)),
+      Stream.runForEach((event) => sync(event.notebook)),
       Effect.forkScoped,
     );
     yield* code.workspace.notebookDocumentSaved.pipe(
@@ -349,13 +352,6 @@ export const layer = Layer.effect(
       ),
       Effect.forkScoped,
     );
-
-    const sync = Effect.fn("Mirror.sync")(function* (
-      document: vscode.NotebookDocument,
-    ) {
-      const id = ids.get(document);
-      if (id !== undefined) yield* bridge.replace(id, contentsOf(document));
-    });
 
     return Service.of({ notebooks, idOf, cellIds, sync });
   }),

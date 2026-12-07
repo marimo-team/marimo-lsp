@@ -22,7 +22,6 @@
  * A notebook with no selected controller is not drawn until one is chosen.
  * After a reconnect the stream starts again from a snapshot.
  */
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import {
   Effect,
   FiberMap,
@@ -33,6 +32,7 @@ import {
 } from "effect";
 import type * as vscode from "vscode";
 
+import type * as Bridge from "../host/Bridge.ts";
 import * as Client from "../host/Client.ts";
 import * as VsCode from "../platform/VsCode.ts";
 import * as Controllers from "./Controllers.ts";
@@ -163,14 +163,6 @@ export const layer = Layer.effectDiscard(
           ]),
         );
         const state = view.execution.state;
-        const success =
-          state.status === "completed"
-            ? state.outcome.kind === "succeeded"
-              ? true
-              : state.outcome.kind === "failed"
-                ? false
-                : undefined
-            : undefined;
 
         if (entry.ended) {
           if (entry.drawn === fingerprint) continue;
@@ -206,6 +198,9 @@ export const layer = Layer.effectDiscard(
           entry.drawn = fingerprint;
         }
         if (state.status === "completed") {
+          const { kind } = state.outcome;
+          const success =
+            kind === "succeeded" ? true : kind === "failed" ? false : undefined;
           handle.end(success, timeOf(state.completed_at));
           entry.ended = true;
         }
@@ -214,13 +209,13 @@ export const layer = Layer.effectDiscard(
 
     /** Follows one notebook's stream until it ends. */
     const follow = Effect.fn("Executions.follow")(function* (
-      notebookId: string,
+      notebookId: Bridge.NotebookId,
       document: vscode.NotebookDocument,
       drawn: Map<string, Drawn>,
     ) {
       let model = NotebookState.empty;
       const events = yield* client.Notebook.events({
-        params: { notebookId: Schemas.NotebookId.make(notebookId) },
+        params: { notebookId },
         query: {},
         headers: { attachmentKind: "editor", attachmentName: "VS Code" },
       });
@@ -242,7 +237,7 @@ export const layer = Layer.effectDiscard(
 
     /** Follows a notebook for as long as it is open, reconnecting as needed. */
     const followed = (
-      notebookId: string,
+      notebookId: Bridge.NotebookId,
       document: vscode.NotebookDocument,
     ) => {
       const drawn = new Map<string, Drawn>();
@@ -256,7 +251,7 @@ export const layer = Layer.effectDiscard(
       );
     };
 
-    const fibers = yield* FiberMap.make<string>();
+    const fibers = yield* FiberMap.make<Bridge.NotebookId>();
     yield* SubscriptionRef.changes(mirror.notebooks).pipe(
       Stream.runForEach((notebooks) =>
         Effect.gen(function* () {

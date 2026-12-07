@@ -50,18 +50,9 @@ export class Service extends Context.Service<Service, Interface>()(
 /** A new request, which the host must not mistake for a retry. */
 const key = () => ({ idempotencyKey: crypto.randomUUID() });
 
-/** A failure's text: a problem's detail, or an error's message. */
-const describe = (failure: unknown) => {
-  if (typeof failure === "object" && failure !== null) {
-    if ("detail" in failure && typeof failure.detail === "string") {
-      return failure.detail;
-    }
-    if ("message" in failure && typeof failure.message === "string") {
-      return failure.message;
-    }
-  }
-  return String(failure);
-};
+/** A failure's text. A problem's message is its detail. */
+const describe = (failure: unknown) =>
+  failure instanceof Error ? failure.message : String(failure);
 
 export const layer = Layer.effect(
   Service,
@@ -79,11 +70,13 @@ export const layer = Layer.effect(
     const chosen = new WeakMap<vscode.NotebookDocument, Controller>();
     const controllers = new Map<string, Controller>();
 
-    const environment = Effect.fn("Controllers.environment")(function* (
-      notebookId: string,
+    const execute = Effect.fn("Controllers.execute")(function* (
+      cells: ReadonlyArray<vscode.NotebookCell>,
       document: vscode.NotebookDocument,
       env: py.Environment,
     ) {
+      const notebookId = Option.getOrUndefined(mirror.idOf(document));
+      if (notebookId === undefined) return;
       const valid = yield* validator.validate(env);
       const root = yield* resolveNotebookFileRoot({
         configuredValue: yield* config.notebookFileRoot(document.uri),
@@ -94,18 +87,8 @@ export const layer = Layer.effect(
         executable: valid.executable,
         working_directory: root.path,
       });
-    });
-
-    const execute = Effect.fn("Controllers.execute")(function* (
-      cells: ReadonlyArray<vscode.NotebookCell>,
-      document: vscode.NotebookDocument,
-      env: py.Environment,
-    ) {
-      const notebookId = Option.getOrUndefined(mirror.idOf(document));
-      if (notebookId === undefined) return;
-      yield* environment(notebookId, document, env);
       yield* mirror.sync(document);
-      const params = { notebookId: Schemas.NotebookId.make(notebookId) };
+      const params = { notebookId };
       const started = yield* client.Notebook.start({
         params,
         headers: key(),
@@ -132,7 +115,7 @@ export const layer = Layer.effect(
       const notebookId = Option.getOrUndefined(mirror.idOf(document));
       if (notebookId === undefined) return;
       yield* client.Notebook.interrupt({
-        params: { notebookId: Schemas.NotebookId.make(notebookId) },
+        params: { notebookId },
         headers: key(),
       });
     });
@@ -143,7 +126,7 @@ export const layer = Layer.effect(
       const notebookId = Option.getOrUndefined(mirror.idOf(document));
       if (notebookId === undefined) return;
       yield* client.Notebook.stop({
-        params: { notebookId: Schemas.NotebookId.make(notebookId) },
+        params: { notebookId },
         headers: key(),
       }).pipe(Effect.ignore);
     });

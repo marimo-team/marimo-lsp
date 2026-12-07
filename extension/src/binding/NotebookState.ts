@@ -7,23 +7,20 @@
  * The extension keeps no execution state besides this fold, and `reset`
  * drops it.
  *
- * The model holds what VS Code shows of execution: the runtime, each
- * execution, and what executions produced. The document is VS Code's own,
- * so cells and the document are not held here; neither are runs, inputs,
- * variables, or attachments, which nothing in VS Code shows yet.
+ * The model holds what VS Code shows of execution: each execution, and
+ * what executions produced. The document is VS Code's own,
+ * so cells and the document are not held here; neither are the runtime,
+ * runs, inputs, variables, or attachments, which nothing here shows yet.
  */
 import type * as Notebook from "@marimo-team/host-protocol/Notebook";
 import type * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Data } from "effect";
 
-type Runtime = typeof Schemas.Runtime.Type;
 type Execution = typeof Schemas.Execution.Type;
 type Output = typeof Schemas.Output.Type;
 type Console = typeof Schemas.Console.Type;
 
 export type Message = Data.TaggedEnum<{
-  ReceivedRuntime: { readonly runtime: Runtime };
-  ReceivedRuntimeRemoved: { readonly id: string };
   ReceivedExecution: { readonly execution: Execution };
   ReceivedExecutionRemoved: { readonly id: string };
   ReceivedOutput: { readonly output: Output };
@@ -37,7 +34,6 @@ export const Message = Data.taggedEnum<Message>();
 export interface Model {
   /** Whether the stream has caught up with the host. */
   readonly synced: boolean;
-  readonly runtime: Runtime | null;
   readonly executions: ReadonlyMap<string, Execution>;
   /** Each execution's output, by execution id. */
   readonly outputs: ReadonlyMap<string, Output>;
@@ -46,7 +42,6 @@ export interface Model {
 
 export const empty: Model = {
   synced: false,
-  runtime: null,
   executions: new Map(),
   outputs: new Map(),
   consoles: new Map(),
@@ -65,10 +60,6 @@ const remove = <V>(map: ReadonlyMap<string, V>, key: string) => {
 /** The message an event carries, if this model holds what it describes. */
 export const messageOf = (event: Notebook.StreamEvent): Message | undefined => {
   switch (event.event) {
-    case "runtime":
-      return Message.ReceivedRuntime({ runtime: event.data.runtime });
-    case "runtime.removed":
-      return Message.ReceivedRuntimeRemoved({ id: event.data.id });
     case "execution":
       return Message.ReceivedExecution({ execution: event.data.execution });
     case "execution.removed":
@@ -90,9 +81,6 @@ export const messageOf = (event: Notebook.StreamEvent): Message | undefined => {
 
 export const update = (model: Model, message: Message): Model =>
   Message.$match(message, {
-    ReceivedRuntime: ({ runtime }) => ({ ...model, runtime }),
-    ReceivedRuntimeRemoved: ({ id }) =>
-      model.runtime?.id === id ? { ...model, runtime: null } : model,
     ReceivedExecution: ({ execution }) => ({
       ...model,
       executions: set(model.executions, execution.id, execution),

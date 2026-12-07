@@ -14,11 +14,6 @@ const fold = (...messages: ReadonlyArray<Message>): Model =>
   messages.reduce(update, empty);
 
 Vitest.describe("NotebookState", () => {
-  Vitest.it("is synced once the stream is ready", () => {
-    Vitest.expect(fold().synced).toBe(false);
-    Vitest.expect(fold(M.ReceivedReady()).synced).toBe(true);
-  });
-
   Vitest.it("shows each cell's latest execution with what it produced", () => {
     const model = fold(
       M.ReceivedExecution({ execution: execution("e1", "a") }),
@@ -55,14 +50,5 @@ Vitest.describe("NotebookState", () => {
     Vitest.expect(model.executions.size).toBe(0);
     Vitest.expect(model.outputs.size).toBe(0);
     Vitest.expect(model.consoles.size).toBe(0);
-  });
-
-  Vitest.it("drops everything on reset", () => {
-    const model = fold(
-      M.ReceivedReady(),
-      M.ReceivedExecution({ execution: execution("e1", "a") }),
-      M.ReceivedReset(),
-    );
-    Vitest.expect(model).toBe(empty);
   });
 });

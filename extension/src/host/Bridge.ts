@@ -22,6 +22,7 @@ import * as NodeFs from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
+import type * as Schemas from "@marimo-team/host-protocol/Schemas";
 import {
   Context,
   Data,
@@ -29,7 +30,6 @@ import {
   Effect,
   Layer,
   Queue,
-  Schema,
   Scope,
   Stream,
 } from "effect";
@@ -37,28 +37,27 @@ import type { loadPyodide as LoadPyodide } from "pyodide";
 
 import { Processes } from "../wasm/Processes.ts";
 
+/** A notebook's id. The host mints it when a document opens. */
+export type NotebookId = typeof Schemas.NotebookId.Type;
+
 /** A cell as the host mirror and the codec exchange it. */
-export const Cell = Schema.Struct({
-  id: Schema.String,
-  code: Schema.String,
-  name: Schema.String,
-  config: Schema.Record(Schema.String, Schema.Unknown),
-});
-export type Cell = typeof Cell.Type;
+export interface Cell {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+  readonly config: Readonly<Record<string, unknown>>;
+}
 
 /** A notebook's cells and app config, as VS Code holds them. */
-export const Contents = Schema.Struct({
-  cells: Schema.Array(Cell),
-  app_config: Schema.Record(Schema.String, Schema.Unknown),
-});
-export type Contents = typeof Contents.Type;
+export interface Contents {
+  readonly cells: ReadonlyArray<Cell>;
+  readonly app_config: Readonly<Record<string, unknown>>;
+}
 
 /** A notebook file, as marimo's parser reads it. */
-export const File = Schema.Struct({
-  ...Contents.fields,
-  header: Schema.NullOr(Schema.String),
-});
-export type File = typeof File.Type;
+export interface File extends Contents {
+  readonly header: string | null;
+}
 
 /** Where `runtime.start` runs a notebook's kernel. */
 export interface Environment {
@@ -76,14 +75,14 @@ export interface Reply {
 export type DocumentRequest = Data.TaggedEnum<{
   /** Make the document hold `contents`, as a remote `notebook.edit` asks. */
   ApplyEdit: {
-    readonly notebookId: string;
+    readonly notebookId: NotebookId;
     readonly contents: Contents;
     readonly requestId: string;
     readonly reply: Deferred.Deferred<boolean>;
   };
   /** Save the document, as a remote `notebook.save` asks. */
   Save: {
-    readonly notebookId: string;
+    readonly notebookId: NotebookId;
     readonly reply: Deferred.Deferred<boolean>;
   };
 }>;
@@ -95,7 +94,7 @@ export class CodecError extends Data.TaggedError("Bridge.CodecError")<{
 }> {}
 
 export interface SubscribeOptions {
-  readonly notebookId?: string | undefined;
+  readonly notebookId?: NotebookId | undefined;
   readonly cursor?: string | undefined;
   readonly kinds?: string | undefined;
   readonly runId?: string | undefined;
@@ -127,19 +126,19 @@ export interface Interface {
     readonly path: string | null;
     readonly name: string;
     readonly contents: Contents;
-  }) => Effect.Effect<string>;
+  }) => Effect.Effect<NotebookId>;
   /** Mirrors the document's whole state into the host. */
   readonly replace: (
-    notebookId: string,
+    notebookId: NotebookId,
     contents: Contents,
     requestId?: string,
   ) => Effect.Effect<void>;
-  readonly markSaved: (notebookId: string) => Effect.Effect<void>;
+  readonly markSaved: (notebookId: NotebookId) => Effect.Effect<void>;
   readonly setEnvironment: (
-    notebookId: string,
+    notebookId: NotebookId,
     environment: Environment,
   ) => Effect.Effect<void>;
-  readonly close: (notebookId: string) => Effect.Effect<void>;
+  readonly close: (notebookId: NotebookId) => Effect.Effect<void>;
   readonly decode: (
     source: string,
     filename: string,
@@ -159,7 +158,7 @@ interface PyBridge {
   readonly call: (raw: string) => Promise<string>;
   readonly subscribe: (
     subscriptionId: string,
-    notebookId: string | undefined,
+    notebookId: NotebookId | undefined,
     cursor: string | undefined,
     kinds: string | undefined,
     runId: string | undefined,
@@ -167,15 +166,15 @@ interface PyBridge {
     attachment: string | undefined,
   ) => Promise<string>;
   readonly unsubscribe: (subscriptionId: string) => void;
-  readonly open_notebook: (raw: string) => Promise<string>;
+  readonly open_notebook: (raw: string) => Promise<NotebookId>;
   readonly replace: (
-    notebookId: string,
+    notebookId: NotebookId,
     raw: string,
     requestId: string | undefined,
   ) => void;
-  readonly mark_saved: (notebookId: string) => void;
-  readonly set_environment: (notebookId: string, raw: string) => void;
-  readonly close_notebook: (notebookId: string) => void;
+  readonly mark_saved: (notebookId: NotebookId) => void;
+  readonly set_environment: (notebookId: NotebookId, raw: string) => void;
+  readonly close_notebook: (notebookId: NotebookId) => void;
   readonly handle_kernel_bytes: (processId: string, chunk: Uint8Array) => void;
   readonly handle_kernel_exit: (
     processId: string,
@@ -207,10 +206,8 @@ function takeBytes(value: Uint8Array | BytesProxy): Uint8Array {
   if (value instanceof Uint8Array) return value;
   const converted = value.toJs();
   value.destroy();
-  if (!(converted instanceof Uint8Array)) {
-    throw new TypeError("Python bytes did not convert to Uint8Array");
-  }
-  return converted;
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Python bytes convert to one
+  return converted as Uint8Array;
 }
 
 const WASM_DIR = NodePath.join(__dirname, "..", "bundled", "wasm");
@@ -239,13 +236,6 @@ shutil.unpack_archive("/marimo-lsp-site-packages.zip", sysconfig.get_path("purel
   const module: PyModule = pyodide.pyimport("marimo_lsp.wasm");
   return module;
 });
-
-const decodeReply = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({ status: Schema.Number, body: Schema.Unknown }),
-  ),
-);
-const decodeFile = Schema.decodeUnknownSync(Schema.fromJsonString(File));
 
 /**
  * Starts the host when the layer is built, and stops every kernel and stream
@@ -298,19 +288,19 @@ export const layer = Layer.effect(
           },
           {
             apply_edit: (
-              notebookId: string,
+              notebookId: NotebookId,
               raw: string,
               requestId: string,
             ): Promise<boolean> =>
               ask((reply) =>
                 DocumentRequest.ApplyEdit({
                   notebookId,
-                  contents: decodeContents(raw),
+                  contents: JSON.parse(raw),
                   requestId,
                   reply,
                 }),
               ),
-            save: (notebookId: string): Promise<boolean> =>
+            save: (notebookId: NotebookId): Promise<boolean> =>
               ask((reply) => DocumentRequest.Save({ notebookId, reply })),
           },
           "VS Code",
@@ -334,7 +324,7 @@ export const layer = Layer.effect(
       const raw = yield* Effect.promise(() =>
         created.call(JSON.stringify(request)),
       );
-      return decodeReply(raw);
+      return JSON.parse(raw);
     });
 
     let subscriptions = 0;
@@ -357,7 +347,7 @@ export const layer = Layer.effect(
           options.attachment ? JSON.stringify(options.attachment) : undefined,
         ),
       );
-      return { reply: decodeReply(raw), events: Stream.fromQueue(events) };
+      return { reply: JSON.parse(raw), events: Stream.fromQueue(events) };
     });
 
     const open = Effect.fn("Bridge.open")(function* (options: {
@@ -371,7 +361,7 @@ export const layer = Layer.effect(
     });
 
     const replace = Effect.fn("Bridge.replace")(function* (
-      notebookId: string,
+      notebookId: NotebookId,
       contents: Contents,
       requestId?: string,
     ) {
@@ -381,13 +371,13 @@ export const layer = Layer.effect(
     });
 
     const markSaved = Effect.fn("Bridge.markSaved")(function* (
-      notebookId: string,
+      notebookId: NotebookId,
     ) {
       yield* Effect.sync(() => created.mark_saved(notebookId));
     });
 
     const setEnvironment = Effect.fn("Bridge.setEnvironment")(function* (
-      notebookId: string,
+      notebookId: NotebookId,
       environment: Environment,
     ) {
       yield* Effect.sync(() =>
@@ -395,7 +385,7 @@ export const layer = Layer.effect(
       );
     });
 
-    const close = Effect.fn("Bridge.close")(function* (notebookId: string) {
+    const close = Effect.fn("Bridge.close")(function* (notebookId: NotebookId) {
       yield* Effect.sync(() => created.close_notebook(notebookId));
     });
 
@@ -404,7 +394,7 @@ export const layer = Layer.effect(
       filename: string,
     ) {
       return yield* Effect.try({
-        try: () => decodeFile(module.decode(source, filename)),
+        try: () => JSON.parse(module.decode(source, filename)),
         catch: (cause) => new CodecError({ filename, cause }),
       });
     });
@@ -432,8 +422,4 @@ export const layer = Layer.effect(
       documentRequests: requests,
     });
   }),
-);
-
-const decodeContents = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Contents),
 );
