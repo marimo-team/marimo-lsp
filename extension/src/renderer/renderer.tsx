@@ -1,4 +1,14 @@
 /// <reference lib="dom" />
+/**
+ * Renders marimo outputs inside VS Code's output webviews.
+ *
+ * The host slice draws outputs as plain mime items, so this renderer is idle
+ * until interactive outputs come back. When they do, its messages should be an
+ * Effect `RpcGroup` shared by the renderer and the extension, with the
+ * renderer messaging API as the transport. That would replace the
+ * `NotificationOf` and `RendererCommandMap` type machinery in `../types.ts`,
+ * which still describes the kernel's old notification shapes.
+ */
 
 import "./styles.css";
 import { flushSync } from "react-dom";

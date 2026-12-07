@@ -1,70 +1,40 @@
+import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Effect, Option } from "effect";
 
+import * as Mirror from "../binding/Mirror.ts";
 import { defineCommand } from "../commands.ts";
-import * as NotebookRuntime from "../kernel/NotebookRuntime.ts";
-import { showErrorAndPromptLogs } from "../lib/showErrorAndPromptLogs.ts";
-import * as LiveSessions from "../panel/sessions/LiveSessions.ts";
+import * as Client from "../host/Client.ts";
 import * as VsCode from "../platform/VsCode.ts";
 import type { NotebookTarget } from "./Invocation.ts";
 import { MarimoCommands } from "./MarimoCommands.ts";
 
+/** Asks the host to restart the notebook's runtime, as any client would. */
 const handler = Effect.fn("command.restartKernel")(function* (
   target: Option.Option<NotebookTarget>,
 ) {
   const code = yield* VsCode.Service;
-  const sessions = yield* LiveSessions.Service;
-  const runtime = yield* NotebookRuntime.Service;
+  const mirror = yield* Mirror.Service;
+  const client = yield* Client.Service;
 
-  if (Option.isNone(target)) {
-    yield* code.window.showInformationMessage(
-      "No notebook editor is currently open",
-    );
-    return;
-  }
-
-  const { document: notebook } = target.value;
-
-  if (Option.isNone(yield* sessions.find(notebook.id))) {
-    yield* code.window.showInformationMessage(
-      "This notebook does not have a live kernel",
-    );
-    return;
-  }
-
-  const restarted = yield* code.window.withProgress(
-    {
-      location: code.ProgressLocation.Window,
-      title: "Restarting kernel",
-      cancellable: false,
-    },
-    Effect.fn(function* (progress) {
-      progress.report({ message: "Restarting session..." });
-
-      const handle = yield* runtime.forNotebook(notebook.id);
-      const succeeded = yield* handle.restart.pipe(
-        Effect.as(true),
-        Effect.catchCause(
-          Effect.fn(function* (cause) {
-            yield* Effect.logError("Failed to restart kernel").pipe(
-              Effect.annotateLogs({ cause }),
-            );
-            yield* showErrorAndPromptLogs("Failed to restart kernel.");
-            return false;
-          }),
-        ),
-      );
-
-      if (!succeeded) return false;
-
-      progress.report({ message: "Kernel restarted." });
-      yield* Effect.sleep("500 millis");
-      return true;
-    }),
+  const notebookId = Option.flatMap(target, ({ document }) =>
+    mirror.idOf(document),
   );
-
-  if (restarted) {
-    yield* code.window.showInformationMessage("Kernel restarted successfully");
+  if (Option.isNone(notebookId)) {
+    yield* code.window.showInformationMessage(
+      "No marimo notebook editor is currently open",
+    );
+    return;
   }
+  yield* client.Notebook.restart({
+    params: { notebookId: Schemas.NotebookId.make(notebookId.value) },
+    headers: { idempotencyKey: crypto.randomUUID() },
+  }).pipe(
+    Effect.catchTag("NoRuntimeProblem", () =>
+      code.window.showInformationMessage(
+        "This notebook does not have a running kernel",
+      ),
+    ),
+  );
 });
 
 export default defineCommand(MarimoCommands.restartKernel, handler);

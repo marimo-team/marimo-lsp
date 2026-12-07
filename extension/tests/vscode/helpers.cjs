@@ -212,8 +212,8 @@ function createTestContext() {
 /**
  * Binds the shared-venv Python controller to `notebook`, showing it in an
  * editor so VS Code picks up the kernel. The controller id is derived from
- * the Python executable path — see `PythonController.getId` in
- * `src/kernel/PythonController.ts`.
+ * the Python executable path — see `Controllers.create` in
+ * `src/binding/Controllers.ts`.
  *
  * @param {vscode.NotebookDocument} notebook
  */

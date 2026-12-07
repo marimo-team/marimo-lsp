@@ -1,6 +1,4 @@
-import { Context, Effect, Layer } from "effect";
-
-import * as Config from "../config/Config.ts";
+import { Context, Layer } from "effect";
 
 export interface Interface {
   readonly LanguageId: {
@@ -14,28 +12,16 @@ export class Service extends Context.Service<Service, Interface>()(
   "@marimo/Constants",
 ) {}
 
-export const layer = Layer.effect(
+/**
+ * Cells are plain `python` until the managed language servers return. They
+ * claimed `mo-python` so that other Python servers would not answer twice;
+ * without them, `python` lets the user's own Python extension answer.
+ */
+export const layer = Layer.succeed(
   Service,
-  Effect.gen(function* () {
-    const config = yield* Config.Service;
-    const useManagedLanguageFeatures =
-      yield* config.getManagedLanguageFeaturesEnabled;
-
-    const constants = {
-      LanguageId: {
-        Python: useManagedLanguageFeatures ? "mo-python" : "python",
-        Sql: "sql",
-        Markdown: "markdown",
-      } as const,
-    };
-
-    yield* Effect.logDebug(
-      "Managed Language Features: " +
-        (useManagedLanguageFeatures ? "Enabled" : "Disabled"),
-    ).pipe(Effect.annotateLogs({ constants }));
-
-    return Service.of(constants);
+  Service.of({
+    LanguageId: { Python: "python", Sql: "sql", Markdown: "markdown" },
   }),
 );
 
-export const defaultLayer = layer.pipe(Layer.provide(Config.layer));
+export const defaultLayer = layer;

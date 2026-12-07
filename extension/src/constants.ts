@@ -3,20 +3,8 @@
 // Generated from `extension/package.json` and `pyproject.toml` by `scripts.codegen`.
 // Regenerate with `just codegen`.
 import { Version } from "./lib/Version.ts";
-import type { CellId } from "./types.ts";
-
-export type MarimoView =
-  | "marimo-explorer-datasources"
-  | "marimo-explorer-packages"
-  | "marimo-explorer-sessions"
-  | "marimo-explorer-variables";
 
 export const NOTEBOOK_TYPE = "marimo-notebook";
-
-export const SETUP_CELL_NAME = "setup";
-
-// oxlint-disable-next-line typescript/no-unsafe-type-assertion
-export const SCRATCH_CELL_ID = "__scratch__" as CellId;
 
 export const LanguageId = {
   /**
@@ -34,11 +22,3 @@ export const LanguageId = {
 } as const;
 
 export const MINIMUM_MARIMO_KERNEL_VERSION = Version.make("0.26.0");
-
-export type MarimoContextKey =
-  | "marimo.config.runtime.auto_reload"
-  | "marimo.config.runtime.on_cell_change"
-  | "marimo.hasLiveSessions"
-  | "marimo.isPythonFileMarimoNotebook"
-  | "marimo.notebook.hasKernel"
-  | "marimo.notebook.hasStaleCells";

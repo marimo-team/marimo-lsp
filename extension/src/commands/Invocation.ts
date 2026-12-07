@@ -6,11 +6,8 @@ import {
   type CommandInvocation,
   VscodeUriSchema,
 } from "../commands.ts";
+import { NOTEBOOK_TYPE } from "../constants.ts";
 import * as VsCode from "../platform/VsCode.ts";
-import {
-  MarimoNotebookCell,
-  MarimoNotebookDocument,
-} from "../schemas/MarimoNotebookDocument.ts";
 
 type Concat<Left extends CommandArguments, Right extends CommandArguments> = [
   ...Left,
@@ -98,7 +95,7 @@ const NotebookToolbarContextShape = Schema.Union([
 export type NotebookToolbarContext = typeof NotebookToolbarContextShape.Type;
 
 export type NotebookTarget = {
-  readonly document: MarimoNotebookDocument;
+  readonly document: vscode.NotebookDocument;
   readonly editor: vscode.NotebookEditor;
 };
 
@@ -111,10 +108,18 @@ const NotebookCellContainerContext = Schema.Struct({
   from: Schema.Literal("cellContainer"),
 });
 
+/** The notebook, if it is one this extension serves. */
+const marimoNotebook = (
+  notebook: vscode.NotebookDocument,
+): Option.Option<vscode.NotebookDocument> =>
+  notebook.notebookType === NOTEBOOK_TYPE
+    ? Option.some(notebook)
+    : Option.none();
+
 const notebookFromEditor = (
   editor: vscode.NotebookEditor,
 ): Option.Option<NotebookTarget> =>
-  Option.map(MarimoNotebookDocument.tryFrom(editor.notebook), (document) => ({
+  Option.map(marimoNotebook(editor.notebook), (document) => ({
     document,
     editor,
   }));
@@ -150,9 +155,9 @@ const notebookFromCell = Effect.fn(function* (cell: vscode.NotebookCell) {
 const activeNotebookCell = Effect.gen(function* () {
   const code = yield* VsCode.Service;
   const editor = yield* code.window.getActiveNotebookEditor;
-  if (Option.isNone(editor)) return Option.none<MarimoNotebookCell>();
-  const notebook = MarimoNotebookDocument.tryFrom(editor.value.notebook);
-  if (Option.isNone(notebook)) return Option.none<MarimoNotebookCell>();
+  if (Option.isNone(editor)) return Option.none<vscode.NotebookCell>();
+  const notebook = marimoNotebook(editor.value.notebook);
+  if (Option.isNone(notebook)) return Option.none<vscode.NotebookCell>();
   return Option.fromNullishOr(
     notebook.value.getCells()[editor.value.selection.start],
   );
@@ -161,7 +166,7 @@ const activeNotebookCell = Effect.gen(function* () {
 const notebookCellFromTitle = Effect.fn(function* (value: unknown) {
   const cell = Schema.decodeUnknownOption(VscodeNotebookCellSchema)(value);
   if (Option.isSome(cell)) {
-    return Option.some(MarimoNotebookCell.from(cell.value));
+    return Option.some(cell.value);
   }
 
   // VS Code may pass this context marker instead of the cell when a notebook
@@ -185,7 +190,7 @@ const commandPalette = {
   ),
   notebookCell: makeAdapter<
     [],
-    [cell: Option.Option<MarimoNotebookCell>],
+    [cell: Option.Option<vscode.NotebookCell>],
     VsCode.Service
   >("commandPalette", true, 0, (args) =>
     Schema.decodeUnknownEffect(Schema.Tuple([]))(args).pipe(
@@ -234,7 +239,7 @@ const notebookCellTitle = {
   ),
   notebookCell: makeAdapter<
     [cell: vscode.NotebookCell],
-    [cell: Option.Option<MarimoNotebookCell>],
+    [cell: Option.Option<vscode.NotebookCell>],
     VsCode.Service
   >("notebookCellTitle", true, 1, (args) =>
     notebookCellFromTitle(args[0]).pipe(Effect.map((cell) => [cell])),
@@ -254,11 +259,11 @@ const notebookCellStatusBar = {
   ),
   notebookCell: makeAdapter<
     [cell: vscode.NotebookCell],
-    [cell: Option.Option<MarimoNotebookCell>],
+    [cell: Option.Option<vscode.NotebookCell>],
     never
   >("notebookCellStatusBar", false, 1, (args) =>
     Schema.decodeUnknownEffect(VscodeNotebookCellSchema)(args[0]).pipe(
-      Effect.map((cell) => [Option.some(MarimoNotebookCell.from(cell))]),
+      Effect.map((cell) => [Option.some(cell)]),
     ),
   ),
 } as const;

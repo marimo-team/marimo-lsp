@@ -690,19 +690,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     },
     commands: {
       subscribeToCommands: PubSub.subscribe(commandResultsPubSub),
-      setContext(key, value) {
-        return Ref.update(executions, (arr) => [
-          ...arr,
-          { command: "setContext", args: [key, value] },
-        ]).pipe(
-          Effect.andThen(
-            SubscriptionRef.update(
-              executionRevision,
-              (revision) => revision + 1,
-            ),
-          ),
-        );
-      },
       execute(command, ...args) {
         return Ref.update(executions, (arr) => [
           ...arr,
@@ -824,6 +811,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       notebookDocumentOpened: Stream.fromPubSub(documentOpened),
       notebookDocumentChanges: Stream.fromPubSub(documentChanges),
       notebookDocumentClosed: Stream.fromPubSub(documentClosed),
+      notebookDocumentSaved: Stream.never,
       // Mirrors the real implementation's guarantee: the subscription is
       // live and the snapshot captured before the effect completes, so an
       // open or close published afterwards cannot be lost.
@@ -845,6 +833,9 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       textDocumentChanges: Stream.never,
       createFileSystemWatcher() {
         return Stream.never;
+      },
+      save() {
+        return Effect.succeed(true);
       },
       applyEdit(edit) {
         return Ref.update(workspaceEdits, (current) => [...current, edit]).pipe(

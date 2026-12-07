@@ -119,10 +119,13 @@ export interface Interface {
   >;
   readonly textDocumentChanges: Stream.Stream<vscode.TextDocumentChangeEvent>;
   readonly notebookDocumentClosed: Stream.Stream<vscode.NotebookDocument>;
+  readonly notebookDocumentSaved: Stream.Stream<vscode.NotebookDocument>;
   readonly fileRenames: Stream.Stream<vscode.FileRenameEvent>;
   readonly fileDeletes: Stream.Stream<vscode.FileDeleteEvent>;
   readonly configurationChanges: Stream.Stream<vscode.ConfigurationChangeEvent>;
   readonly applyEdit: (edit: vscode.WorkspaceEdit) => Effect.Effect<boolean>;
+  /** Saves the resource, and reports whether it was saved. */
+  readonly save: (uri: vscode.Uri) => Effect.Effect<boolean>;
   readonly openNotebookDocument: (
     uri: vscode.Uri,
   ) => Effect.Effect<vscode.NotebookDocument>;
@@ -199,6 +202,10 @@ export const layer = Layer.effect(
       edit: vscode.WorkspaceEdit,
     ) {
       return yield* Effect.promise(() => api.applyEdit(edit));
+    });
+
+    const save = Effect.fn("Workspace.save")(function* (uri: vscode.Uri) {
+      return (yield* Effect.promise(() => api.save(uri))) !== undefined;
     });
 
     const openNotebookDocument = Effect.fn("Workspace.openNotebookDocument")(
@@ -290,6 +297,13 @@ export const layer = Layer.effect(
             ),
           ),
       ),
+      notebookDocumentSaved: Stream.callback<vscode.NotebookDocument>((queue) =>
+        acquireDisposable(() =>
+          api.onDidSaveNotebookDocument((event) =>
+            Queue.offerUnsafe(queue, event),
+          ),
+        ),
+      ),
       fileRenames: Stream.callback<vscode.FileRenameEvent>((queue) =>
         acquireDisposable(() =>
           api.onDidRenameFiles((event) => Queue.offerUnsafe(queue, event)),
@@ -309,6 +323,7 @@ export const layer = Layer.effect(
           ),
       ),
       applyEdit,
+      save,
       openNotebookDocument,
       openUntitledNotebookDocument,
       openUntitledTextDocument,

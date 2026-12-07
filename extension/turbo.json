@@ -16,25 +16,15 @@
       "outputLogs": "new-only"
     },
     "build:extension": {
-      "outputs": [
-        "dist/extension.js",
-        "dist/extension.js.map",
-        "dist/wasmServer.js",
-        "dist/wasmServer.js.map"
-      ],
-      "inputs": [
-        "src/**/*.ts",
-        "!src/renderer/**",
-        "builtin-command-catalog.json",
-        "package.json"
-      ],
+      "outputs": ["dist/extension.js", "dist/extension.js.map"],
+      "inputs": ["src/**/*.ts", "!src/renderer/**", "package.json"],
       "env": ["BUILD_NODE_VERSION", "MARIMO_FRONTEND_SOURCE_HASH"],
       "outputLogs": "new-only"
     },
-    "build:wasm-lsp:bundle": {
+    "build:wasm:bundle": {
       "outputs": ["bundled/wasm/**"],
       "inputs": [
-        "scripts/build-wasm-lsp.mjs",
+        "scripts/build-wasm.mjs",
         "scripts/run-turbo.mjs",
         "package.json"
       ],
