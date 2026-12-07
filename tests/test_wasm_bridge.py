@@ -18,11 +18,16 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
+import msgspec
 import pytest
 from marimo import __version__ as marimo_version
 from marimo._ast.app_config import _AppConfig
 from marimo._config.config import DEFAULT_CONFIG
-from marimo._runtime.commands import AppMetadata, ExecuteCellsCommand
+from marimo._runtime.commands import (
+    AppMetadata,
+    ExecuteCellCommand,
+    ExecuteCellsCommand,
+)
 from marimo._types.ids import CellId_t
 
 from marimo_lsp.wasm.protocol import (
@@ -299,7 +304,7 @@ def _start_frame(working_directory: Path) -> Start:
                 argv=None,
                 app_config=_AppConfig(),
             ),
-            user_config=DEFAULT_CONFIG,
+            user_config=msgspec.to_builtins(DEFAULT_CONFIG),
             log_level=logging.WARNING,
             profile_path=None,
         ),
@@ -363,7 +368,11 @@ def test_cell_running_subprocess_completes_without_further_messages(
         )
         bridge.send(
             Control(
-                request=ExecuteCellsCommand(cell_ids=[CellId_t("c1")], codes=[code])
+                request=ExecuteCellsCommand(
+                    execution_requests=[
+                        ExecuteCellCommand(cell_id=CellId_t("c1"), code=code)
+                    ]
+                )
             )
         )
         received = bridge.wait_for(_is_completed_run, timeout=60)
@@ -393,7 +402,11 @@ def test_kernel_stdin_reads_eof_instead_of_hanging(tmp_path: Path) -> None:
         code = "import os; print('stdin:', os.read(0, 1))"
         bridge.send(
             Control(
-                request=ExecuteCellsCommand(cell_ids=[CellId_t("c1")], codes=[code])
+                request=ExecuteCellsCommand(
+                    execution_requests=[
+                        ExecuteCellCommand(cell_id=CellId_t("c1"), code=code)
+                    ]
+                )
             )
         )
         received = bridge.wait_for(_is_completed_run, timeout=60)

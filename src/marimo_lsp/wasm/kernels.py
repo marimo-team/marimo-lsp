@@ -1,27 +1,28 @@
 # Copyright 2026 Marimo. All rights reserved.
 
-"""Run native kernels from the WASM language server."""
+"""Run native kernels in the selected Python from the Pyodide host.
+
+JavaScript spawns `extension/resources/wasm/kernel.py` in the notebook's
+selected Python and brokers its stdin and stdout as opaque bytes. That
+script owns marimo IPC and ZeroMQ; this module speaks the framed protocol in
+`protocol.py` to it.
+"""
 
 from __future__ import annotations
 
 import asyncio
-import json
 import typing
 from uuid import uuid4
 
-from marimo._config.settings import GLOBAL_SETTINGS
+from marimo import _loggers
 from marimo._messaging.types import KernelMessage
-from marimo._runtime.commands import AppMetadata
 
-from marimo_lsp.kernels import KernelOpenError
-from marimo_lsp.loggers import get_logger
 from marimo_lsp.wasm.protocol import (
     Close,
     Control,
     Decoder,
     Error,
     FromBridge,
-    Input,
     Interrupt,
     KernelLaunchArgs,
     Log,
@@ -35,14 +36,14 @@ from marimo_lsp.wasm.protocol import (
 if typing.TYPE_CHECKING:
     from collections.abc import Callable
 
-    from marimo._config.manager import MarimoConfigManager
     from marimo._runtime.commands import CommandMessage
 
-    from marimo_lsp.app_file_manager import LspAppFileManager
-    from marimo_lsp.kernels import Kernel, KernelInput
+
+LOGGER = _loggers.marimo_logger()
 
 
-logger = get_logger()
+class KernelOpenError(RuntimeError):
+    """A kernel failed before it became ready."""
 
 
 class ProcessCallbacks(typing.Protocol):
@@ -69,27 +70,24 @@ class ProcessCallbacks(typing.Protocol):
 class WasmKernel:
     """A native kernel reached through opaque process bytes."""
 
-    def __init__(  # noqa: PLR0913
+    def __init__(
         self,
         *,
         callbacks: ProcessCallbacks,
         process_id: str,
-        executable: str,
-        working_directory: str,
         receive: Callable[[KernelMessage], None],
+        exited: Callable[[str], None],
         on_close: Callable[[], None],
     ) -> None:
         self._callbacks = callbacks
         self._process_id = process_id
         self._receive = receive
+        self._exited = exited
         self._on_close = on_close
         self._decoder = Decoder(FromBridge)
         self._ready = asyncio.get_running_loop().create_future()
         self._closed = False
-        self.executable = executable
-        self.working_directory = working_directory
         self.marimo_version: str | None = None
-        self.session_cache_path: str | None = None
 
     def accept(self, chunk: bytes) -> None:
         """Decode operations received from the kernel bridge."""
@@ -98,7 +96,6 @@ class WasmKernel:
         for message in self._decoder.feed(chunk):
             if isinstance(message, Ready):
                 self.marimo_version = message.marimo_version
-                self.session_cache_path = message.session_cache_path
                 if not self._ready.done():
                     self._ready.set_result(None)
             elif isinstance(message, Operation):
@@ -106,7 +103,7 @@ class WasmKernel:
             elif isinstance(message, Error):
                 self._fail(message.message)
             elif isinstance(message, Log):
-                logger.info(message.message)
+                LOGGER.info(message.message)
 
     def exited(
         self,
@@ -121,10 +118,7 @@ class WasmKernel:
             )
             if stderr:
                 message = f"{message}\nBridge stderr:\n{stderr}"
-            self._fail(
-                message,
-                close_process=False,
-            )
+            self._fail(message, close_process=False)
 
     async def wait_ready(self) -> None:
         """Wait until the kernel bridge reports readiness."""
@@ -137,12 +131,8 @@ class WasmKernel:
     def _fail(self, error: str, *, close_process: bool = True) -> None:
         if not self._ready.done():
             self._ready.set_exception(KernelOpenError(error))
-        else:
-            self._receive(
-                KernelMessage(
-                    json.dumps({"op": "kernel-startup-error", "error": error}).encode()
-                )
-            )
+        elif not self._closed:
+            self._exited(error)
         self._release(close_process=close_process)
 
     def _release(
@@ -172,10 +162,6 @@ class WasmKernel:
         """Send a command to the kernel."""
         self._write(Control(request=request))
 
-    def input(self, reply: KernelInput) -> None:
-        """Send an input response to the kernel."""
-        self._write(Input(reply=reply))
-
     def interrupt(self) -> None:
         """Interrupt the kernel."""
         self._write(Interrupt())
@@ -186,7 +172,7 @@ class WasmKernel:
 
 
 class WasmKernels:
-    """Launch native kernels for the WASM language server."""
+    """Launch native kernels and route their process bytes."""
 
     def __init__(self, callbacks: ProcessCallbacks) -> None:
         self._callbacks = callbacks
@@ -197,11 +183,15 @@ class WasmKernels:
         *,
         executable: str,
         working_directory: str,
-        app_file_manager: LspAppFileManager,
-        config_manager: MarimoConfigManager,
+        kernel_args: KernelLaunchArgs,
         receive: Callable[[KernelMessage], None],
-    ) -> Kernel:
-        """Launch a kernel through JavaScript's native process support."""
+        exited: Callable[[str], None],
+    ) -> WasmKernel:
+        """Spawn a kernel bridge and wait until its kernel is ready.
+
+        `receive` gets each kernel message. `exited` gets the reason when a
+        ready kernel exits without being closed.
+        """
         process_id = str(uuid4())
 
         def forget() -> None:
@@ -210,9 +200,8 @@ class WasmKernels:
         kernel = WasmKernel(
             callbacks=self._callbacks,
             process_id=process_id,
-            executable=executable,
-            working_directory=working_directory,
             receive=receive,
+            exited=exited,
             on_close=forget,
         )
         self._kernels[process_id] = kernel
@@ -223,19 +212,7 @@ class WasmKernels:
                 encode(
                     Start(
                         working_directory=working_directory,
-                        kernel_args=KernelLaunchArgs(
-                            configs=app_file_manager.app.cell_manager.config_map(),
-                            app_metadata=AppMetadata(
-                                query_params={},
-                                filename=app_file_manager.path,
-                                cli_args={},
-                                argv=None,
-                                app_config=app_file_manager.app.config,
-                            ),
-                            user_config=config_manager.get_config(hide_secrets=False),
-                            log_level=GLOBAL_SETTINGS.LOG_LEVEL,
-                            profile_path=None,
-                        ),
+                        kernel_args=kernel_args,
                     )
                 ),
             )
@@ -246,7 +223,7 @@ class WasmKernels:
         return kernel
 
     def accept(self, process_id: str, chunk: bytes) -> None:
-        """Deliver opaque stdout bytes to their WASM kernel."""
+        """Deliver opaque stdout bytes to their kernel."""
         kernel = self._kernels.get(process_id)
         if kernel is not None:
             kernel.accept(chunk)
@@ -258,7 +235,7 @@ class WasmKernels:
         signal: str | None,
         stderr: str | None,
     ) -> None:
-        """Report a kernel bridge exit to its WASM kernel."""
+        """Report a kernel bridge exit to its kernel."""
         kernel = self._kernels.get(process_id)
         if kernel is not None:
             kernel.exited(code, signal, stderr)
@@ -269,5 +246,5 @@ class WasmKernels:
             try:
                 kernel.close()
             except Exception:
-                logger.exception("Error closing WASM kernel bridge")
+                LOGGER.exception("Error closing kernel bridge")
         self._kernels.clear()

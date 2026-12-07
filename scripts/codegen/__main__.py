@@ -9,7 +9,6 @@ import pathlib
 from collections.abc import Callable
 
 from scripts.codegen import (
-    effect_schemas,
     extension_commands,
     extension_constants,
     wasm_protocol,
@@ -29,7 +28,6 @@ GENERATORS: tuple[Generator, ...] = (
         extension_commands.OUTPUT,
         extension_commands.generate,
     ),
-    (effect_schemas.LABEL, effect_schemas.OUTPUT, effect_schemas.generate),
 )
 
 

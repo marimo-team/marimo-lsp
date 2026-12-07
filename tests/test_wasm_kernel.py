@@ -3,34 +3,28 @@
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
-from typing import TYPE_CHECKING, cast
 from unittest.mock import Mock
 
 import msgspec
 import pytest
 from inline_snapshot import snapshot
+from marimo._ast.app_config import _AppConfig
 from marimo._config.config import DEFAULT_CONFIG
 from marimo._messaging.types import KernelMessage
-from marimo._runtime.commands import ExecuteCellsCommand
+from marimo._runtime.commands import AppMetadata, ExecuteCellsCommand
 
-from marimo_lsp.kernels import KernelOpenError
-from marimo_lsp.wasm.kernels import WasmKernels
+from marimo_lsp.wasm.kernels import KernelOpenError, WasmKernels
 from marimo_lsp.wasm.protocol import (
     MAX_FRAME_SIZE,
     Decoder,
     Error,
     FromBridge,
+    KernelLaunchArgs,
     Operation,
     Ready,
     ToBridge,
     encode,
 )
-
-if TYPE_CHECKING:
-    from marimo._config.manager import MarimoConfigManager
-
-    from marimo_lsp.app_file_manager import LspAppFileManager
 
 
 class _Callbacks:
@@ -57,23 +51,25 @@ class _Callbacks:
 async def _begin_launch():
     callbacks = _Callbacks()
     kernels = WasmKernels(callbacks)
-    app_file_manager = SimpleNamespace(
-        path="/workspace/notebook.py",
-        app=SimpleNamespace(
-            config={},
-            cell_manager=SimpleNamespace(config_map=dict),
-        ),
-    )
-    config_manager = Mock()
-    config_manager.get_config.return_value = DEFAULT_CONFIG
-    messages: list[KernelMessage] = []
+    messages: list[KernelMessage | str] = []
     launch = asyncio.create_task(
         kernels.launch(
             executable="/python",
             working_directory="/workspace",
-            app_file_manager=cast("LspAppFileManager", app_file_manager),
-            config_manager=cast("MarimoConfigManager", config_manager),
+            kernel_args=KernelLaunchArgs(
+                configs={},
+                app_metadata=AppMetadata(
+                    query_params={},
+                    cli_args={},
+                    app_config=_AppConfig(),
+                    filename="/workspace/notebook.py",
+                ),
+                user_config=msgspec.to_builtins(DEFAULT_CONFIG),
+                log_level=0,
+                profile_path=None,
+            ),
             receive=messages.append,
+            exited=lambda reason: messages.append(f"exited: {reason}"),
         )
     )
     await asyncio.sleep(0)
@@ -97,11 +93,10 @@ async def _launch_kernel():
 
 
 @pytest.mark.asyncio
-async def test_wasm_kernel_owns_selected_marimo_cache_identity() -> None:
+async def test_wasm_kernel_reports_the_selected_marimo_version() -> None:
     _callbacks, _kernels, kernel, _messages = await _launch_kernel()
 
     assert kernel.marimo_version == "1.2.3"
-    assert kernel.session_cache_path == "/workspace/session.json"
 
     kernel.close()
 
@@ -151,8 +146,7 @@ async def test_wasm_kernel_forwards_lifecycle_and_messages() -> None:
     callbacks, kernels, kernel, messages = await _launch_kernel()
     process_id = callbacks.spawns[0][0]
 
-    kernel.send(ExecuteCellsCommand(cell_ids=[], codes=[]))
-    kernel.input("answer")
+    kernel.send(ExecuteCellsCommand(execution_requests=[]))
     kernel.interrupt()
     operation = encode(Operation(message=msgspec.Raw(b'{"op":"ready"}')))
     kernels.accept(process_id, operation[:3])
@@ -179,9 +173,8 @@ async def test_wasm_kernel_forwards_lifecycle_and_messages() -> None:
             "type": wire[1]["type"],
             "requestType": wire[1]["request"]["type"],
         },
-        "input": wire[2],
-        "interrupt": wire[3],
-        "close": wire[4],
+        "interrupt": wire[2],
+        "close": wire[3],
         "closes": callbacks.closes,
         "operations": messages,
     } == snapshot(
@@ -194,7 +187,6 @@ async def test_wasm_kernel_forwards_lifecycle_and_messages() -> None:
                 "theme": "light",
             },
             "request": {"type": "control", "requestType": "execute-cells"},
-            "input": {"type": "input", "text": "answer", "version": 1},
             "interrupt": {"type": "interrupt", "version": 1},
             "close": {"type": "close", "version": 1},
             "closes": [process_id],
@@ -229,9 +221,7 @@ async def test_ready_wasm_kernel_failure_releases_bridge() -> None:
     )
 
     assert callbacks.closes == snapshot([process_id])
-    assert messages == snapshot(
-        [KernelMessage(b'{"op": "kernel-startup-error", "error": "bridge failed"}')]
-    )
+    assert messages == snapshot(["exited: bridge failed"])
 
 
 @pytest.mark.asyncio
