@@ -3,7 +3,8 @@
  *
  * Plain MIME outputs only: console text first, as Jupyter orders it, then
  * console media, then the execution's output, then its error. Each output
- * is a list of alternative representations of one value.
+ * is a list of alternative representations of one value, in a slot that
+ * names what it shows, so a rerun can update the output in that slot.
  *
  * Media carries text, JSON as text, and binary types as base64, possibly as
  * a data URL. A marimo mimebundle is one output with an item per type.
@@ -22,7 +23,11 @@ export interface Item {
   readonly data: Uint8Array;
 }
 
-export type Output = ReadonlyArray<Item>;
+export interface Output {
+  /** `stdout`, `stderr`, `console:<id>`, `main`, or `error`. */
+  readonly slot: string;
+  readonly items: ReadonlyArray<Item>;
+}
 
 /** The MIME types VS Code renders as a cell's stdout, stderr, and error. */
 export const STDOUT = "application/vnd.code.notebook.stdout";
@@ -59,7 +64,7 @@ const item = (mime: string, data: string): Item | undefined => {
   }
 };
 
-const media = ({ mimetype, data }: Media): Output => {
+const media = ({ mimetype, data }: Media): ReadonlyArray<Item> => {
   if (mimetype === MARIMO_ERROR) return [];
   if (mimetype === MIMEBUNDLE) {
     let bundle: unknown;
@@ -94,24 +99,25 @@ export const outputsOf = (
       text[entry.content.stream] += entry.content.text;
     }
   }
-  if (text.stdout)
-    outputs.push([{ mime: STDOUT, data: encoder.encode(text.stdout) }]);
-  if (text.stderr)
-    outputs.push([{ mime: STDERR, data: encoder.encode(text.stderr) }]);
-  for (const entry of view.console) {
-    if (entry.content.kind === "media") {
-      const found = media(entry.content.media);
-      if (found.length > 0) outputs.push(found);
+  const add = (slot: string, items: ReadonlyArray<Item>) => {
+    if (items.length > 0) outputs.push({ slot, items });
+  };
+  for (const stream of ["stdout", "stderr"] as const) {
+    if (text[stream]) {
+      const mime = stream === "stdout" ? STDOUT : STDERR;
+      add(stream, [{ mime, data: encoder.encode(text[stream]) }]);
     }
   }
-  if (view.output?.media) {
-    const found = media(view.output.media);
-    if (found.length > 0) outputs.push(found);
+  for (const entry of view.console) {
+    if (entry.content.kind === "media") {
+      add(`console:${entry.id}`, media(entry.content.media));
+    }
   }
+  if (view.output?.media) add("main", media(view.output.media));
   const state = view.execution.state;
   if (state.status === "completed" && state.outcome.kind === "failed") {
     const { error } = state.outcome;
-    outputs.push([
+    add("error", [
       {
         mime: ERROR,
         data: encoder.encode(

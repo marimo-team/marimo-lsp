@@ -10,7 +10,12 @@
  *
  * VS Code's executions are handles that only start and end, so drawing
  * keeps one per cell, keyed by the host's execution id, as a view keeps
- * its nodes. A completed execution whose outputs change again, or one the
+ * its nodes. Outputs keep their identity across reruns, as the previous
+ * extension's CellOutputProjection kept them: an output's slot is in its
+ * metadata, a running execution updates the slots shown in place and
+ * appends new ones, and the outputs are rebuilt only when a completed
+ * execution's slots differ from those shown. Until an execution shows
+ * something, the previous one's outputs stay. A completed execution whose outputs change again, or one the
  * snapshot reports when a notebook opens, is drawn as a brief execution
  * that starts and ends at once.
  *
@@ -33,7 +38,7 @@ import * as VsCode from "../platform/VsCode.ts";
 import * as Controllers from "./Controllers.ts";
 import * as Mirror from "./Mirror.ts";
 import * as NotebookState from "./NotebookState.ts";
-import { type Output, outputsOf } from "./Outputs.ts";
+import { type Item, type Output, outputsOf } from "./Outputs.ts";
 
 interface Drawn {
   readonly executionId: string;
@@ -46,6 +51,24 @@ interface Drawn {
 const timeOf = (timestamp: string | null | undefined) =>
   timestamp ? Date.parse(timestamp) : Date.now();
 
+/** The output metadata key that names an output's slot. */
+const SLOT = "marimo.slot";
+
+const slotOf = (output: vscode.NotebookCellOutput): unknown =>
+  output.metadata?.[SLOT];
+
+const sameItems = (
+  shown: ReadonlyArray<vscode.NotebookCellOutputItem>,
+  items: ReadonlyArray<Item>,
+) =>
+  shown.length === items.length &&
+  shown.every(
+    (item, index) =>
+      item.mime === items[index].mime &&
+      item.data.length === items[index].data.length &&
+      item.data.every((byte, at) => byte === items[index].data[at]),
+  );
+
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const code = yield* VsCode.Service;
@@ -53,15 +76,46 @@ export const layer = Layer.effectDiscard(
     const mirror = yield* Mirror.Service;
     const controllers = yield* Controllers.Service;
 
-    const toVsCode = (outputs: ReadonlyArray<Output>) =>
-      outputs.map(
-        (items) =>
-          new code.NotebookCellOutput(
-            items.map(
-              (item) => new code.NotebookCellOutputItem(item.data, item.mime),
-            ),
-          ),
+    const itemsOf = (output: Output) =>
+      output.items.map(
+        (item) => new code.NotebookCellOutputItem(item.data, item.mime),
       );
+    const toVsCode = (output: Output) =>
+      new code.NotebookCellOutput(itemsOf(output), { [SLOT]: output.slot });
+
+    /** Shows `outputs` on the cell, and whether it changed what is shown. */
+    const show = Effect.fn("Executions.show")(function* (
+      handle: vscode.NotebookCellExecution,
+      cell: vscode.NotebookCell,
+      outputs: ReadonlyArray<Output>,
+      completed: boolean,
+    ) {
+      if (!completed && outputs.length === 0) return false;
+      const shown = cell.outputs;
+      const slots = shown.map(slotOf);
+      const inPlace = completed
+        ? slots.length === outputs.length &&
+          outputs.every((output, index) => output.slot === slots[index])
+        : slots.every((slot) => typeof slot === "string");
+      if (!inPlace) {
+        yield* Effect.promise(() =>
+          handle.replaceOutput(outputs.map(toVsCode)),
+        );
+        return true;
+      }
+      for (const output of outputs) {
+        const index = slots.indexOf(output.slot);
+        if (index === -1) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- ordered appends
+          yield* Effect.promise(() => handle.appendOutput(toVsCode(output)));
+        } else if (!sameItems(shown[index].items, output.items)) {
+          yield* Effect.promise(() =>
+            handle.replaceOutputItems(itemsOf(output), shown[index]),
+          );
+        }
+      }
+      return true;
+    });
 
     /** Draws one notebook's model, keeping `drawn` as the handles it holds. */
     const draw = Effect.fn("Executions.draw")(function* (
@@ -103,9 +157,10 @@ export const layer = Layer.effectDiscard(
         }
         const outputs = outputsOf(view, indexOf);
         const fingerprint = JSON.stringify(
-          outputs.map((output) =>
-            output.map((item) => [item.mime, Array.from(item.data)]),
-          ),
+          outputs.map((output) => [
+            output.slot,
+            output.items.map((item) => [item.mime, Array.from(item.data)]),
+          ]),
         );
         const state = view.execution.state;
         const success =
@@ -143,8 +198,11 @@ export const layer = Layer.effectDiscard(
           handle.start(timeOf(state.started_at));
           entry.started = true;
         }
-        if (entry.started && entry.drawn !== fingerprint) {
-          yield* Effect.promise(() => handle.replaceOutput(toVsCode(outputs)));
+        if (
+          entry.started &&
+          entry.drawn !== fingerprint &&
+          (yield* show(handle, cell, outputs, state.status === "completed"))
+        ) {
           entry.drawn = fingerprint;
         }
         if (state.status === "completed") {

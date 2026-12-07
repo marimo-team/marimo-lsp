@@ -16,7 +16,7 @@ import {
 const decoder = new TextDecoder();
 
 const shown = (view: CellView, indexOf?: (id: string) => number | undefined) =>
-  outputsOf(view, indexOf).map((items) =>
+  outputsOf(view, indexOf).map(({ items }) =>
     items.map(({ mime, data }) => [mime, decoder.decode(data)]),
   );
 
@@ -41,6 +41,13 @@ Vitest.describe("outputsOf", () => {
       [["text/html", "<b>m</b>"]],
       [["text/plain", "42"]],
       [[ERROR, JSON.stringify({ name: "ValueError", message: "boom" })]],
+    ]);
+    Vitest.expect(outputsOf(view).map((output) => output.slot)).toEqual([
+      "stdout",
+      "stderr",
+      "console:c2",
+      "main",
+      "error",
     ]);
   });
 
@@ -70,7 +77,7 @@ Vitest.describe("outputsOf", () => {
       output: output("e1", { mimetype: "image/png", data }),
       console: [],
     });
-    const bytes = (v: CellView) => Array.from(outputsOf(v)[0][0].data);
+    const bytes = (v: CellView) => Array.from(outputsOf(v)[0].items[0].data);
     Vitest.expect(bytes(view("AQID"))).toEqual([1, 2, 3]);
     Vitest.expect(bytes(view("data:image/png;base64,AQID"))).toEqual([1, 2, 3]);
   });
