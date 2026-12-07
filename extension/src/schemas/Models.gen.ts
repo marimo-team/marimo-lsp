@@ -1009,11 +1009,618 @@ export const PrintNotebookResult = ownedStruct({
 export type PrintNotebookResult = typeof PrintNotebookResult.Type;
 
 /**
+ * Configuration for code completion.
+ *
+ * Settings for code completion in the marimo editor.
+ */
+export const CompletionConfig = Schema.Struct({
+  activate_on_typing: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => true),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  signature_hint_on_typing: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  copilot: Schema.Union([
+    Schema.Boolean,
+    Schema.Literals(["custom", "github"]),
+  ]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(
+          Schema.Union([Schema.Boolean, Schema.Literals(["custom", "github"])]),
+        ),
+      ),
+    ),
+  ),
+  auto_close_pairs: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => true),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  api_key: Schema.optional(Schema.NullOr(Schema.String)),
+  model: Schema.optional(Schema.NullOr(Schema.String)),
+  base_url: Schema.optional(Schema.NullOr(Schema.String)),
+}).annotate({ identifier: "CompletionConfig" });
+export type CompletionConfig = typeof CompletionConfig.Type;
+
+/**
+ * Configuration for display.
+ */
+export const DisplayConfig = Schema.Struct({
+  theme: Schema.Literals(["dark", "light", "system"]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "light"),
+        Schema.decodeUnknownEffect(
+          Schema.Literals(["dark", "light", "system"]),
+        ),
+      ),
+    ),
+  ),
+  code_editor_font_size: Schema.Union([Schema.Int, Schema.Number]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => 14),
+        Schema.decodeUnknownEffect(Schema.Union([Schema.Int, Schema.Number])),
+      ),
+    ),
+  ),
+  cell_output: Schema.Literals(["above", "below"]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "below"),
+        Schema.decodeUnknownEffect(Schema.Literals(["above", "below"])),
+      ),
+    ),
+  ),
+  default_width: Schema.Literals([
+    "columns",
+    "compact",
+    "full",
+    "medium",
+    "normal",
+  ]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "medium"),
+        Schema.decodeUnknownEffect(
+          Schema.Literals(["columns", "compact", "full", "medium", "normal"]),
+        ),
+      ),
+    ),
+  ),
+  dataframes: Schema.Literals(["plain", "rich"]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "rich"),
+        Schema.decodeUnknownEffect(Schema.Literals(["plain", "rich"])),
+      ),
+    ),
+  ),
+  custom_css: Schema.optional(Schema.Array(Schema.String)),
+  default_table_page_size: Schema.Int.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => 10),
+        Schema.decodeUnknownEffect(Schema.Int),
+      ),
+    ),
+  ),
+  default_table_max_columns: Schema.Int.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => 50),
+        Schema.decodeUnknownEffect(Schema.Int),
+      ),
+    ),
+  ),
+  reference_highlighting: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => true),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  code_lens: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => true),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  locale: Schema.optional(Schema.NullOr(Schema.String)),
+}).annotate({ identifier: "DisplayConfig" });
+export type DisplayConfig = typeof DisplayConfig.Type;
+
+/**
+ * Configuration for code formatting.
+ */
+export const FormattingConfig = Schema.Struct({
+  line_length: Schema.Int.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => 79),
+        Schema.decodeUnknownEffect(Schema.Int),
+      ),
+    ),
+  ),
+  infer_types: Schema.Literals(["jedi", "off"]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "off"),
+        Schema.decodeUnknownEffect(Schema.Literals(["jedi", "off"])),
+      ),
+    ),
+  ),
+}).annotate({ identifier: "FormattingConfig" });
+export type FormattingConfig = typeof FormattingConfig.Type;
+
+/**
+ * Configuration for keymaps.
+ */
+export const KeymapConfig = Schema.Struct({
+  preset: Schema.Literals(["default", "vim"]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "default"),
+        Schema.decodeUnknownEffect(Schema.Literals(["default", "vim"])),
+      ),
+    ),
+  ),
+  overrides: Schema.Record(Schema.String, Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => ({})),
+        Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.String)),
+      ),
+    ),
+  ),
+  vimrc: Schema.optional(Schema.NullOr(Schema.String)),
+  destructive_delete: Schema.optional(Schema.Boolean),
+}).annotate({ identifier: "KeymapConfig" });
+export type KeymapConfig = typeof KeymapConfig.Type;
+
+/**
+ * Configuration for runtime.
+ */
+export const RuntimeConfig = Schema.Struct({
+  auto_instantiate: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  auto_reload: Schema.Literals(["autorun", "lazy", "off"]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "off"),
+        Schema.decodeUnknownEffect(Schema.Literals(["autorun", "lazy", "off"])),
+      ),
+    ),
+  ),
+  reactive_tests: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => true),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  on_cell_change: Schema.Literals(["autorun", "lazy"]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "autorun"),
+        Schema.decodeUnknownEffect(Schema.Literals(["autorun", "lazy"])),
+      ),
+    ),
+  ),
+  watcher_on_save: Schema.Literals(["autorun", "lazy"]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "lazy"),
+        Schema.decodeUnknownEffect(Schema.Literals(["autorun", "lazy"])),
+      ),
+    ),
+  ),
+  output_max_bytes: Schema.Int.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => 8000000),
+        Schema.decodeUnknownEffect(Schema.Int),
+      ),
+    ),
+  ),
+  serve_cached_sessions_in_apps: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  std_stream_max_bytes: Schema.Int.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => 1000000),
+        Schema.decodeUnknownEffect(Schema.Int),
+      ),
+    ),
+  ),
+  pythonpath: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => []),
+        Schema.decodeUnknownEffect(Schema.Array(Schema.String)),
+      ),
+    ),
+  ),
+  dotenv: Schema.optional(Schema.Array(Schema.String)),
+  sql_default_limit: Schema.optional(Schema.NullOr(Schema.Int)),
+  default_sql_output: Schema.Literals([
+    "auto",
+    "lazy-polars",
+    "native",
+    "pandas",
+    "polars",
+  ]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "auto"),
+        Schema.decodeUnknownEffect(
+          Schema.Literals([
+            "auto",
+            "lazy-polars",
+            "native",
+            "pandas",
+            "polars",
+          ]),
+        ),
+      ),
+    ),
+  ),
+  default_auto_download: Schema.Array(
+    Schema.Literals(["html", "ipynb", "markdown"]),
+  ).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => []),
+        Schema.decodeUnknownEffect(
+          Schema.Array(Schema.Literals(["html", "ipynb", "markdown"])),
+        ),
+      ),
+    ),
+  ),
+  default_csv_encoding: Schema.String.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "utf-8"),
+        Schema.decodeUnknownEffect(Schema.String),
+      ),
+    ),
+  ),
+  show_tracebacks: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  execution_type: Schema.optional(Schema.Literals(["relaxed", "strict"])),
+  cache_cells: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  pin_modules: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => true),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+}).annotate({ identifier: "RuntimeConfig" });
+export type RuntimeConfig = typeof RuntimeConfig.Type;
+
+/**
+ * Configuration for saving.
+ */
+export const SaveConfig = Schema.Struct({
+  autosave: Schema.Literals(["after_delay", "off"]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "after_delay"),
+        Schema.decodeUnknownEffect(Schema.Literals(["after_delay", "off"])),
+      ),
+    ),
+  ),
+  autosave_delay: Schema.Int.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => 1000),
+        Schema.decodeUnknownEffect(Schema.Int),
+      ),
+    ),
+  ),
+  format_on_save: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+}).annotate({ identifier: "SaveConfig" });
+export type SaveConfig = typeof SaveConfig.Type;
+
+/**
+ * Configuration for the server.
+ */
+export const ServerConfig = Schema.Struct({
+  host: Schema.String.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "127.0.0.1"),
+        Schema.decodeUnknownEffect(Schema.String),
+      ),
+    ),
+  ),
+  port: Schema.NullOr(Schema.Int).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => null),
+        Schema.decodeUnknownEffect(Schema.NullOr(Schema.Int)),
+      ),
+    ),
+  ),
+  proxy: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => null),
+        Schema.decodeUnknownEffect(Schema.NullOr(Schema.String)),
+      ),
+    ),
+  ),
+  base_url: Schema.String.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => ""),
+        Schema.decodeUnknownEffect(Schema.String),
+      ),
+    ),
+  ),
+  allow_origins: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => []),
+        Schema.decodeUnknownEffect(Schema.Array(Schema.String)),
+      ),
+    ),
+  ),
+  headless: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  watch: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  skew_protection: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => true),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  timeout: Schema.NullOr(Schema.Number).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => null),
+        Schema.decodeUnknownEffect(Schema.NullOr(Schema.Number)),
+      ),
+    ),
+  ),
+  session_ttl: Schema.optional(Schema.NullOr(Schema.Int)),
+  token: Schema.optional(Schema.Boolean),
+  token_password: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => null),
+        Schema.decodeUnknownEffect(Schema.NullOr(Schema.String)),
+      ),
+    ),
+  ),
+  token_password_file: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => null),
+        Schema.decodeUnknownEffect(Schema.NullOr(Schema.String)),
+      ),
+    ),
+  ),
+  include_code: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  redirect_console_to_browser: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  skip_update_check: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  session_cookie_secure: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  session_cookie_partitioned: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  session_secret: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => null),
+        Schema.decodeUnknownEffect(Schema.NullOr(Schema.String)),
+      ),
+    ),
+  ),
+  browser: Schema.Union([Schema.Literal("default"), Schema.String]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "default"),
+        Schema.decodeUnknownEffect(
+          Schema.Union([Schema.Literal("default"), Schema.String]),
+        ),
+      ),
+    ),
+  ),
+  follow_symlink: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  disable_file_downloads: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  transport: Schema.optional(Schema.Literals(["sse", "websocket"])),
+}).annotate({ identifier: "ServerConfig" });
+export type ServerConfig = typeof ServerConfig.Type;
+
+/**
+ * Configuration options for package management.
+ */
+export const PackageManagementConfig = Schema.Struct({
+  manager: Schema.optional(
+    Schema.Literals(["pip", "pixi", "poetry", "rye", "uv"]),
+  ),
+}).annotate({ identifier: "PackageManagementConfig" });
+export type PackageManagementConfig = typeof PackageManagementConfig.Type;
+
+/**
+ * Configuration options for an AI model.
+ */
+export const AiModelConfig = Schema.Struct({
+  chat_model: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => null),
+        Schema.decodeUnknownEffect(Schema.NullOr(Schema.String)),
+      ),
+    ),
+  ),
+  edit_model: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => null),
+        Schema.decodeUnknownEffect(Schema.NullOr(Schema.String)),
+      ),
+    ),
+  ),
+  autocomplete_model: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => null),
+        Schema.decodeUnknownEffect(Schema.NullOr(Schema.String)),
+      ),
+    ),
+  ),
+  displayed_models: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => []),
+        Schema.decodeUnknownEffect(Schema.Array(Schema.String)),
+      ),
+    ),
+  ),
+  custom_models: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => []),
+        Schema.decodeUnknownEffect(Schema.Array(Schema.String)),
+      ),
+    ),
+  ),
+}).annotate({ identifier: "AiModelConfig" });
+export type AiModelConfig = typeof AiModelConfig.Type;
+
+/**
+ * Configuration options for OpenAI or OpenAI-compatible services.
+ */
+export const OpenAiConfig = Schema.Struct({
+  api_key: Schema.optional(Schema.String),
+  base_url: Schema.optional(Schema.String),
+  project: Schema.optional(Schema.String),
+  ssl_verify: Schema.optional(Schema.Boolean),
+  ca_bundle_path: Schema.optional(Schema.String),
+  client_pem: Schema.optional(Schema.String),
+  extra_headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  model: Schema.optional(Schema.String),
+}).annotate({ identifier: "OpenAiConfig" });
+export type OpenAiConfig = typeof OpenAiConfig.Type;
+
+/**
  * Configuration options for Anthropic.
- *
- * **Keys.**
- *
- * - `api_key`: the Anthropic API key or an `env:` reference
  */
 export const AnthropicConfig = Schema.Struct({
   api_key: Schema.optional(Schema.String),
@@ -1021,58 +1628,26 @@ export const AnthropicConfig = Schema.Struct({
 export type AnthropicConfig = typeof AnthropicConfig.Type;
 
 /**
- * Configuration options for OpenAI or OpenAI-compatible services.
- *
- * **Keys.**
- *
- * - `api_key`: the OpenAI API key or an `env:` reference
- * - `base_url`: the base URL for the API
- * - `project`: the project ID for the OpenAI API
- * - `ssl_verify` : Boolean argument for httpx passed to open ai client. httpx defaults to true, but some use cases to let users override to False in some testing scenarios
- * - `ca_bundle_path`: custom ca bundle to be used for verifying SSL certificates. Used to create custom SSL context for httpx client
- * - `client_pem` : custom path of a client .pem cert used for verifying identity of client server
- * - `extra_headers`: extra headers to be passed to the OpenAI client
+ * Configuration options for Google AI.
  */
-export const OpenAiConfig = Schema.Struct({
+export const GoogleAiConfig = Schema.Struct({
   api_key: Schema.optional(Schema.String),
-  base_url: Schema.optional(Schema.String),
-  ca_bundle_path: Schema.optional(Schema.String),
-  client_pem: Schema.optional(Schema.String),
-  extra_headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-  model: Schema.optional(Schema.String),
-  project: Schema.optional(Schema.String),
-  ssl_verify: Schema.optional(Schema.Boolean),
-}).annotate({ identifier: "OpenAiConfig" });
-export type OpenAiConfig = typeof OpenAiConfig.Type;
+}).annotate({ identifier: "GoogleAiConfig" });
+export type GoogleAiConfig = typeof GoogleAiConfig.Type;
 
 /**
  * Configuration options for Bedrock.
- *
- * **Keys.**
- *
- * - `profile_name`: the AWS profile to use
- * - `region_name`: the AWS region to use
- * - `aws_access_key_id`: the AWS access key ID
- * - `aws_secret_access_key`: the AWS secret access key
  */
 export const BedrockConfig = Schema.Struct({
-  aws_access_key_id: Schema.optional(Schema.String),
-  aws_secret_access_key: Schema.optional(Schema.String),
   profile_name: Schema.optional(Schema.String),
   region_name: Schema.optional(Schema.String),
+  aws_access_key_id: Schema.optional(Schema.String),
+  aws_secret_access_key: Schema.optional(Schema.String),
 }).annotate({ identifier: "BedrockConfig" });
 export type BedrockConfig = typeof BedrockConfig.Type;
 
 /**
  * Configuration options for GitHub Copilot.
- *
- * **Keys.**
- *
- * - `api_key`: a GitHub Copilot token or an `env:` reference
- * - `base_url`: the base URL for the GitHub Copilot API
- * - `copilot_settings`: configuration settings for GitHub Copilot LSP.
- *     Supports settings like `http` (proxy configuration), `telemetry`,
- *     and `github-enterprise` (enterprise URI).
  */
 export const GitHubConfig = Schema.Struct({
   api_key: Schema.optional(Schema.String),
@@ -1084,270 +1659,139 @@ export const GitHubConfig = Schema.Struct({
 export type GitHubConfig = typeof GitHubConfig.Type;
 
 /**
- * Configuration options for Google AI.
- *
- * **Keys.**
- *
- * - `api_key`: the Google AI API key or an `env:` reference
- */
-export const GoogleAiConfig = Schema.Struct({
-  api_key: Schema.optional(Schema.String),
-}).annotate({ identifier: "GoogleAiConfig" });
-export type GoogleAiConfig = typeof GoogleAiConfig.Type;
-
-/**
- * Configuration options for an AI model.
- *
- * **Keys.**
- *
- * - `chat_model`: the model to use for chat completions
- * - `edit_model`: the model to use for edit completions
- * - `autocomplete_model`: the model to use for code completion/autocomplete
- * - `displayed_models`: a list of models to display in the UI
- * - `custom_models`: a list of custom models to use that are not from the default list
- */
-export const AiModelConfig = Schema.Struct({
-  autocomplete_model: Schema.optional(Schema.String),
-  chat_model: Schema.optional(Schema.String),
-  custom_models: Schema.Array(Schema.String),
-  displayed_models: Schema.Array(Schema.String),
-  edit_model: Schema.optional(Schema.String),
-}).annotate({ identifier: "AiModelConfig" });
-export type AiModelConfig = typeof AiModelConfig.Type;
-
-/**
  * Configuration options for AI.
- *
- * **Keys.**
- *
- * - `enabled`: if `False`, hide AI actions and panels in the marimo UI
- * - `rules`: custom rules to include in all AI completion prompts
- * - `max_tokens`: the maximum number of tokens to use in AI completions
- * - `mode`: the mode to use for AI completions. Can be one of: `"ask"` or `"manual"`
- * - `inline_tooltip`: if `True`, enable inline AI tooltip suggestions
- * - `allow_provider_config`: if `False`, lock provider setup in the settings UI, making them read-only. Users cannot bring their own credentials or add custom providers. Default `True`.
- * - `models`: the models to use for AI completions
- * - `open_ai`: the OpenAI config
- * - `anthropic`: the Anthropic config
- * - `google`: the Google AI config
- * - `bedrock`: the Bedrock config
- * - `azure`: the Azure config
- * - `ollama`: the Ollama config
- * - `github`: the GitHub Copilot config
- * - `openrouter`: the OpenRouter config
- * - `wandb`: the Weights & Biases config
- * - `opencode_go`: the OpenCode Go config
- * - `custom_providers`: a dict of custom OpenAI-compatible providers
- * - `open_ai_compatible`: the OpenAI-compatible config (deprecated, use custom_providers)
  */
 export const AiConfig = Schema.Struct({
-  allow_provider_config: Schema.optional(Schema.Boolean),
-  anthropic: Schema.optional(AnthropicConfig),
-  azure: Schema.optional(OpenAiConfig),
-  bedrock: Schema.optional(BedrockConfig),
-  custom_providers: Schema.optional(Schema.Record(Schema.String, OpenAiConfig)),
-  enabled: Schema.optional(Schema.Boolean),
-  github: Schema.optional(GitHubConfig),
-  google: Schema.optional(GoogleAiConfig),
+  enabled: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => true),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  rules: Schema.String.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => ""),
+        Schema.decodeUnknownEffect(Schema.String),
+      ),
+    ),
+  ),
+  max_tokens: Schema.NullOr(Schema.Int).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => null),
+        Schema.decodeUnknownEffect(Schema.NullOr(Schema.Int)),
+      ),
+    ),
+  ),
+  mode: Schema.Literals(["agent", "ask", "code_mode", "manual"]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "ask"),
+        Schema.decodeUnknownEffect(
+          Schema.Literals(["agent", "ask", "code_mode", "manual"]),
+        ),
+      ),
+    ),
+  ),
   inline_tooltip: Schema.optional(Schema.Boolean),
-  max_tokens: Schema.optional(Schema.Int),
-  mode: Schema.optional(
-    Schema.Literals(["agent", "ask", "code_mode", "manual"]),
+  allow_provider_config: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => true),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
   ),
   models: Schema.optional(AiModelConfig),
-  ollama: Schema.optional(OpenAiConfig),
   open_ai: Schema.optional(OpenAiConfig),
-  open_ai_compatible: Schema.optional(OpenAiConfig),
-  opencode_go: Schema.optional(OpenAiConfig),
+  anthropic: Schema.optional(AnthropicConfig),
+  google: Schema.optional(GoogleAiConfig),
+  bedrock: Schema.optional(BedrockConfig),
+  azure: Schema.optional(OpenAiConfig),
+  ollama: Schema.optional(OpenAiConfig),
+  github: Schema.optional(GitHubConfig),
   openrouter: Schema.optional(OpenAiConfig),
-  rules: Schema.optional(Schema.String),
   wandb: Schema.optional(OpenAiConfig),
+  opencode_go: Schema.optional(OpenAiConfig),
+  custom_providers: Schema.Record(Schema.String, OpenAiConfig).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => ({})),
+        Schema.decodeUnknownEffect(Schema.Record(Schema.String, OpenAiConfig)),
+      ),
+    ),
+  ),
+  open_ai_compatible: Schema.optional(OpenAiConfig),
 }).annotate({ identifier: "AiConfig" });
 export type AiConfig = typeof AiConfig.Type;
 
 /**
- * Configuration for a single cache store.
- */
-export const StoreConfig = Schema.Struct({
-  args: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-  type: Schema.optional(Schema.Literals(["file", "redis", "rest", "tiered"])),
-}).annotate({ identifier: "StoreConfig" });
-export type StoreConfig = typeof StoreConfig.Type;
-
-/**
- * Configuration for caching.
+ * Configuration options for Python Language Server.
  *
- * `verification` is the signature-checking posture; `store` is the backing
- * store, or a list of stores composed into a `TieredStore`.
+ * pylsp handles completion, hover, go-to-definition, and diagnostics.
  */
-export const CacheConfig = Schema.Struct({
-  store: Schema.optional(
-    Schema.Union([Schema.Array(StoreConfig), StoreConfig]),
+export const PythonLanguageServerConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
   ),
-  verification: Schema.optional(Schema.Literals(["off", "on", "strict"])),
-}).annotate({ identifier: "CacheConfig" });
-export type CacheConfig = typeof CacheConfig.Type;
-
-/**
- * Configuration for code completion.
- *
- * A dict with key/value pairs configuring code completion in the marimo
- * editor.
- *
- * **Keys.**
- *
- * - `activate_on_typing`: if `False`, completion won't activate
- * until the completion hotkey is entered
- * - `signature_hint_on_typing`: if `False`, signature hint won't be shown when typing
- * - `copilot`: one of `"github"`, `"codeium"`, or `"custom"`
- * - `codeium_api_key`: the Codeium API key
- * - `auto_close_pairs`: if `False`, typing an opening bracket, parenthesis,
- * or quote will not automatically insert the closing character
- */
-export const CompletionConfig = Schema.Struct({
-  activate_on_typing: Schema.Boolean,
-  api_key: Schema.optional(Schema.NullOr(Schema.String)),
-  auto_close_pairs: Schema.optional(Schema.Boolean),
-  base_url: Schema.optional(Schema.NullOr(Schema.String)),
-  codeium_api_key: Schema.optional(Schema.NullOr(Schema.String)),
-  copilot: Schema.Union([
-    Schema.Boolean,
-    Schema.Literals(["codeium", "custom", "github"]),
-  ]),
-  model: Schema.optional(Schema.NullOr(Schema.String)),
-  signature_hint_on_typing: Schema.Boolean,
-}).annotate({ identifier: "CompletionConfig" });
-export type CompletionConfig = typeof CompletionConfig.Type;
-
-/**
- * Configuration for datasources panel.
- *
- * **Keys.**
- *
- * - `auto_discover_schemas`: if `True`, include schemas in the datasource
- * - `auto_discover_tables`: if `True`, include tables in the datasource
- * - `auto_discover_columns`: if `True`, include columns & table metadata in the datasource
- */
-export const DatasourcesConfig = Schema.Struct({
-  auto_discover_columns: Schema.optional(
-    Schema.Union([Schema.Boolean, Schema.Literal("auto")]),
+  enable_mypy: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => true),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
   ),
-  auto_discover_schemas: Schema.optional(
-    Schema.Union([Schema.Boolean, Schema.Literal("auto")]),
+  enable_ruff: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => true),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
   ),
-  auto_discover_tables: Schema.optional(
-    Schema.Union([Schema.Boolean, Schema.Literal("auto")]),
+  enable_flake8: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
   ),
-}).annotate({ identifier: "DatasourcesConfig" });
-export type DatasourcesConfig = typeof DatasourcesConfig.Type;
-
-/**
- * Configuration options for diagnostics.
- *
- * **Keys.**
- *
- * - `enabled`: if `True`, diagnostics will be shown in the editor
- * - `sql_linter`: if `True`, SQL cells will have linting enabled
- */
-export const DiagnosticsConfig = Schema.Struct({
-  enabled: Schema.optional(Schema.Boolean),
-  sql_linter: Schema.optional(Schema.Boolean),
-}).annotate({ identifier: "DiagnosticsConfig" });
-export type DiagnosticsConfig = typeof DiagnosticsConfig.Type;
-
-/**
- * Configuration for display.
- *
- * **Keys.**
- *
- * - `theme`: `"light"`, `"dark"`, or `"system"`
- * - `code_editor_font_size`: font size for the code editor
- * - `cell_output`: `"above"` or `"below"`
- * - `dataframes`: `"rich"` or `"plain"`
- * - `custom_css`: list of paths to custom CSS files
- * - `default_table_page_size`: default number of rows to display in tables
- * - `default_table_max_columns`: default maximum number of columns to display in tables
- * - `reference_highlighting`: if `True`, highlight reactive variable references
- * - `code_lens`: if `True`, show inline icons in cell editors linking
- *   datasources, storage buckets, and caches to their panels
- * - `locale`: locale for date formatting and internationalization (e.g., "en-US", "en-GB", "de-DE")
- */
-export const DisplayConfig = Schema.Struct({
-  cell_output: Schema.Literals(["above", "below"]),
-  code_editor_font_size: Schema.Int,
-  code_lens: Schema.optional(Schema.Boolean),
-  custom_css: Schema.optional(Schema.Array(Schema.String)),
-  dataframes: Schema.Literals(["plain", "rich"]),
-  default_table_max_columns: Schema.Int,
-  default_table_page_size: Schema.Int,
-  default_width: Schema.Literals([
-    "columns",
-    "compact",
-    "full",
-    "medium",
-    "normal",
-  ]),
-  locale: Schema.optional(Schema.NullOr(Schema.String)),
-  reference_highlighting: Schema.optional(Schema.Boolean),
-  theme: Schema.Literals(["dark", "light", "system"]),
-}).annotate({ identifier: "DisplayConfig" });
-export type DisplayConfig = typeof DisplayConfig.Type;
-
-/**
- * Configuration for an additional file browser root.
- *
- * **Keys.**
- *
- * - `path`: the absolute path to the folder
- * - `name`: an optional display name for the folder
- */
-export const FolderConfig = Schema.Struct({
-  name: Schema.optional(Schema.String),
-  path: Schema.String,
-}).annotate({ identifier: "FolderConfig" });
-export type FolderConfig = typeof FolderConfig.Type;
-
-/**
- * Configuration for the file browser panel.
- *
- * **Keys.**
- *
- * - `folders`: additional absolute folders to show in the file browser
- */
-export const FileBrowserConfig = Schema.Struct({
-  folders: Schema.optional(Schema.Array(FolderConfig)),
-}).annotate({ identifier: "FileBrowserConfig" });
-export type FileBrowserConfig = typeof FileBrowserConfig.Type;
-
-/**
- * Configuration for code formatting.
- *
- * **Keys.**
- *
- * - `line_length`: max line length
- */
-export const FormattingConfig = Schema.Struct({
-  line_length: Schema.Int,
-}).annotate({ identifier: "FormattingConfig" });
-export type FormattingConfig = typeof FormattingConfig.Type;
-
-/**
- * Configuration for keymaps.
- *
- * **Keys.**
- *
- * - `preset`: one of `"default"` or `"vim"`
- * - `overrides`: a dict of keymap actions to their keymap override
- * - `vimrc`: path to a vimrc file to load keymaps from
- * - `destructive_delete`: if `True`, allows deleting cells with content.
- */
-export const KeymapConfig = Schema.Struct({
-  destructive_delete: Schema.optional(Schema.Boolean),
-  overrides: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-  preset: Schema.Literals(["default", "vim"]),
-  vimrc: Schema.optional(Schema.NullOr(Schema.String)),
-}).annotate({ identifier: "KeymapConfig" });
-export type KeymapConfig = typeof KeymapConfig.Type;
+  enable_pydocstyle: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  enable_pylint: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  enable_pyflakes: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+}).annotate({ identifier: "PythonLanguageServerConfig" });
+export type PythonLanguageServerConfig = typeof PythonLanguageServerConfig.Type;
 
 /**
  * Configuration options for basedpyright Language Server.
@@ -1361,20 +1805,15 @@ export const BasedpyrightServerConfig = Schema.Struct({
 export type BasedpyrightServerConfig = typeof BasedpyrightServerConfig.Type;
 
 /**
- * Configuration options for Python Language Server.
+ * Configuration options for Ty Language Server.
  *
- * pylsp handles completion, hover, go-to-definition, and diagnostics.
+ * ty handles completion, hover, go-to-definition, and diagnostics,
+ * but we only use it for diagnostics.
  */
-export const PythonLanguageServerConfig = Schema.Struct({
-  enable_flake8: Schema.optional(Schema.Boolean),
-  enable_mypy: Schema.optional(Schema.Boolean),
-  enable_pydocstyle: Schema.optional(Schema.Boolean),
-  enable_pyflakes: Schema.optional(Schema.Boolean),
-  enable_pylint: Schema.optional(Schema.Boolean),
-  enable_ruff: Schema.optional(Schema.Boolean),
+export const TyLanguageServerConfig = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean),
-}).annotate({ identifier: "PythonLanguageServerConfig" });
-export type PythonLanguageServerConfig = typeof PythonLanguageServerConfig.Type;
+}).annotate({ identifier: "TyLanguageServerConfig" });
+export type TyLanguageServerConfig = typeof TyLanguageServerConfig.Type;
 
 /**
  * Configuration options for Pyrefly Language Server.
@@ -1388,53 +1827,213 @@ export type PyreflyLanguageServerConfig =
   typeof PyreflyLanguageServerConfig.Type;
 
 /**
- * Configuration options for Ty Language Server.
- *
- * ty handles completion, hover, go-to-definition, and diagnostics,
- * but we only use it for diagnostics.
- */
-export const TyLanguageServerConfig = Schema.Struct({
-  enabled: Schema.optional(Schema.Boolean),
-}).annotate({ identifier: "TyLanguageServerConfig" });
-export type TyLanguageServerConfig = typeof TyLanguageServerConfig.Type;
-
-/**
  * Configuration options for language servers.
- *
- * **Keys.**
- *
- * - `pylsp`: the pylsp config
- * - `basedpyright`: the basedpyright config
- * - `ty`: the ty config
- * - `pyrefly`: the pyrefly config
  */
 export const LanguageServersConfig = Schema.Struct({
-  basedpyright: Schema.optional(BasedpyrightServerConfig),
   pylsp: Schema.optional(PythonLanguageServerConfig),
-  pyrefly: Schema.optional(PyreflyLanguageServerConfig),
+  basedpyright: Schema.optional(BasedpyrightServerConfig),
   ty: Schema.optional(TyLanguageServerConfig),
+  pyrefly: Schema.optional(PyreflyLanguageServerConfig),
 }).annotate({ identifier: "LanguageServersConfig" });
 export type LanguageServersConfig = typeof LanguageServersConfig.Type;
+
+/**
+ * Configuration options for diagnostics.
+ */
+export const DiagnosticsConfig = Schema.Struct({
+  enabled: Schema.optional(Schema.Boolean),
+  sql_linter: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => true),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+}).annotate({ identifier: "DiagnosticsConfig" });
+export type DiagnosticsConfig = typeof DiagnosticsConfig.Type;
 
 /**
  * Configuration for lint rule selection.
  *
  * Follows ruff-inspired semantics for selecting which rules to run
  * during `marimo check`.
- *
- * **Keys.**
- *
- * - `select`: list of rule code prefixes that replaces the default
- *   enabled set. Use `"ALL"` to select all rules.
- *   Example: `["MB", "MR001"]`
- * - `ignore`: list of rule code prefixes to remove from the
- *   enabled set.
  */
 export const LintConfig = Schema.Struct({
-  ignore: Schema.optional(Schema.Array(Schema.String)),
-  select: Schema.optional(Schema.Array(Schema.String)),
+  select: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => []),
+        Schema.decodeUnknownEffect(Schema.Array(Schema.String)),
+      ),
+    ),
+  ),
+  ignore: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => []),
+        Schema.decodeUnknownEffect(Schema.Array(Schema.String)),
+      ),
+    ),
+  ),
 }).annotate({ identifier: "LintConfig" });
 export type LintConfig = typeof LintConfig.Type;
+
+/**
+ * Configuration for experimental features.
+ *
+ * Features exposed on the frontend must match the frontend config.
+ */
+export const ExperimentalConfig = Schema.Struct({
+  markdown: Schema.optional(Schema.Boolean),
+  wasm_layouts: Schema.optional(Schema.Boolean),
+  external_agents: Schema.optional(Schema.Boolean),
+  isolate_apps: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  debugger: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  line_timing: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+  execution_type: Schema.Literals(["relaxed", "strict"]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "relaxed"),
+        Schema.decodeUnknownEffect(Schema.Literals(["relaxed", "strict"])),
+      ),
+    ),
+  ),
+}).annotate({ identifier: "ExperimentalConfig" });
+export type ExperimentalConfig = typeof ExperimentalConfig.Type;
+
+/**
+ * Configuration for snippets.
+ */
+export const SnippetsConfig = Schema.Struct({
+  custom_paths: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => []),
+        Schema.decodeUnknownEffect(Schema.Array(Schema.String)),
+      ),
+    ),
+  ),
+  include_default_snippets: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => true),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
+}).annotate({ identifier: "SnippetsConfig" });
+export type SnippetsConfig = typeof SnippetsConfig.Type;
+
+/**
+ * Configuration for datasources panel.
+ */
+export const DatasourcesConfig = Schema.Struct({
+  auto_discover_schemas: Schema.optional(
+    Schema.Union([Schema.Boolean, Schema.Literal("auto")]),
+  ),
+  auto_discover_tables: Schema.optional(
+    Schema.Union([Schema.Boolean, Schema.Literal("auto")]),
+  ),
+  auto_discover_columns: Schema.optional(
+    Schema.Union([Schema.Boolean, Schema.Literal("auto")]),
+  ),
+}).annotate({ identifier: "DatasourcesConfig" });
+export type DatasourcesConfig = typeof DatasourcesConfig.Type;
+
+/**
+ * Configuration for an additional file browser root.
+ */
+export const FolderConfig = Schema.Struct({
+  path: Schema.String,
+  name: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => null),
+        Schema.decodeUnknownEffect(Schema.NullOr(Schema.String)),
+      ),
+    ),
+  ),
+}).annotate({ identifier: "FolderConfig" });
+export type FolderConfig = typeof FolderConfig.Type;
+
+/**
+ * Configuration for the file browser panel.
+ */
+export const FileBrowserConfig = Schema.Struct({
+  folders: Schema.Array(FolderConfig).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => []),
+        Schema.decodeUnknownEffect(Schema.Array(FolderConfig)),
+      ),
+    ),
+  ),
+}).annotate({ identifier: "FileBrowserConfig" });
+export type FileBrowserConfig = typeof FileBrowserConfig.Type;
+
+/**
+ * Configuration for sharing features.
+ */
+export const SharingConfig = Schema.Struct({
+  html: Schema.optional(Schema.Boolean),
+  wasm: Schema.optional(Schema.Boolean),
+  molab: Schema.optional(Schema.Boolean),
+}).annotate({ identifier: "SharingConfig" });
+export type SharingConfig = typeof SharingConfig.Type;
+
+/**
+ * Configuration for STDIO transport MCP servers
+ */
+export const MCPServerStdioConfig = Schema.Struct({
+  __marimo_transport__: Schema.Literal("stdio"),
+  command: Schema.String,
+  args: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  env: Schema.optional(
+    Schema.NullOr(Schema.Record(Schema.String, Schema.String)),
+  ),
+  disabled: Schema.optional(Schema.NullOr(Schema.Boolean)),
+}).annotate({ identifier: "MCPServerStdioConfig" });
+export type MCPServerStdioConfig = typeof MCPServerStdioConfig.Type;
+
+/**
+ * Configuration for Streamable HTTP transport MCP servers
+ */
+export const MCPServerStreamableHttpConfig = Schema.Struct({
+  __marimo_transport__: Schema.Literal("http"),
+  url: Schema.String,
+  headers: Schema.optional(
+    Schema.NullOr(Schema.Record(Schema.String, Schema.String)),
+  ),
+  timeout: Schema.optional(Schema.NullOr(Schema.Number)),
+  env: Schema.optional(
+    Schema.NullOr(Schema.Record(Schema.String, Schema.String)),
+  ),
+  disabled: Schema.optional(Schema.NullOr(Schema.Boolean)),
+}).annotate({ identifier: "MCPServerStreamableHttpConfig" });
+export type MCPServerStreamableHttpConfig =
+  typeof MCPServerStreamableHttpConfig.Type;
 
 /**
  * Configuration for MCP servers
@@ -1445,233 +2044,197 @@ export type LintConfig = typeof LintConfig.Type;
 export const MCPConfig = Schema.Struct({
   mcpServers: Schema.Record(
     Schema.String,
-    Schema.Record(Schema.String, Schema.Unknown),
+    Schema.Union([MCPServerStdioConfig, MCPServerStreamableHttpConfig]),
+  ).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => ({})),
+        Schema.decodeUnknownEffect(
+          Schema.Record(
+            Schema.String,
+            Schema.Union([MCPServerStdioConfig, MCPServerStreamableHttpConfig]),
+          ),
+        ),
+      ),
+    ),
   ),
-  presets: Schema.optional(
-    Schema.Array(Schema.Literals(["context7", "marimo"])),
+  presets: Schema.Array(Schema.Literals(["context7", "marimo"])).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => []),
+        Schema.decodeUnknownEffect(
+          Schema.Array(Schema.Literals(["context7", "marimo"])),
+        ),
+      ),
+    ),
   ),
 }).annotate({ identifier: "MCPConfig" });
 export type MCPConfig = typeof MCPConfig.Type;
-
-/**
- * Configuration options for package management.
- *
- * **Keys.**
- *
- * - `manager`: the package manager to use
- */
-export const PackageManagementConfig = Schema.Struct({
-  manager: Schema.Literals(["pip", "pixi", "poetry", "rye", "uv"]),
-}).annotate({ identifier: "PackageManagementConfig" });
-export type PackageManagementConfig = typeof PackageManagementConfig.Type;
-
-/**
- * Configuration for runtime.
- *
- * **Keys.**
- *
- * - `auto_instantiate`: if `False`, cells won't automatically
- *     run on startup. This only applies when editing a notebook,
- *     and not when running as an application.
- *     The default is `True`.
- * - `auto_reload`: if `lazy`, cells importing modified modules will marked
- *   as stale; if `autorun`, affected cells will be automatically run. similar
- *   to IPython's %autoreload extension but with more code intelligence.
- * - `reactive_tests`: if `True`, marimo will automatically run pytest on cells containing only test functions and test classes.
- *   execution.
- * - `on_cell_change`: if `lazy`, cells will be marked stale when their
- *   ancestors run but won't autorun; if `autorun`, cells will automatically
- *   run when their ancestors run.
- * - `execution_type`: if `relaxed`, marimo will not clone cell declarations;
- *   if `strict` marimo will clone cell declarations by default, avoiding
- *   hidden potential state build up.
- * - `watcher_on_save`: how to handle file changes when saving. `"lazy"` marks
- *     affected cells as stale, `"autorun"` automatically runs affected cells.
- * - `output_max_bytes`: the maximum size in bytes of cell outputs; larger
- *     values may affect frontend performance
- * - `serve_cached_sessions_in_apps`: if `True`, initialize applications with session cache.
- *     The default is `False`.
- * - `std_stream_max_bytes`: the maximum size in bytes of console outputs;
- *   larger values may affect frontend performance
- * - `pythonpath`: a list of directories to add to the Python search path.
- *     Directories will be added to the head of sys.path. Similar to the
- *     `PYTHONPATH` environment variable, the directories will be included in
- *     where Python will look for imported modules.
- * - `dotenv`: a list of paths to `.env` files to load.
- *     If the file does not exist, it will be silently ignored. Relative
- *     paths resolve against the directory holding the `pyproject.toml`,
- *     or the notebook's directory when there is none. The default is
- *     `[".env"]`.
- * - `default_sql_output`: the default output format for SQL queries. Can be one of:
- *     `"auto"`, `"native"`, `"polars"`, `"lazy-polars"`, or `"pandas"`.
- *     The default is `"auto"`.
- * - `default_auto_download`: an Optional list of export types to automatically snapshot your notebook as:
- *    `html`, `markdown`, `ipynb`.
- *    The default is None.
- * - `default_csv_encoding`: the default encoding for CSV exports.
- *     The default is `"utf-8"`.
- * - `show_tracebacks`: if `True`, show detailed error tracebacks in run mode.
- *     When enabled, exceptions will display a clickable toast that opens a modal with the full traceback.
- *     The default is `False`.
- */
-export const RuntimeConfig = Schema.Struct({
-  auto_instantiate: Schema.Boolean,
-  auto_reload: Schema.Literals(["autorun", "lazy", "off"]),
-  default_auto_download: Schema.optional(
-    Schema.Array(Schema.Literals(["html", "ipynb", "markdown"])),
-  ),
-  default_csv_encoding: Schema.optional(Schema.String),
-  default_sql_output: Schema.Literals([
-    "auto",
-    "lazy-polars",
-    "native",
-    "pandas",
-    "polars",
-  ]),
-  dotenv: Schema.optional(Schema.Array(Schema.String)),
-  on_cell_change: Schema.Literals(["autorun", "lazy"]),
-  output_max_bytes: Schema.Int,
-  pythonpath: Schema.optional(Schema.Array(Schema.String)),
-  reactive_tests: Schema.Boolean,
-  serve_cached_sessions_in_apps: Schema.optional(Schema.Boolean),
-  show_tracebacks: Schema.optional(Schema.Boolean),
-  std_stream_max_bytes: Schema.Int,
-  watcher_on_save: Schema.Literals(["autorun", "lazy"]),
-}).annotate({ identifier: "RuntimeConfig" });
-export type RuntimeConfig = typeof RuntimeConfig.Type;
-
-/**
- * Configuration for saving.
- *
- * **Keys.**
- *
- * - `autosave`: one of `"off"` or `"after_delay"`
- * - `delay`: number of milliseconds to wait before autosaving
- * - `format_on_save`: if `True`, format the code on save
- */
-export const SaveConfig = Schema.Struct({
-  autosave: Schema.Literals(["after_delay", "off"]),
-  autosave_delay: Schema.Int,
-  format_on_save: Schema.Boolean,
-}).annotate({ identifier: "SaveConfig" });
-export type SaveConfig = typeof SaveConfig.Type;
-
-/**
- * Configuration for the server.
- *
- * **Keys.**
- *
- * - `browser`: the web browser to use. `"default"` or a browser registered
- *     with Python's webbrowser module (eg, `"firefox"` or `"chrome"`)
- * - `follow_symlink`: if true, the server will follow symlinks it finds
- *     inside its static assets directory.
- * - `disable_file_downloads`: if true, the file download button will be
- *     hidden in the file explorer.
- * - `transport`: experimental. The transport used to stream kernel
- *     messages to the frontend, typically set with the
- *     `MARIMO_SERVER_TRANSPORT` environment variable. `"websocket"`
- *     (default) uses the `/ws` WebSocket endpoint; `"sse"` uses
- *     server-sent events over HTTP, for deployments behind proxies or
- *     services that do not support WebSockets. Terminal, LSP, and
- *     real-time collaboration still require WebSockets; RTC is disabled
- *     when using `"sse"`.
- */
-export const ServerConfig = Schema.Struct({
-  browser: Schema.Union([Schema.Literal("default"), Schema.String]),
-  disable_file_downloads: Schema.optional(Schema.Boolean),
-  follow_symlink: Schema.Boolean,
-  transport: Schema.optional(Schema.Literals(["sse", "websocket"])),
-}).annotate({ identifier: "ServerConfig" });
-export type ServerConfig = typeof ServerConfig.Type;
-
-/**
- * Configuration for sharing features.
- *
- * **Keys.**
- *
- * - `html`: if `False`, HTML sharing options will be hidden from the UI
- * - `wasm`: if `False`, WebAssembly sharing options will be hidden from the UI
- * - `molab`: if `False`, molab sharing options will be hidden from the UI
- */
-export const SharingConfig = Schema.Struct({
-  html: Schema.optional(Schema.Boolean),
-  molab: Schema.optional(Schema.Boolean),
-  wasm: Schema.optional(Schema.Boolean),
-}).annotate({ identifier: "SharingConfig" });
-export type SharingConfig = typeof SharingConfig.Type;
-
-/**
- * Cache-signing trust and identity.
- *
- * `trusted_signers` maps a key fingerprint (`"SHA256:<base64>"`) to an
- * advisory label. Trusting a key allows arbitrary code execution from its
- * holder on this machine — a cache restore is `pickle.loads` — so there is no
- * lesser cache-only grant. `private_key_path` is this machine's signing
- * identity; it is never serialized to the frontend.
- */
-export const SigningConfig = Schema.Struct({
-  private_key_path: Schema.optional(Schema.String),
-  trusted_signers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-}).annotate({ identifier: "SigningConfig" });
-export type SigningConfig = typeof SigningConfig.Type;
-
-/**
- * Configuration for snippets.
- *
- * **Keys.**
- *
- * - `custom_path`: the path to the custom snippets directory
- */
-export const SnippetsConfig = Schema.Struct({
-  custom_paths: Schema.optional(Schema.Array(Schema.String)),
-  include_default_snippets: Schema.optional(Schema.Boolean),
-}).annotate({ identifier: "SnippetsConfig" });
-export type SnippetsConfig = typeof SnippetsConfig.Type;
 
 /**
  * Configuration for an external Python environment in edit mode.
  *
  * Launches the notebook kernel in an existing virtualenv. Applies to
  * single notebooks and directories when editing without `--sandbox`.
- *
- * **Keys.**
- *
- * - `path`: path to a virtualenv directory (absolute or relative to
- *   pyproject.toml)
- * - `writable`: if true, marimo will manage script metadata (inline
- *   dependencies). Defaults to false.
  */
 export const VenvConfig = Schema.Struct({
-  path: Schema.optional(Schema.String),
-  writable: Schema.optional(Schema.Boolean),
+  path: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => null),
+        Schema.decodeUnknownEffect(Schema.NullOr(Schema.String)),
+      ),
+    ),
+  ),
+  writable: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => false),
+        Schema.decodeUnknownEffect(Schema.Boolean),
+      ),
+    ),
+  ),
 }).annotate({ identifier: "VenvConfig" });
 export type VenvConfig = typeof VenvConfig.Type;
+
+/**
+ * Configuration for a single cache store.
+ */
+export const StoreConfig = Schema.Struct({
+  type: Schema.Union([
+    Schema.Literals(["file", "redis", "rest", "tiered"]),
+    Schema.String,
+  ]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "file"),
+        Schema.decodeUnknownEffect(
+          Schema.Union([
+            Schema.Literals(["file", "redis", "rest", "tiered"]),
+            Schema.String,
+          ]),
+        ),
+      ),
+    ),
+  ),
+  args: Schema.Record(Schema.String, Schema.Unknown).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => ({})),
+        Schema.decodeUnknownEffect(
+          Schema.Record(Schema.String, Schema.Unknown),
+        ),
+      ),
+    ),
+  ),
+}).annotate({ identifier: "StoreConfig" });
+export type StoreConfig = typeof StoreConfig.Type;
+
+/**
+ * Configuration for caching.
+ */
+export const CacheConfig = Schema.Struct({
+  verification: Schema.Literals(["off", "on", "strict"]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "off"),
+        Schema.decodeUnknownEffect(Schema.Literals(["off", "on", "strict"])),
+      ),
+    ),
+  ),
+  store: Schema.NullOr(
+    Schema.Union([Schema.Array(StoreConfig), StoreConfig]),
+  ).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => null),
+        Schema.decodeUnknownEffect(
+          Schema.NullOr(Schema.Union([Schema.Array(StoreConfig), StoreConfig])),
+        ),
+      ),
+    ),
+  ),
+  loader: Schema.Union([
+    Schema.Literals(["json", "lazy", "pickle"]),
+    Schema.String,
+  ]).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => "lazy"),
+        Schema.decodeUnknownEffect(
+          Schema.Union([
+            Schema.Literals(["json", "lazy", "pickle"]),
+            Schema.String,
+          ]),
+        ),
+      ),
+    ),
+  ),
+}).annotate({ identifier: "CacheConfig" });
+export type CacheConfig = typeof CacheConfig.Type;
+
+/**
+ * Cache-signing trust and identity.
+ */
+export const SigningConfig = Schema.Struct({
+  trusted_signers: Schema.Record(Schema.String, Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => ({})),
+        Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.String)),
+      ),
+    ),
+  ),
+  private_key_path: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => null),
+        Schema.decodeUnknownEffect(Schema.NullOr(Schema.String)),
+      ),
+    ),
+  ),
+}).annotate({ identifier: "SigningConfig" });
+export type SigningConfig = typeof SigningConfig.Type;
 
 /**
  * Configuration for the marimo editor
  */
 export const MarimoConfig = Schema.Struct({
+  completion: Schema.optional(CompletionConfig),
+  display: Schema.optional(DisplayConfig),
+  formatting: Schema.optional(FormattingConfig),
+  keymap: Schema.optional(KeymapConfig),
+  runtime: Schema.optional(RuntimeConfig),
+  save: Schema.optional(SaveConfig),
+  server: Schema.optional(ServerConfig),
+  package_management: Schema.optional(PackageManagementConfig),
   ai: Schema.optional(AiConfig),
-  cache: Schema.optional(CacheConfig),
-  completion: CompletionConfig,
-  datasources: Schema.optional(DatasourcesConfig),
-  diagnostics: Schema.optional(DiagnosticsConfig),
-  display: DisplayConfig,
-  experimental: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-  file_browser: Schema.optional(FileBrowserConfig),
-  formatting: FormattingConfig,
-  keymap: KeymapConfig,
   language_servers: Schema.optional(LanguageServersConfig),
+  diagnostics: Schema.optional(DiagnosticsConfig),
   lint: Schema.optional(LintConfig),
-  mcp: Schema.optional(MCPConfig),
-  package_management: PackageManagementConfig,
-  runtime: RuntimeConfig,
-  save: SaveConfig,
-  server: ServerConfig,
-  sharing: Schema.optional(SharingConfig),
-  signing: Schema.optional(SigningConfig),
+  experimental: Schema.optional(ExperimentalConfig),
   snippets: Schema.optional(SnippetsConfig),
+  datasources: Schema.optional(DatasourcesConfig),
+  file_browser: Schema.NullOr(FileBrowserConfig).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => null),
+        Schema.decodeUnknownEffect(Schema.NullOr(FileBrowserConfig)),
+      ),
+    ),
+  ),
+  sharing: Schema.NullOr(SharingConfig).pipe(
+    Schema.withDecodingDefaultType(
+      Effect.flatMap(
+        Effect.sync(() => null),
+        Schema.decodeUnknownEffect(Schema.NullOr(SharingConfig)),
+      ),
+    ),
+  ),
+  mcp: Schema.optional(MCPConfig),
   venv: Schema.optional(VenvConfig),
+  cache: Schema.optional(CacheConfig),
+  signing: Schema.optional(SigningConfig),
 }).annotate({ identifier: "MarimoConfig" });
 export type MarimoConfig = typeof MarimoConfig.Type;
 
