@@ -58,7 +58,7 @@ Rules:
 ## Layer composition
 
 - Export an open `layer`; compose production dependencies in
-  `features/Main.ts` and `extension.ts`.
+  `Main.ts` and `extension.ts`.
 - Use `Layer.mergeAll(...)` for peers and `Layer.provide([...])` for dependency
   levels.
 - Use `Layer.provideMerge(...)` only when the provided output must remain
@@ -84,9 +84,9 @@ Import these modules as ESM namespaces and compose `Module.layer`.
 ## Runtime boundaries
 
 Most code runs through the application `ManagedRuntime` created in
-`features/Main.ts`. Avoid service-local runtimes.
+`Main.ts`. Avoid service-local runtimes.
 
-At VS Code and language-client callback boundaries, capture the current context
+At VS Code and Pyodide callback boundaries, capture the current context
 with `Effect.runPromiseWith` or `Effect.runForkWith`. Domain code returns
 effects while adapters run them.
 
@@ -152,8 +152,8 @@ Beside the mirror, `tests/fake` holds fakes of external boundaries,
 data, and `tests/vscode` holds the extension-host suite. Read a neighbouring
 test for the conventions; the rules below are the ones a test file cannot show.
 
-- Fake only external boundaries, such as VS Code, the language servers, the
-  Python extension, and telemetry; `tests/fake` is the current list.
+- Fake only external boundaries, such as VS Code, the Python extension, and
+  telemetry; `tests/fake` is the current list.
   Everything else runs the production layer. A fake earns a module under
   `tests/fake` when it has a second consumer.
 - Observe through the fakes. Do not add observation ports to production

@@ -154,10 +154,10 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm build
-          pnpm embed-sdist
 
-      # Process-backed tests start marimo-lsp with `uv run`. Resolve the
-      # project here so a cold runner does not pay for it inside a test hook.
+      # Process-backed tests and the host smoke test run kernels in the
+      # project's Python. Resolve it here so a cold runner does not pay for it
+      # inside a test hook.
       - name: Sync the marimo-lsp environment
         run: uv sync --frozen
         working-directory: marimo-lsp
@@ -168,11 +168,11 @@ jobs:
 
       # Runs on every matrix OS: the release workflow builds this bundle on
       # Windows too, and Windows-only breakage otherwise first surfaces there.
-      - name: Build and test the WASM language server
-        id: wasm-lsp
+      - name: Build the Pyodide bundle and smoke-test the host
+        id: host
         env:
           TURBO_TOKEN: ${{ steps.secrets.outputs.TURBO_TOKEN }}
-        run: pnpm verify:wasm-lsp
+        run: pnpm verify:host
         working-directory: marimo-lsp/extension
 
       - name: Upload TypeScript coverage
@@ -196,8 +196,8 @@ jobs:
       #  working-directory: marimo-lsp/extension
       #  if: runner.os != 'Linux'
 
-      - name: Run the bundled language server against minimum and upstream kernels
-        if: ${{ !cancelled() && runner.os == 'Linux' && steps.wasm-lsp.outcome == 'success' }}
+      - name: Run the host against minimum and upstream kernels
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.host.outcome == 'success' }}
         working-directory: marimo-lsp
         run: |
           minimum="$(uv run --no-project --python 3.13 python -c 'from scripts.marimo_version import check; print(check().kernel_compatibility_floor)')"
@@ -205,7 +205,7 @@ jobs:
             kernel_env="$(mktemp -d)"
             uv venv --python 3.13 "$kernel_env"
             uv pip install --python "$kernel_env/bin/python" "$requirement"
-            pnpm -C extension test:wasm-lsp "$kernel_env/bin/python"
+            pnpm -C extension test:host "$kernel_env/bin/python"
           done
 
   python-lint:

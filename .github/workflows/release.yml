@@ -220,9 +220,8 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm build
-          pnpm embed-sdist
-          pnpm build:wasm-lsp
-          pnpm test:wasm-lsp
+          pnpm build:wasm
+          pnpm test:host
 
       - name: Package extension
         working-directory: marimo-lsp/extension
@@ -295,9 +294,8 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm build
-          pnpm embed-sdist
-          pnpm build:wasm-lsp
-          pnpm test:wasm-lsp
+          pnpm build:wasm
+          pnpm test:host
 
       # NOTE: No pip install for uv - this is the universal fallback without bundled binary
 

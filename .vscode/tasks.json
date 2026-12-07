@@ -27,10 +27,10 @@
       }
     },
     {
-      "label": "Build WASM Language Server",
+      "label": "Build the Pyodide bundle",
       "type": "shell",
       "command": "pnpm",
-      "args": ["run", "build:wasm-lsp"],
+      "args": ["run", "build:wasm"],
       "options": {
         "cwd": "${workspaceFolder}/extension"
       }
@@ -40,7 +40,7 @@
       "dependsOn": [
         "Install Dependencies",
         "Build Extension",
-        "Build WASM Language Server"
+        "Build the Pyodide bundle"
       ],
       "dependsOrder": "sequence",
       "problemMatcher": []
