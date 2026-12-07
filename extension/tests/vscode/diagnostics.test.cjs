@@ -70,9 +70,11 @@ suite("diagnostics", function () {
   test("shows a blocked cell's multiple-definition error and removes it after correction", async function () {
     this.timeout(30_000);
     await using ctx = createTestContext();
-    const nb = await ctx.writeAndOpenNotebook(makeSource(["x = 10", "x = 5"]));
+    const nb = await ctx.writeAndOpenNotebook(makeSource(["x = 10", "y = 5"]));
     await selectKernel(nb);
     await runCell(nb.cellAt(0));
+
+    await editCell(nb.cellAt(1), "x = 5");
 
     // A graph diagnostic does not have a successful/failed kernel execution
     // summary, so wait for its output instead of using runCell's run barrier.

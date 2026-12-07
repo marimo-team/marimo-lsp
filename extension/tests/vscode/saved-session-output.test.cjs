@@ -43,7 +43,7 @@ sys.pycache_prefix = None
 
 from marimo._messaging.cell_output import CellChannel, CellOutput
 from marimo._messaging.notification import CellNotification
-from marimo._runtime.commands import ExecuteCellsCommand
+from marimo._runtime.commands import SyncGraphCommand
 from marimo._session.notebook.file_manager import AppFileManager
 from marimo._session.state.serialize import (
     _script_metadata_hash,
@@ -57,7 +57,9 @@ app = AppFileManager(notebook_path).app
 cell_ids = tuple(app.cell_manager.cell_ids())
 codes = tuple(app.cell_manager.codes())
 view = SessionView()
-view.add_control_request(ExecuteCellsCommand(cell_ids=cell_ids, codes=codes))
+view.add_control_request(
+    SyncGraphCommand(cells=dict(zip(cell_ids, codes)), run_ids=list(cell_ids), delete_ids=[])
+)
 view.add_notification(
     CellNotification(
         cell_id=cell_ids[0],
