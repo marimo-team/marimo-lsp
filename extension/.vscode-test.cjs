@@ -14,7 +14,8 @@ module.exports = defineConfig([
     label: "extension",
     files: "tests/vscode/*.test.cjs",
     version: "insiders",
-    workspaceFolder: "./tests/fixtures/sampleWorkspace",
+    // Discover the same .venv that runs the process-backed host tests.
+    workspaceFolder: "..",
     launchArgs: [`--user-data-dir=${userDataDir}`],
     installExtensions: ["ms-python.python"],
     mocha: {
