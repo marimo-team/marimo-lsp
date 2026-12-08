@@ -19,9 +19,17 @@ Generator = tuple[str, pathlib.Path, Callable[[], str]]
 
 
 def notebook_codec() -> str:
-    return subprocess.run(
+    source = subprocess.run(
         ["pnpm", "-C", "extension", "exec", "node", "scripts/generate-codec.mts"],  # noqa: S607
         cwd=ROOT,
+        stdout=subprocess.PIPE,
+        check=True,
+        encoding="utf-8",
+    ).stdout
+    return subprocess.run(
+        ["uv", "run", "ruff", "format", "-"],  # noqa: S607
+        cwd=ROOT,
+        input=source,
         stdout=subprocess.PIPE,
         check=True,
         encoding="utf-8",

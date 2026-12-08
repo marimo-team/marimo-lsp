@@ -43,7 +43,7 @@ it.live(
     );
     Vitest.expect(yield* codec.encode(notebook)).toBe(source);
     Vitest.expect(error).toBeInstanceOf(NotebookCodec.CodecError);
-    Vitest.expect(error.message).toContain("marimo.App");
+    Vitest.expect(error.message).toBe("`marimo.App` definition expected.");
   }),
   30_000,
 );

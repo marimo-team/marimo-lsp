@@ -3,19 +3,29 @@
 
 """The notebook codec's wire types and Python handler interface."""
 
+import typing
 from abc import ABC, abstractmethod
-from typing import Any, assert_never
 
 import msgspec
 from marimo._core import protocol
+
+from marimo_lsp import result
 
 
 class Notebook(msgspec.Struct, frozen=True):
     """The Notebook record carried by codec calls and results."""
 
     cells: list[protocol.CellInput]
-    app_config: dict[str, Any]
+    app_config: dict[str, typing.Any]
     header: str | None = None
+
+
+class CodecError(
+    msgspec.Struct, frozen=True, tag_field="_tag", tag="NotebookCodec.CodecError"
+):
+    """The CodecError record carried by codec calls and results."""
+
+    message: str
 
 
 class Decode:
@@ -26,7 +36,7 @@ class Decode:
 
         payload: str
 
-    type Result = Notebook
+    type Result = result.Result[Notebook, CodecError]
 
 
 class Encode:
@@ -37,7 +47,7 @@ class Encode:
 
         payload: Notebook
 
-    type Result = str
+    type Result = result.Result[str, CodecError]
 
 
 type Call = Decode.Call | Encode.Call
@@ -56,13 +66,13 @@ class Rpcs(ABC):
         """Handle the Encode request."""
 
     def dispatch(self, request: str) -> str:
-        """Decode an Effect request and return its handler's JSON-encoded result."""
+        """Decode an Effect request and return its handler's exit as JSON."""
         call = _decoder.decode(request)
         match call:
             case Decode.Call():
-                result = self.decode(call)
+                outcome = self.decode(call)
             case Encode.Call():
-                result = self.encode(call)
+                outcome = self.encode(call)
             case _:
-                assert_never(call)
-        return msgspec.json.encode(result).decode()
+                typing.assert_never(call)
+        return result.encode_exit(outcome)

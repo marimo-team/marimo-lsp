@@ -1,4 +1,5 @@
 /** Generate the Python calls and handlers from NotebookCodec's Effect RPC group. */
+import { referencePolicy } from "@marimo-team/host-protocol/Host";
 import * as Core from "@marimo-team/host-protocol/Schemas";
 import { Schema, SchemaRepresentation } from "effect";
 
@@ -14,6 +15,8 @@ const records = new Map<string, string>();
 /** Python wire types used by the codec. Named marimo models come from core. */
 function pythonType(type: SchemaRepresentation.Representation): string {
   switch (type._tag) {
+    case "Never":
+      return "typing.Never";
     case "String":
       return "str";
     case "Null":
@@ -38,7 +41,7 @@ function pythonType(type: SchemaRepresentation.Representation): string {
       break;
     }
     case "Declaration":
-      if (type.representation?.id === "effect/schema/Json") return "Any";
+      if (type.representation?.id === "effect/schema/Json") return "typing.Any";
       break;
   }
   throw new Error(`Unsupported Python codec schema: ${type._tag}`);
@@ -49,23 +52,37 @@ function wireType(schema: Schema.Top): string {
   const { representation, references } = SchemaRepresentation.toRepresentation(
     schema.ast,
     {
-      referencePolicy: ({ ast, identifier }) =>
-        identifier && coreAsts.has(ast) ? `protocol.${identifier}` : identifier,
+      referencePolicy: (ref) => {
+        const name = referencePolicy(ref);
+        return name && coreAsts.has(ref.ast) ? `protocol.${name}` : name;
+      },
     },
   );
   for (const [name, record] of Object.entries(references)) {
     if (name.startsWith("protocol.") || records.has(name)) continue;
     if (record._tag !== "Objects")
       throw new Error(`Expected a Python record for ${name}`);
-    const fields = record.propertySignatures.map((field) => {
+    const fields: string[] = [];
+    let tagOptions = "";
+    for (const field of record.propertySignatures) {
+      if (
+        field.name === "_tag" &&
+        field.type._tag === "Literal" &&
+        typeof field.type.literal === "string"
+      ) {
+        tagOptions = `, tag_field="_tag", tag=${JSON.stringify(field.type.literal)}`;
+        continue;
+      }
       if (field.isOptional)
         throw new Error(`Unsupported optional field: ${String(field.name)}`);
       const defaultValue = field.annotations?.default === null ? " = None" : "";
-      return `    ${String(field.name)}: ${pythonType(field.type)}${defaultValue}`;
-    });
+      fields.push(
+        `    ${String(field.name)}: ${pythonType(field.type)}${defaultValue}`,
+      );
+    }
     records.set(
       name,
-      `class ${name}(msgspec.Struct, frozen=True):
+      `class ${name}(msgspec.Struct, frozen=True${tagOptions}):
     """The ${name} record carried by codec calls and results."""
 
 ${fields.join("\n")}`,
@@ -78,10 +95,11 @@ const operations = [...Rpcs.requests.values()].map((rpc) => ({
   tag: rpc._tag,
   handler: rpc._tag.replace(/(?!^)([A-Z])/g, "_$1").toLowerCase(),
   payload: wireType(rpc.payloadSchema),
-  result: wireType(rpc.successSchema),
+  success: wireType(rpc.successSchema),
+  error: wireType(rpc.errorSchema),
 }));
 const calls = operations.map(
-  ({ tag, payload, result }) => `class ${tag}:
+  ({ tag, payload, success, error }) => `class ${tag}:
     """Call and result for the ${tag} RPC."""
 
     class Call(msgspec.Struct, frozen=True, tag_field="tag", tag="${tag}"):
@@ -89,7 +107,7 @@ const calls = operations.map(
 
         payload: ${payload}
 
-    type Result = ${result}`,
+    type Result = result.Result[${success}, ${error}]`,
 );
 const methods = operations.map(
   ({ tag, handler }) => `    @abstractmethod
@@ -98,7 +116,7 @@ const methods = operations.map(
 );
 const cases = operations.map(
   ({ tag, handler }) => `            case ${tag}.Call():
-                result = self.${handler}(call)`,
+                outcome = self.${handler}(call)`,
 );
 
 process.stdout.write(`# Copyright 2026 Marimo. All rights reserved.
@@ -106,11 +124,13 @@ process.stdout.write(`# Copyright 2026 Marimo. All rights reserved.
 
 """The notebook codec's wire types and Python handler interface."""
 
+import typing
 from abc import ABC, abstractmethod
-from typing import Any, assert_never
 
 import msgspec
 from marimo._core import protocol
+
+from marimo_lsp import result
 
 
 ${[...records.values()].join("\n\n\n")}
@@ -129,11 +149,11 @@ class Rpcs(ABC):
 ${methods.join("\n\n")}
 
     def dispatch(self, request: str) -> str:
-        """Decode an Effect request and return its handler's JSON-encoded result."""
+        """Decode an Effect request and return its handler's exit as JSON."""
         call = _decoder.decode(request)
         match call:
 ${cases.join("\n")}
             case _:
-                assert_never(call)
-        return msgspec.json.encode(result).decode()
+                typing.assert_never(call)
+        return result.encode_exit(outcome)
 `);

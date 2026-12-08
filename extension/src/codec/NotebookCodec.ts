@@ -18,7 +18,7 @@ export type Notebook = typeof Notebook.Type;
 export class CodecError extends Schema.TaggedError<
   CodecError,
   { readonly brand: unique symbol }
->()("NotebookCodec.CodecError", {
+>("CodecError")("NotebookCodec.CodecError", {
   message: Schema.String,
 }) {}
 

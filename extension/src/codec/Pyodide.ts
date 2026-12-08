@@ -64,12 +64,23 @@ export const layer = Layer.effect(
       ).pipe(Scope.provide(yield* Effect.scope)),
     );
 
+    const parser = RpcSerialization.json.makeUnsafe();
     const callPython = Effect.fnUntraced(function* (
       request: RpcMessage.RequestEncoded,
     ) {
       const python = yield* codec;
       return yield* Effect.try({
-        try: (): unknown => JSON.parse(python.call(JSON.stringify(request))),
+        try: () => {
+          // SAFETY: RpcSerialization.json encodes a request object as a string.
+          // The shared Parser type also covers binary and streaming transports.
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+          const encoded = parser.encode(request) as string;
+          const [exit] = parser.decode(python.call(encoded));
+          // SAFETY: result.encode_exit returns one Success or Failure per call.
+          // RpcClient decodes its value or error with the requesting RPC's schema.
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+          return exit as RpcMessage.ResponseExitEncoded["exit"];
+        },
         catch: toCodecError,
       });
     });
@@ -85,7 +96,7 @@ export const layer = Layer.effect(
             _tag: "Exit",
             requestId: request.id,
             exit: Result.isSuccess(result)
-              ? { _tag: "Success", value: result.success }
+              ? result.success
               : {
                   _tag: "Failure",
                   cause: [{ _tag: "Fail", error: result.failure }],
