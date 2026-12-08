@@ -116,7 +116,7 @@ const methods = operations.map(
 );
 const cases = operations.map(
   ({ tag, handler }) => `            case ${tag}.Call():
-                outcome = self.${handler}(call)`,
+                return result.encode_exit(self.${handler}(call))`,
 );
 
 process.stdout.write(`# Copyright 2026 Marimo. All rights reserved.
@@ -153,7 +153,4 @@ ${methods.join("\n\n")}
         call = _decoder.decode(request)
         match call:
 ${cases.join("\n")}
-            case _:
-                typing.assert_never(call)
-        return result.encode_exit(outcome)
 `);

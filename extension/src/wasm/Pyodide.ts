@@ -14,7 +14,7 @@ import {
   type RpcMessage,
   RpcSerialization,
 } from "effect/rpc";
-import type { loadPyodide as LoadPyodide } from "pyodide";
+import type * as Pyodide from "pyodide";
 
 import * as ExtensionContext from "../platform/ExtensionContext.ts";
 
@@ -43,9 +43,7 @@ function loadHandlers(
       );
       const {
         loadPyodide,
-      }: {
-        loadPyodide: typeof LoadPyodide;
-      } = require("./bundled/wasm/pyodide.js");
+      }: typeof Pyodide = require("./bundled/wasm/pyodide.js");
       const bundleDir = NodePath.join(extensionDir, "bundled", "wasm");
       const pyodide = await loadPyodide({ indexURL: bundleDir });
       const archive = await NodeFs.readFile(

@@ -70,9 +70,6 @@ class Rpcs(ABC):
         call = _decoder.decode(request)
         match call:
             case Decode.Call():
-                outcome = self.decode(call)
+                return result.encode_exit(self.decode(call))
             case Encode.Call():
-                outcome = self.encode(call)
-            case _:
-                typing.assert_never(call)
-        return result.encode_exit(outcome)
+                return result.encode_exit(self.encode(call))

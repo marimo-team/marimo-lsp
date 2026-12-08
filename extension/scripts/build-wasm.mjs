@@ -8,9 +8,7 @@ import * as NodeUrl from "node:url";
 
 import { loadPyodide, version } from "pyodide";
 
-const extensionDir = NodePath.dirname(
-  NodeUrl.fileURLToPath(new URL("../package.json", import.meta.url)),
-);
+const extensionDir = NodePath.resolve(import.meta.dirname, "..");
 const repositoryDir = NodePath.dirname(extensionDir);
 const pyodideDir = NodePath.dirname(
   NodeUrl.fileURLToPath(import.meta.resolve("pyodide")),

@@ -19,7 +19,7 @@ Generator = tuple[str, pathlib.Path, Callable[[], str]]
 
 
 def library_rpcs() -> str:
-    source = subprocess.run(
+    source = subprocess.check_output(
         [  # noqa: S607
             "pnpm",
             "-C",
@@ -29,18 +29,14 @@ def library_rpcs() -> str:
             "scripts/generate-bundled-rpcs.mts",
         ],
         cwd=ROOT,
-        stdout=subprocess.PIPE,
-        check=True,
         encoding="utf-8",
-    ).stdout
-    return subprocess.run(
+    )
+    return subprocess.check_output(
         ["uv", "run", "ruff", "format", "-"],  # noqa: S607
         cwd=ROOT,
         input=source,
-        stdout=subprocess.PIPE,
-        check=True,
         encoding="utf-8",
-    ).stdout
+    )
 
 
 GENERATORS: tuple[Generator, ...] = (
