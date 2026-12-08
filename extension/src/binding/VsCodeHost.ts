@@ -1,12 +1,11 @@
 /**
- * On Shift+Enter, compare VS Code's cells to the host's last confirmed document.
- * Send any edits, then run the requested cells by id and etag. The child owns
- * results, including runs started by another client. The controller gets each
- * affected VS Code cell with all of its retained executions.
+ * The window host lists open marimo documents. Each has a stable id and a
+ * read-only observation stream, even before Python starts. VS Code owns the
+ * source. A child supplies runtime records and results in the chosen environment.
  *
- * Code mode can insert a cell outside VS Code. Add it to the editor before the
- * next diff. The insertion and run share a lock so the diff can't delete a cell
- * while VS Code is applying its WorkspaceEdit.
+ * A run syncs the editor with the child's last confirmed revision and submits
+ * cell ids and etags. Code-mode insertions share that lock so a concurrent run
+ * waits for the WorkspaceEdit. The lock is released once the run is accepted.
  */
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import {
@@ -28,7 +27,7 @@ import type { HttpClient } from "effect/http";
 import type { ChildProcessSpawner } from "effect/process";
 import type * as vscode from "vscode";
 
-import { LanguageId } from "../constants.ts";
+import { LanguageId, NOTEBOOK_TYPE } from "../constants.ts";
 import * as HostNotebook from "../host/HostNotebook.ts";
 import type {
   CellId,
@@ -38,24 +37,23 @@ import type {
 import { syncCells } from "../host/syncCells.ts";
 import type * as ExtensionContext from "../platform/ExtensionContext.ts";
 import * as VsCode from "../platform/VsCode.ts";
+import * as NotebookState from "./NotebookState.ts";
 
-export interface CellResults {
-  readonly cell: vscode.NotebookCell;
-  readonly results: readonly ExecutionResult[];
-}
-export interface Update {
-  readonly snapshot: boolean;
-  readonly cells: readonly CellResults[];
-}
+type Run = typeof Schemas.Run.Type;
 
 export interface Target {
   readonly pythonExecutable: string;
 }
 export interface Interface {
+  readonly list: Effect.Effect<readonly vscode.NotebookDocument[]>;
   readonly run: (
     cells: readonly vscode.NotebookCell[],
     target: Target,
-  ) => Effect.Effect<void, HostNotebook.Error>;
+  ) => Effect.Effect<Run | undefined, HostNotebook.Error>;
+  readonly cancel: (
+    document: vscode.NotebookDocument,
+    run: Run,
+  ) => Effect.Effect<Run, HostNotebook.Error>;
   readonly interrupt: (
     document: vscode.NotebookDocument,
   ) => Effect.Effect<void>;
@@ -63,12 +61,12 @@ export interface Interface {
     document: vscode.NotebookDocument,
   ) => Effect.Effect<void, HostNotebook.Error>;
   readonly stop: (document: vscode.NotebookDocument) => Effect.Effect<void>;
-  readonly subscribe: (
+  readonly observe: (
     document: vscode.NotebookDocument,
-  ) => Stream.Stream<Update>;
+  ) => Stream.Stream<NotebookState.Observation>;
 }
 export class Service extends Context.Service<Service, Interface>()(
-  "@marimo/NotebookSessions",
+  "@marimo/VsCodeHost",
 ) {}
 
 interface Connection {
@@ -76,6 +74,7 @@ interface Connection {
   readonly scope: Scope.Closeable;
   readonly target: Target;
   readonly cells: Map<CellId, vscode.NotebookCell>;
+  readonly retained: Map<vscode.NotebookCell, readonly ExecutionResult[]>;
   observed: Revision;
 }
 
@@ -239,7 +238,6 @@ const sync = Effect.fnUntraced(function* (
   }
 });
 
-const emptySnapshot: Update = { snapshot: true, cells: [] };
 const makeSession = Effect.fnUntraced(function* (
   document: vscode.NotebookDocument,
 ) {
@@ -252,9 +250,60 @@ const makeSession = Effect.fnUntraced(function* (
   >();
   const closed = yield* Deferred.make<void>();
   yield* Effect.addFinalizer(() => Deferred.succeed(closed, undefined));
-  const current = yield* SubscriptionRef.make<Connection | undefined>(
-    undefined,
-  );
+  let current: Connection | undefined;
+  const notebookId = Schemas.NotebookId.make(crypto.randomUUID());
+  const frames = yield* SubscriptionRef.make<NotebookState.Observation>({
+    snapshot: true,
+    state: {
+      id: notebookId,
+      cells: NotebookState.readCells(document, []),
+      metadata: document.metadata,
+      runs: HashMap.empty(),
+      results: HashMap.empty(),
+      runtime: undefined,
+    },
+  });
+
+  const readDocument = SubscriptionRef.update(frames, ({ state }) => {
+    const cells = NotebookState.readCells(document, state.cells);
+    const members = new Set(cells.map((source) => source.cell));
+    const removed = state.cells
+      .map((source) => source.cell)
+      .filter((cell) => !members.has(cell));
+    for (const cell of removed) current?.retained.delete(cell);
+    return {
+      state: {
+        ...state,
+        cells,
+        metadata: document.metadata,
+        results: removed.length
+          ? HashMap.removeMany(state.results, removed)
+          : state.results,
+      },
+      snapshot: false,
+      removed,
+    };
+  });
+  const detach = SubscriptionRef.update(frames, ({ state }) => ({
+    snapshot: true,
+    state: {
+      ...state,
+      runtime: undefined,
+      runs: HashMap.empty(),
+      results: NotebookState.retained(state.results),
+    },
+  }));
+  function publish(entry: Connection, frame: HostNotebook.Frame) {
+    if (entry.host.closed.aborted) return detach;
+    if (!frame.model.live) return Effect.void;
+    return SubscriptionRef.update(frames, ({ state }) =>
+      NotebookState.applyFrame(state, frame, entry.cells, entry.retained),
+    );
+  }
+  const replay = (entry: Connection) =>
+    Effect.flatMap(entry.host.frame, (frame) =>
+      publish(entry, { ...frame, snapshot: true }),
+    );
   const lock = yield* Semaphore.make(1);
   const whileOpen = <A, E>(effect: Effect.Effect<A, E>) =>
     Effect.raceFirst(
@@ -263,12 +312,17 @@ const makeSession = Effect.fnUntraced(function* (
     );
 
   const disconnect = Effect.fnUntraced(function* (connection: Connection) {
-    yield* SubscriptionRef.set(current, undefined);
+    current = undefined;
+    yield* detach;
     yield* Scope.close(connection.scope, Exit.void);
   });
   const connect = Effect.fnUntraced(function* (target: Target) {
     const child = yield* Scope.fork(scope);
+    const cells = new Map<CellId, vscode.NotebookCell>();
     const host = yield* HostNotebook.open({
+      notebookId,
+      onChange: (frame) =>
+        current?.cells === cells ? publish(current, frame) : Effect.void,
       ...target,
       notebookPath: document.uri.fsPath,
     }).pipe(
@@ -280,7 +334,8 @@ const makeSession = Effect.fnUntraced(function* (
       host,
       scope: child,
       target,
-      cells: new Map(),
+      cells,
+      retained: new Map(SubscriptionRef.getUnsafe(frames).state.results),
       observed: host.initial,
     };
     // This reader lives with the child, including while its controller is deselected.
@@ -290,8 +345,13 @@ const makeSession = Effect.fnUntraced(function* (
           .withPermit(
             Effect.gen(function* () {
               const revision = yield* host.revision();
-              if (yield* insertAdded(code, document, connection, revision))
-                yield* SubscriptionRef.set(current, connection);
+              if (
+                current === connection &&
+                (yield* insertAdded(code, document, connection, revision))
+              ) {
+                yield* readDocument;
+                yield* replay(connection);
+              }
             }),
           )
           .pipe(
@@ -308,7 +368,7 @@ const makeSession = Effect.fnUntraced(function* (
     cells: readonly vscode.NotebookCell[],
     target: Target,
   ) {
-    let connection = yield* SubscriptionRef.get(current);
+    let connection = current;
     if (
       connection &&
       (connection.host.closed.aborted ||
@@ -326,17 +386,19 @@ const makeSession = Effect.fnUntraced(function* (
         cells,
         version,
       );
-      if (remapped || SubscriptionRef.getUnsafe(current) !== entry)
-        yield* SubscriptionRef.set(current, entry);
-      yield* entry.host.run(targets);
+      if (remapped || current !== entry) {
+        current = entry;
+        yield* readDocument;
+        yield* replay(entry);
+      }
+      return yield* entry.host.run(targets);
     });
-    yield* submit().pipe(
+    return yield* submit().pipe(
       Effect.catchTag("PreconditionFailedProblem", (error) =>
         submit(error.document.version),
       ),
       Effect.onError(() =>
-        entry.host.closed.aborted ||
-        SubscriptionRef.getUnsafe(current) !== entry
+        entry.host.closed.aborted || current !== entry
           ? disconnect(entry)
           : Effect.void,
       ),
@@ -345,26 +407,34 @@ const makeSession = Effect.fnUntraced(function* (
   const control = Effect.fnUntraced(function* (
     operation: "restart" | "stop" | "interrupt",
   ) {
-    const entry = yield* SubscriptionRef.get(current);
+    const entry = current;
     if (entry) yield* entry.host.control(operation);
   }, whileOpen);
-  const updates = SubscriptionRef.changes(current).pipe(
-    Stream.switchMap((entry) =>
-      entry
-        ? entry.host.results.pipe(
-            Stream.map((update) => ({
-              snapshot: update.snapshot,
-              cells: update.cells.flatMap(({ id, results }) => {
-                const cell = entry.cells.get(id);
-                return cell && cell.index >= 0 ? [{ cell, results }] : [];
-              }),
-            })),
-          )
-        : Stream.make(emptySnapshot),
-    ),
-    Stream.interruptWhen(Deferred.await(closed)),
-  );
-  return { run, control, updates };
+  const cancel = Effect.fnUntraced(function* (run: Run) {
+    if (
+      !current ||
+      notebookId !== run.notebook_id ||
+      (yield* current.host.frame).model.runtime?.id !== run.runtime_id
+    )
+      return yield* Effect.fail(
+        new HostNotebook.Error({
+          message:
+            "This run does not belong to the notebook's current runtime.",
+        }),
+      );
+    return yield* current.host.cancel(run.id);
+  }, whileOpen);
+  const changes = Stream.suspend(() => {
+    let first = true;
+    return SubscriptionRef.changes(frames).pipe(
+      Stream.map((frame) => {
+        if (!first) return frame;
+        first = false;
+        return { ...frame, snapshot: true };
+      }),
+    );
+  }).pipe(Stream.interruptWhen(Deferred.await(closed)));
+  return { run, cancel, control, changes, readDocument };
 });
 function asError(cause: unknown) {
   const detail =
@@ -383,6 +453,9 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const code = yield* VsCode.Service;
+    const list = Effect.map(code.workspace.getNotebookDocuments, (documents) =>
+      documents.filter((document) => document.notebookType === NOTEBOOK_TYPE),
+    );
     const sessions = yield* ScopedCache.make({
       lookup: makeSession,
       capacity: Infinity,
@@ -392,6 +465,30 @@ export const layer = Layer.effect(
       document.isClosed
         ? Effect.interrupt
         : ScopedCache.get(sessions, Equal.byReferenceUnsafe(document));
+    const edits = yield* code.workspace.subscribeNotebookChanges;
+    yield* edits.pipe(
+      Stream.filter(
+        (event) =>
+          event.notebook.notebookType === NOTEBOOK_TYPE &&
+          !event.notebook.isClosed &&
+          (event.contentChanges.length > 0 ||
+            event.metadata !== undefined ||
+            event.cellChanges.some(
+              (change) =>
+                change.document !== undefined || change.metadata !== undefined,
+            )),
+      ),
+      Stream.runForEach(
+        Effect.fnUntraced(function* (event) {
+          const entry = yield* ScopedCache.getOption(
+            sessions,
+            Equal.byReferenceUnsafe(event.notebook),
+          );
+          if (entry._tag === "Some") yield* entry.value.readDocument;
+        }),
+      ),
+      Effect.forkScoped,
+    );
     const lifecycle = yield* code.workspace.subscribeNotebookLifecycle;
     yield* lifecycle.pipe(
       Stream.filter((e) => e.type === "closed"),
@@ -401,7 +498,7 @@ export const layer = Layer.effect(
       Effect.forkScoped,
     );
 
-    const run = Effect.fn("NotebookSessions.run")(function* (
+    const run = Effect.fn("VsCodeHost.run")(function* (
       cells: readonly vscode.NotebookCell[],
       target: Target,
     ) {
@@ -417,28 +514,35 @@ export const layer = Layer.effect(
       const entry = yield* session(document);
       return yield* entry.run(cells, target).pipe(Effect.mapError(asError));
     });
-    const interrupt = Effect.fn("NotebookSessions.interrupt")(function* (
+    const interrupt = Effect.fn("VsCodeHost.interrupt")(function* (
       document: vscode.NotebookDocument,
     ) {
       const entry = yield* session(document);
       yield* entry.control("interrupt").pipe(Effect.ignore({ log: true }));
     });
-    const restart = Effect.fn("NotebookSessions.restart")(function* (
+    const restart = Effect.fn("VsCodeHost.restart")(function* (
       document: vscode.NotebookDocument,
     ) {
       const entry = yield* session(document);
       yield* entry.control("restart").pipe(Effect.mapError(asError));
     });
-    const stop = Effect.fn("NotebookSessions.stop")(function* (
+    const stop = Effect.fn("VsCodeHost.stop")(function* (
       document: vscode.NotebookDocument,
     ) {
       const entry = yield* session(document);
       yield* entry.control("stop").pipe(Effect.ignore({ log: true }));
     });
-    const subscribe = (document: vscode.NotebookDocument) =>
+    const cancel = Effect.fn("VsCodeHost.cancel")(function* (
+      document: vscode.NotebookDocument,
+      run: Run,
+    ) {
+      const entry = yield* session(document);
+      return yield* entry.cancel(run).pipe(Effect.mapError(asError));
+    });
+    const observe = (document: vscode.NotebookDocument) =>
       Stream.unwrap(
-        session(document).pipe(Effect.map((entry) => entry.updates)),
+        session(document).pipe(Effect.map((entry) => entry.changes)),
       );
-    return Service.of({ run, interrupt, restart, stop, subscribe });
+    return Service.of({ list, run, interrupt, restart, stop, cancel, observe });
   }),
 );

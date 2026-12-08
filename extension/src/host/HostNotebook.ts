@@ -4,15 +4,7 @@
  * go over HTTP. Their effects on the notebook arrive on that same stream.
  */
 import type * as S from "@marimo-team/host-protocol/Schemas";
-import {
-  Data,
-  Effect,
-  HashMap,
-  Option,
-  Result,
-  Stream,
-  SubscriptionRef,
-} from "effect";
+import { Data, Effect, Option, Result, Stream, SubscriptionRef } from "effect";
 
 import * as Launcher from "./Launcher.ts";
 import * as NotebookModel from "./NotebookModel.ts";
@@ -21,7 +13,7 @@ export class Error extends Data.TaggedError("HostNotebook.Error")<{
   readonly message: string;
 }> {}
 
-interface Frame {
+export interface Frame {
   readonly model: NotebookModel.Model;
   readonly cell?: NotebookModel.CellId;
   readonly snapshot: boolean;
@@ -32,6 +24,8 @@ export type Client = Effect.Success<ReturnType<typeof open>>;
 export const open = Effect.fn("HostNotebook.open")(function* (options: {
   notebookPath: string;
   pythonExecutable: string;
+  notebookId: typeof S.NotebookId.Type;
+  onChange: (frame: Frame) => Effect.Effect<void>;
 }) {
   const { client, closed } = yield* Launcher.start(options);
   const catalog = yield* client.Host.events({
@@ -56,6 +50,11 @@ export const open = Effect.fn("HostNotebook.open")(function* (options: {
     params,
     headers: { idempotencyKey: crypto.randomUUID() },
   });
+  // The window notebook survives a replacement child. Expose its id on records
+  // that leave this connection and address HTTP requests with the child's id.
+  const owned = <A extends { readonly notebook_id: typeof S.NotebookId.Type }>(
+    record: A,
+  ) => ({ ...record, notebook_id: options.notebookId });
   const frames = yield* SubscriptionRef.make<Frame>({
     model: NotebookModel.empty,
     snapshot: true,
@@ -67,6 +66,10 @@ export const open = Effect.fn("HostNotebook.open")(function* (options: {
     message: NotebookModel.Message,
   ) {
     const previous = model;
+    if (message._tag === "ReceivedRun")
+      message = { ...message, run: owned(message.run) };
+    if (message._tag === "ReceivedRuntime")
+      message = { ...message, runtime: owned(message.runtime) };
     model = NotebookModel.update(previous, message);
     // Buffer the initial snapshot and reconnect replay until references resolve.
     if (
@@ -78,11 +81,13 @@ export const open = Effect.fn("HostNotebook.open")(function* (options: {
       return;
     if (message._tag === "ReceivedCell" || message._tag === "RemovedCell")
       return;
-    yield* SubscriptionRef.set(frames, {
+    const frame = {
       model,
       snapshot: message._tag === "ReceivedReady",
       cell: NotebookModel.affectedCell(previous, message),
-    });
+    };
+    yield* SubscriptionRef.set(frames, frame);
+    yield* options.onChange(frame);
   });
   const read = Effect.gen(function* () {
     const events = yield* client.Notebook.events({
@@ -107,12 +112,14 @@ export const open = Effect.fn("HostNotebook.open")(function* (options: {
           Effect.logDebug("Notebook stream disconnected", error),
         ),
       );
+      if (closed.aborted) break;
       // Snapshot records have no cursor. A partial snapshot cannot be resumed.
       yield* dispatch({
         _tag: cursor === undefined ? "ReceivedReset" : "Disconnected",
       });
       if (!closed.aborted) yield* Effect.sleep("250 millis");
     }
+    yield* dispatch({ _tag: "Disconnected" });
   }).pipe(Effect.forkScoped);
 
   function waitFor<A>(select: (model: NotebookModel.Model) => A | undefined) {
@@ -185,7 +192,9 @@ export const open = Effect.fn("HostNotebook.open")(function* (options: {
       payload: {},
     });
     yield* waitForRuntime(runtime.body, "ready");
-    yield* client.Notebook.run({ ...mutation(), payload: { cells } });
+    return owned(
+      yield* client.Notebook.run({ ...mutation(), payload: { cells } }),
+    );
   });
   const control = Effect.fn("HostNotebook.control")(function* (
     operation: "interrupt" | "restart" | "stop",
@@ -194,32 +203,11 @@ export const open = Effect.fn("HostNotebook.open")(function* (options: {
     if (operation !== "interrupt")
       yield* waitForRuntime(runtime, operation === "stop" ? "ended" : "ready");
   });
-  const results = Stream.suspend(() => {
-    let first = true;
-    return changes.pipe(
-      Stream.filterMap((frame) => {
-        if (!frame.model.live) {
-          first = true;
-          return Result.succeed({ snapshot: true, cells: [] });
-        }
-        const snapshot = first || frame.snapshot;
-        first = false;
-        if (!snapshot && !frame.cell) return Result.failVoid;
-        const ids = snapshot
-          ? HashMap.keys(frame.model.executionsByCell)
-          : frame.cell
-            ? [frame.cell]
-            : [];
-        return Result.succeed({
-          snapshot,
-          cells: Array.from(ids, (id) => ({
-            id,
-            results: NotebookModel.resultsFor(frame.model, id),
-          })),
-        });
-      }),
-    );
-  });
+  const cancel = (runId: typeof S.RunId.Type) =>
+    client.Notebook.cancel({
+      ...mutation(),
+      params: { ...params, runId },
+    }).pipe(Effect.map(owned));
   const revisions = changes.pipe(
     Stream.filterMap(({ model }) =>
       model.live && model.revision
@@ -228,5 +216,15 @@ export const open = Effect.fn("HostNotebook.open")(function* (options: {
     ),
     Stream.changesWith((a, b) => a === b),
   );
-  return { closed, initial, revision, revisions, results, edit, run, control };
+  return {
+    closed,
+    initial,
+    revision,
+    revisions,
+    frame: SubscriptionRef.get(frames),
+    edit,
+    run,
+    cancel,
+    control,
+  };
 });

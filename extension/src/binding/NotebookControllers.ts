@@ -18,12 +18,12 @@ import { LanguageId, NOTEBOOK_TYPE } from "../constants.ts";
 import { acquireDisposable } from "../lib/acquireDisposable.ts";
 import * as VsCode from "../platform/VsCode.ts";
 import * as PythonExtension from "../python/PythonExtension.ts";
-import * as CellResults from "./CellResults.ts";
-import * as NotebookSessions from "./NotebookSessions.ts";
+import * as CellOutputs from "./CellOutputs.ts";
+import * as VsCodeHost from "./VsCodeHost.ts";
 
 const register = Effect.fnUntraced(function* (env: py.Environment) {
   const code = yield* VsCode.Service;
-  const hosts = yield* NotebookSessions.Service;
+  const hosts = yield* VsCodeHost.Service;
   const python = yield* PythonExtension.Service;
   const context = yield* Effect.context();
   const runPromise = Effect.runPromiseWith(context);
@@ -47,7 +47,7 @@ const register = Effect.fnUntraced(function* (env: py.Environment) {
           FiberMap.run(
             painters,
             key,
-            CellResults.follow(code, controller, hosts.subscribe(notebook)),
+            CellOutputs.follow(code, controller, hosts.observe(notebook)),
           ),
         );
       } else {

@@ -110,7 +110,11 @@ export interface Interface {
     impl: vscode.NotebookSerializer,
     options?: vscode.NotebookDocumentContentOptions,
   ) => Effect.Effect<void, never, Scope.Scope>;
-  readonly notebookDocumentChanges: Stream.Stream<vscode.NotebookDocumentChangeEvent>;
+  readonly subscribeNotebookChanges: Effect.Effect<
+    Stream.Stream<vscode.NotebookDocumentChangeEvent>,
+    never,
+    Scope.Scope
+  >;
   readonly notebookDocumentOpened: Stream.Stream<vscode.NotebookDocument>;
   readonly subscribeNotebookLifecycle: Effect.Effect<
     Stream.Stream<NotebookLifecycleEvent>,
@@ -257,14 +261,16 @@ export const layer = Layer.effect(
         return api.isTrusted;
       },
       registerNotebookSerializer,
-      notebookDocumentChanges:
-        Stream.callback<vscode.NotebookDocumentChangeEvent>((queue) =>
-          acquireDisposable(() =>
-            api.onDidChangeNotebookDocument((event) =>
-              Queue.offerUnsafe(queue, event),
-            ),
+      subscribeNotebookChanges: Effect.gen(function* () {
+        const queue =
+          yield* Queue.unbounded<vscode.NotebookDocumentChangeEvent>();
+        yield* acquireDisposable(() =>
+          api.onDidChangeNotebookDocument((event) =>
+            Queue.offerUnsafe(queue, event),
           ),
-        ),
+        );
+        return Stream.fromQueue(queue);
+      }),
       notebookDocumentOpened: Stream.callback<vscode.NotebookDocument>(
         (queue) =>
           acquireDisposable(() =>

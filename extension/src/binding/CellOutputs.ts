@@ -9,7 +9,7 @@ import type * as vscode from "vscode";
 
 import type { ExecutionResult } from "../host/NotebookModel.ts";
 import type * as VsCode from "../platform/VsCode.ts";
-import type { Update } from "./NotebookSessions.ts";
+import type { Observation } from "./NotebookState.ts";
 
 type Media = typeof Schemas.Media.Type;
 const tracebackMime = "application/vnd.marimo+traceback";
@@ -213,10 +213,10 @@ const paint = Effect.fnUntraced(function* (
   );
 });
 
-export const follow = Effect.fn("CellResults.follow")(function* (
+export const follow = Effect.fn("CellOutputs.follow")(function* (
   code: VsCode.Interface,
   controller: Omit<vscode.NotebookController, "dispose">,
-  stream: Stream.Stream<Update>,
+  stream: Stream.Stream<Observation>,
 ) {
   const displays = new Map<vscode.NotebookCell, Display>();
   const cache = new WeakMap<object, vscode.NotebookCellOutput>();
@@ -228,11 +228,30 @@ export const follow = Effect.fn("CellResults.follow")(function* (
     Stream.runForEach(
       Effect.fnUntraced(function* (update) {
         if (update.snapshot) reset();
-        for (const { cell, results } of update.cells) {
+        for (const cell of update.removed ?? []) {
+          const display = displays.get(cell);
+          if (display) finish(display);
+          displays.delete(cell);
+        }
+        const cells = update.snapshot
+          ? HashMap.keys(update.state.results)
+          : update.cell
+            ? [update.cell]
+            : [];
+        for (const cell of cells) {
+          const results = HashMap.get(update.state.results, cell);
+
           if (cell.index < 0 || cell.notebook.isClosed) continue;
           const display = displays.get(cell) ?? {};
           displays.set(cell, display);
-          yield* paint(code, controller, cell, display, results, cache).pipe(
+          yield* paint(
+            code,
+            controller,
+            cell,
+            display,
+            results._tag === "Some" ? results.value : [],
+            cache,
+          ).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not update notebook cell outputs").pipe(
                 Effect.annotateLogs({ cause }),

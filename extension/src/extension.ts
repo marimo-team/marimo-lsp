@@ -2,7 +2,7 @@ import { NodeServices } from "@effect/platform-node";
 import { Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
 
-import * as NotebookSessions from "./binding/NotebookSessions.ts";
+import * as VsCodeHost from "./binding/VsCodeHost.ts";
 import { makeExtension } from "./Main.ts";
 import * as Logger from "./platform/Logger.ts";
 import * as OutputChannel from "./platform/OutputChannel.ts";
@@ -15,7 +15,7 @@ export const { activate, deactivate } = makeExtension(
   Layer.mergeAll(
     PythonExtension.layer,
     MarimoLibrary.layer,
-    NotebookSessions.layer.pipe(
+    VsCodeHost.layer.pipe(
       Layer.provide([NodeServices.layer, FetchHttpClient.layer]),
     ),
   ).pipe(

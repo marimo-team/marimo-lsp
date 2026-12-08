@@ -92,16 +92,21 @@ effects while adapters run them.
 
 ## Notebook session state
 
-State shared by the extension belongs to the application layer. `NotebookSessions`
-scopes a client to each document on first run. The VS Code `NotebookDocument`
-owns cell source and order. Before a run the binding syncs its unsaved edits to
-the host. Cells created in the kernel enter the document through a workspace edit.
+The window's `VsCodeHost` lists open marimo documents directly from VS Code.
+Each observed document owns an immutable source snapshot and retained results.
+`observe(document)` starts with the current state and follows it through
+environment changes. Listing or observing starts no Python process.
 
-`HostNotebook.open` follows one notebook stream for the life of the child.
-Selecting a controller subscribes its painter to the results derived from that
-model. If running A also executes B, the painter receives B's results even
-though the execute handler only requested A. Deselecting the controller releases
-the painter. Closing the document releases the host and kernel.
+A controller's first run starts a child in its Python environment. The binding
+syncs unsaved editor cells before submitting them. `HostNotebook` reads one
+notebook stream for the life of the child. Runs and cancellations return the
+host's receipts. Their outcomes reach every observer through that stream.
+Code-mode insertions enter the editor through a workspace edit.
+
+Selecting a controller starts `CellOutputs.follow` for that document. Live
+updates name the affected cell so a console append only revisits its owner.
+A fresh snapshot can repaint retained results. Cells without executions keep
+their previews. Closing the document releases its reader, child and kernel.
 
 Keep subscriptions, finalizers, and background work in the owning scope. Use
 `Effect.acquireRelease`, `Effect.addFinalizer`, and `Effect.forkScoped`. The

@@ -14,18 +14,82 @@ import {
 } from "effect";
 import { FetchHttpClient } from "effect/http";
 
-import * as NotebookSessions from "../../src/binding/NotebookSessions.ts";
+import type { Observation } from "../../src/binding/NotebookState.ts";
+import * as VsCodeHost from "../../src/binding/VsCodeHost.ts";
 import { NOTEBOOK_TYPE, LanguageId } from "../../src/constants.ts";
 import * as Fake from "../fake/VsCode.ts";
 import * as EffectTest from "../lib/EffectTest.ts";
 import { layer, pythonExecutable } from "../lib/hostLayer.ts";
 
 const it = EffectTest.make(
-  NotebookSessions.layer.pipe(Layer.provideMerge([Fake.layer, layer])),
+  VsCodeHost.layer.pipe(Layer.provideMerge([Fake.layer, layer])),
 );
 const target = { pythonExecutable };
 const cell = (source: string) =>
   new Fake.NotebookCellData(2, source, LanguageId.Python);
+
+function cellResults(frame: Observation) {
+  const cells = frame.snapshot
+    ? HashMap.keys(frame.state.results)
+    : frame.cell
+      ? [frame.cell]
+      : [];
+  return Array.from(cells, (cell) => ({
+    cell,
+    results: HashMap.getUnsafe(frame.state.results, cell),
+  }));
+}
+
+it.live(
+  "lists open marimo documents and observes unsaved edits before a host exists",
+  Effect.fn(function* () {
+    const fake = yield* Fake.Service;
+    const host = yield* VsCodeHost.Service;
+    const doc = new Fake.NotebookDocument(
+      NOTEBOOK_TYPE,
+      Fake.Uri.file("/unopened.py"),
+      new Fake.NotebookData([cell("10")]),
+    );
+    yield* fake.openNotebook(doc);
+    yield* fake.openNotebook(
+      new Fake.NotebookDocument(
+        "jupyter-notebook",
+        Fake.Uri.file("/other.ipynb"),
+      ),
+    );
+    expect(yield* host.list).toEqual([doc]);
+    const observe = host.observe(doc);
+    const first = yield* observe.pipe(
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+    );
+    expect(first.state.cells.map((c) => c.code)).toEqual(["10"]);
+    expect(first.state.runtime).toBeUndefined();
+
+    doc.replaceCells([cell("20")]);
+    yield* fake.notebookChange({
+      notebook: doc,
+      metadata: undefined,
+      cellChanges: [],
+      contentChanges: [
+        {
+          range: new Fake.NotebookRange(0, 1),
+          removedCells: [first.state.cells[0].cell],
+          addedCells: doc.getCells(),
+        },
+      ],
+    });
+    const edited = yield* observe.pipe(
+      Stream.filter((frame) => frame.state.cells[0]?.code === "20"),
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+    );
+    expect(edited.state.id).toBe(first.state.id);
+    expect(first.state.cells[0].code).toBe("10");
+    yield* fake.closeNotebook(doc);
+    expect(yield* host.list).toEqual([]);
+  }),
+);
 
 it.live(
   "shares one notebook stream across runs and readers, recovers after reset, and retries a stale run",
@@ -98,14 +162,14 @@ it.live(
       if (running) submissions.push(response.status);
       return response;
     };
-    const notebook = yield* NotebookSessions.Service;
+    const notebook = yield* VsCodeHost.Service;
     const run = notebook
       .run(document.getCells(), target)
       .pipe(Effect.provideService(FetchHttpClient.Fetch, observe));
     yield* run;
     yield* run;
-    yield* notebook.subscribe(document).pipe(Stream.runHead);
-    yield* notebook.subscribe(document).pipe(Stream.runHead);
+    yield* notebook.observe(document).pipe(Stream.runHead);
+    yield* notebook.observe(document).pipe(Stream.runHead);
     expect(reads).toEqual(["snapshot"]);
     disconnect?.abort();
     yield* Effect.promise(() => resumed.promise);
@@ -132,16 +196,16 @@ it.live(
       Fake.Uri.file(path),
       new Fake.NotebookData([cell("x = 23"), cell("print(x)\nx * 2")]),
     );
-    const notebook = yield* NotebookSessions.Service;
+    const notebook = yield* VsCodeHost.Service;
     const fake = yield* Fake.Service;
     yield* fake.openNotebook(document);
-    const stream = notebook.subscribe(document);
+    const stream = notebook.observe(document);
     const ready = yield* Deferred.make<void>();
-    const seen: NotebookSessions.CellResults[] = [];
+    const seen: ReturnType<typeof cellResults> = [];
     const reader = yield* stream.pipe(
       Stream.runForEach((update) =>
         Effect.gen(function* () {
-          seen.push(...update.cells);
+          seen.push(...cellResults(update));
           yield* Deferred.succeed(ready, undefined);
         }),
       ),
@@ -154,7 +218,7 @@ it.live(
     // A fresh subscription also works when all requested work has already finished.
     const finished = (source: string, previousRuntime?: string | null) =>
       stream.pipe(
-        Stream.map((update) => update.cells),
+        Stream.map(cellResults),
         Stream.flattenIterable,
         Stream.filterMap(({ cell, results }) => {
           const execution = results.find(
@@ -178,8 +242,8 @@ it.live(
       Effect.flatMap(Effect.fromOption),
     );
     const [record] =
-      snapshot.cells.find(({ cell }) => cell === document.cellAt(1))?.results ??
-      [];
+      cellResults(snapshot).find(({ cell }) => cell === document.cellAt(1))
+        ?.results ?? [];
     expect(record?.output?.media?.data).toContain("46");
     expect(
       Array.from(HashMap.values(record.consoles), (entry) => entry.content),
@@ -216,6 +280,63 @@ it.live(
 );
 
 it.live(
+  "keeps the notebook identity and untouched results when Python environments change",
+  Effect.fn(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = NodePath.join(
+      yield* fs.makeTempDirectoryScoped(),
+      "switch.py",
+    );
+    yield* fs.writeFileString(path, "import marimo\napp = marimo.App()\n");
+    const document = new Fake.NotebookDocument(
+      NOTEBOOK_TYPE,
+      Fake.Uri.file(path),
+      new Fake.NotebookData([cell("1"), cell("2")]),
+    );
+    const host = yield* VsCodeHost.Service;
+    const [first, second] = document.getCells();
+    const completed = (cell: typeof first, runtime: string) =>
+      host.observe(document).pipe(
+        Stream.filter(({ state }) => {
+          const results = HashMap.get(state.results, cell);
+          return (
+            results._tag === "Some" &&
+            results.value.some(
+              (r) =>
+                r.execution.runtime_id === runtime &&
+                r.execution.state.status === "completed",
+            )
+          );
+        }),
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption),
+      );
+    const old = yield* host.run([first], target);
+    if (!old) throw new Error("Expected a run receipt");
+    const before = yield* completed(first, old.runtime_id);
+    const replacement = yield* host.run([second], {
+      pythonExecutable: [
+        NodePath.dirname(pythonExecutable),
+        ".",
+        NodePath.basename(pythonExecutable),
+      ].join(NodePath.sep),
+    });
+    if (!replacement) throw new Error("Expected a replacement runtime");
+    const after = yield* completed(second, replacement.runtime_id);
+    expect(after.state.id).toBe(before.state.id);
+    expect(replacement.notebook_id).toBe(after.state.id);
+    expect(replacement.runtime_id).not.toBe(old.runtime_id);
+    expect(HashMap.getUnsafe(after.state.results, first)[0]).toBe(
+      HashMap.getUnsafe(before.state.results, first)[0],
+    );
+    expect((yield* Effect.result(host.cancel(document, old)))._tag).toBe(
+      "Failure",
+    );
+  }),
+  30_000,
+);
+
+it.live(
   "interrupts a running cell and switches an existing subscription to a replacement child",
   Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -231,11 +352,10 @@ it.live(
         ),
       ]),
     );
-    const notebook = yield* NotebookSessions.Service;
-    const records = notebook.subscribe(document).pipe(
-      Stream.map((update) => update.cells),
-      Stream.flattenIterable,
-    );
+    const notebook = yield* VsCodeHost.Service;
+    const records = notebook
+      .observe(document)
+      .pipe(Stream.map(cellResults), Stream.flattenIterable);
     const started = yield* Deferred.make<void>();
     const outcome = yield* Deferred.make<string>();
     const reader = yield* records.pipe(
@@ -275,6 +395,58 @@ it.live(
     ].join(NodePath.sep);
     yield* notebook.run(document.getCells(), { pythonExecutable: executable });
     expect((yield* Fiber.join(reader)).cell).toBe(document.cellAt(0));
+  }),
+  30_000,
+);
+
+it.live(
+  "cancels the queued run by its receipt and lets the active run finish",
+  Effect.fn(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const path = NodePath.join(dir, "queue.py");
+    const release = NodePath.join(dir, "release");
+    const unexpected = NodePath.join(dir, "unexpected");
+    yield* fs.writeFileString(path, "import marimo\napp = marimo.App()\n");
+    const document = new Fake.NotebookDocument(
+      NOTEBOOK_TYPE,
+      Fake.Uri.file(path),
+      new Fake.NotebookData([
+        cell(
+          `from pathlib import Path as _Path\nimport time as _time\nwhile not _Path(${JSON.stringify(release)}).exists():\n    _time.sleep(0.02)`,
+        ),
+        cell(
+          `from pathlib import Path as _Path\n_Path(${JSON.stringify(unexpected)}).touch()`,
+        ),
+      ]),
+    );
+    const host = yield* VsCodeHost.Service;
+    const active = yield* host.run([document.cellAt(0)], target);
+    const queued = yield* host.run([document.cellAt(1)], target);
+    if (!active || !queued) throw new Error("Expected two run receipts");
+    expect((yield* host.cancel(document, queued)).id).toBe(queued.id);
+    yield* fs.writeFileString(release, "");
+    const finished = yield* host.observe(document).pipe(
+      Stream.filter(({ state }) => {
+        const a = HashMap.get(state.runs, active.id);
+        const b = HashMap.get(state.runs, queued.id);
+        return (
+          a._tag === "Some" &&
+          a.value.state.status === "completed" &&
+          b._tag === "Some" &&
+          b.value.state.status === "completed"
+        );
+      }),
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+    );
+    expect(
+      HashMap.getUnsafe(finished.state.runs, active.id).state,
+    ).toMatchObject({ outcome: { kind: "succeeded" } });
+    expect(
+      HashMap.getUnsafe(finished.state.runs, queued.id).state,
+    ).toMatchObject({ outcome: { kind: "cancelled" } });
+    expect(yield* fs.exists(unexpected)).toBe(false);
   }),
   30_000,
 );
@@ -338,7 +510,7 @@ EffectTest.make(layer).live(
       return fetch(input, init);
     };
     yield* Effect.gen(function* () {
-      const binding = yield* NotebookSessions.Service;
+      const binding = yield* VsCodeHost.Service;
       const first = document.cellAt(0);
       yield* binding.run([first], target);
       expect(document.cellCount).toBe(1);
@@ -362,8 +534,8 @@ EffectTest.make(layer).live(
         .pipe(Effect.forkScoped);
       // A second code-mode batch runs the original cell after the new one.
       // Its result reaches the existing cell while the insertion is still pending.
-      yield* binding.subscribe(document).pipe(
-        Stream.map((update) => update.cells),
+      yield* binding.observe(document).pipe(
+        Stream.map(cellResults),
         Stream.flattenIterable,
         Stream.filter(
           ({ cell, results }) =>
@@ -380,8 +552,8 @@ EffectTest.make(layer).live(
       expect(document.cellCount).toBe(1);
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(nextRun);
-      const result = yield* binding.subscribe(document).pipe(
-        Stream.map((update) => update.cells),
+      const result = yield* binding.observe(document).pipe(
+        Stream.map(cellResults),
         Stream.flattenIterable,
         Stream.filter(({ results }) =>
           results.some(({ output }) => output?.media?.data.includes("6789")),
@@ -396,7 +568,7 @@ EffectTest.make(layer).live(
       expect(edits).toHaveLength(1);
       expect(yield* fs.readFileString(path)).toBe(source);
     }).pipe(
-      Effect.provide(NotebookSessions.layer.pipe(Layer.provide(editor))),
+      Effect.provide(VsCodeHost.layer.pipe(Layer.provide(editor))),
       Effect.provideService(FetchHttpClient.Fetch, observe),
     );
   }),
