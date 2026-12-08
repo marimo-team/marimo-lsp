@@ -690,19 +690,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     },
     commands: {
       subscribeToCommands: PubSub.subscribe(commandResultsPubSub),
-      setContext(key, value) {
-        return Ref.update(executions, (arr) => [
-          ...arr,
-          { command: "setContext", args: [key, value] },
-        ]).pipe(
-          Effect.andThen(
-            SubscriptionRef.update(
-              executionRevision,
-              (revision) => revision + 1,
-            ),
-          ),
-        );
-      },
       execute(command, ...args) {
         return Ref.update(executions, (arr) => [
           ...arr,

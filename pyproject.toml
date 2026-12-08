@@ -6,22 +6,15 @@ readme = "README.md"
 requires-python = ">=3.13"
 authors = [{ name = "Trevor Manz", email = "trevor.j.manz@gmail.com" }]
 dependencies = [
-  "jupytext==1.19.5",
-  "lsprotocol==2025.0.0",
-  "marimo-base==0.25.2",
-  "pygls==2.1.1",
+  "marimo-base==0.26.1",
   "typing-extensions>=4.15.0",
 ]
-
-[project.scripts]
-marimo-lsp = "marimo_lsp:main"
 
 [dependency-groups]
 dev = [
   "dirty-equals>=0.11.0",
   "inline-snapshot>=0.35.0",
   "pytest-cov>=7.1.0",
-  "pytest-lsp==1.0.1",
   "pytest>=9.1.1",
   "ruff>=0.16.0",
   "ty>=0.0.63",
@@ -32,30 +25,17 @@ requires = ["uv_build>=0.12.0,<0.13.0"]
 build-backend = "uv_build"
 
 [tool.marimo-lsp]
-# Minimum marimo version allowed in the *user's* kernel environment.
-# Tracked separately from the `marimo-base` dependency pin above: that pin is the
-# Bundled marimo used by the language server and matching frontend source tag
-# (auto-bumped by the update-marimo-version cron), while the value below is the
-# compatibility floor we claim to support for user kernels and is bumped
-# manually when we intentionally drop support for an older release.
-minimum-kernel-version = "0.23.11"
-marimo-source = { tag = "0.25.2" }
+# Oldest marimo release supported in the user's kernel environment.
+# The marimo-base dependency and source tag track the version bundled with
+# the extension. Raise the kernel minimum only when dropping support for a release.
+minimum-kernel-version = "0.26.0"
+marimo-source = { tag = "0.26.1" }
 
 [tool.ty.src]
 exclude = ["extension/tutorials/**"]
 
-[tool.ty.environment]
-# Resolves the WASM kernel bridge's flat `protocol` import.
-extra-paths = ["extension/resources/wasm"]
-
 [tool.ruff]
 extend-exclude = ["vscode/*", "extension/tutorials/*"]
-
-[tool.ruff.per-file-target-version]
-# These files run in the notebook's selected Python, outside the bundled
-# Pyodide environment. Keep them compatible with marimo's Python floor.
-"extension/resources/wasm/*.py" = "py310"
-"src/marimo_lsp/wasm/protocol.py" = "py310"
 
 [tool.ruff.lint]
 pydocstyle = { convention = "numpy" }

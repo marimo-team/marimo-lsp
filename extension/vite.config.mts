@@ -63,7 +63,8 @@ export default vite.defineConfig({
     experimentalSortImports: {},
   },
   lint: {
-    ignorePatterns: ["**/coverage/**"],
+    // Parked extension-host suites; see tests/vscode/disabled/README.md.
+    ignorePatterns: ["**/coverage/**", "tests/vscode/disabled/**"],
     categories: {
       correctness: "error",
       suspicious: "error",
