@@ -1,52 +1,18 @@
+import type { RunRequests } from "@marimo-team/frontend/unstable_internal/core/network/types.ts";
 import type { components as Api } from "@marimo-team/openapi/src/api";
-import type * as lsp from "vscode-languageclient/node";
-
-import type { NotebookCellId } from "./schemas/MarimoNotebookDocument.ts";
-import type * as Gen from "./schemas/Models.gen.ts";
 
 export type { CellRuntimeState } from "@marimo-team/frontend/unstable_internal/core/cells/types.ts";
 
 type Schemas = Api["schemas"];
 export type CellId = Schemas["CellId"];
-export type CellConfig = Schemas["CellConfig"];
-export type VariableName = Schemas["VariableName"];
 
 export type Notification = Schemas["KnownUnions"]["notification"];
 export type NotificationOf<T extends Notification["op"]> = Extract<
   Notification,
   { op: T }
 >;
-export type CellOperationNotification = NotificationOf<"cell-op">;
-export type VariableValuesNotification = NotificationOf<"variable-values">;
-export type VariablesNotification = NotificationOf<"variables">;
-export type DataColumnPreviewNotification =
-  NotificationOf<"data-column-preview">;
-export type DataSourceConnectionsNotification =
-  NotificationOf<"data-source-connections">;
-export type DatasetsNotification = NotificationOf<"datasets">;
-export type SqlSchemaListPreviewNotification =
-  NotificationOf<"sql-schema-list-preview">;
-export type SqlTablePreviewNotification = NotificationOf<"sql-table-preview">;
-export type SqlTableListPreviewNotification =
-  NotificationOf<"sql-table-list-preview">;
-export type DataSourceConnection = Schemas["DataSourceConnection"];
-export type DataTable = Schemas["DataTable"];
-export type DatabaseSchema = Schemas["Schema"];
-export type DocumentTransactionNotification =
-  NotificationOf<"notebook-document-transaction">;
-/** A single change within a document transaction (create/edit/move/... a cell). */
-export type DocumentChange =
-  DocumentTransactionNotification["transaction"]["changes"][number];
 
-export type MarimoConfig = Gen.MarimoConfig;
-export type SessionInfo = Gen.SessionInfo;
-export type SessionsSnapshot = Gen.ListSessionsResponse;
-
-type EncodedCommand = typeof Gen.Command.Encoded;
-type CommandFields<K extends EncodedCommand["kind"]> = Omit<
-  Extract<EncodedCommand, { readonly kind: K }>,
-  "kind" | "notebookUri" | "kernelSessionId"
->;
+type RequestOf<K extends keyof RunRequests> = Parameters<RunRequests[K]>[0];
 
 /**
  * Subset of API methods allowed to be dispatched by the renderer.
@@ -66,12 +32,11 @@ type CommandFields<K extends EncodedCommand["kind"]> = Omit<
  * extension (which has access to the VSCode API and notebook editor).
  */
 type RendererCommandMap = {
-  // Forward to the extension's private command protocol.
-  "update-ui-element": CommandFields<"update-ui-element">;
-  "set-model-value": CommandFields<"set-model-value">;
-  "invoke-function": CommandFields<"invoke-function">;
+  "update-ui-element": RequestOf<"sendComponentValues">;
+  "set-model-value": RequestOf<"sendModelValue">;
+  "invoke-function": RequestOf<"sendFunctionRequest">;
   // Custom
-  "navigate-to-cell": { cellId: NotebookCellId };
+  "navigate-to-cell": { cellId: string };
   // Image toolbar: the sandboxed renderer can't read cross-origin image bytes,
   // so it asks the host to fetch them. `save-image` writes to disk; `copy-image`
   // returns the bytes (as a data URI, keyed by `requestId`) for the renderer to
@@ -109,25 +74,6 @@ export type RendererReceiveMessage =
   | NotificationOf<"model-lifecycle">
   | ImageDataResult;
 
-// Language server -> client
-type MarimoLspNotificationMap = {
-  "marimo/kernelNotification": Gen.KernelNotification;
-  "marimo/documentAnalysis": Gen.DocumentAnalysis;
-  "marimo/sessionsChanged": SessionsSnapshot;
-  "window/logMessage": lsp.LogMessageParams;
-};
-export type MarimoLspNotification = keyof MarimoLspNotificationMap;
-export type MarimoLspNotificationOf<K extends MarimoLspNotification> = {
-  [C in MarimoLspNotification]: MarimoLspNotificationMap[C];
-}[K];
-
-export type KernelNotification =
-  MarimoLspNotificationOf<"marimo/kernelNotification">;
-export type DocumentAnalysis =
-  MarimoLspNotificationOf<"marimo/documentAnalysis">;
-export type MarimoSessionsChanged =
-  MarimoLspNotificationOf<"marimo/sessionsChanged">;
-
 /**
  * Commands that HTML output can send to the renderer.
  *
@@ -158,7 +104,7 @@ export type MarimoHtmlPublishMessage = MarimoHtmlPublishOf<MarimoHtmlPublish>;
  * @returns HTML string with embedded onclick handler
  */
 export function createCellNavigationLink(
-  cellId: NotebookCellId,
+  cellId: string,
   cellIndex: number,
 ): string {
   const msg: MarimoHtmlPublishOf<"navigate-to-cell"> = {

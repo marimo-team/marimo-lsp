@@ -6,7 +6,7 @@ import * as Vitest from "@effect/vitest";
 import { Effect, Exit, Option } from "effect";
 import type * as vscode from "vscode";
 
-import { resolveNotebookFileRoot } from "../../src/kernel/NotebookFileRoot.ts";
+import { resolveNotebookFileRoot } from "../../src/config/NotebookFileRoot.ts";
 import { Uri } from "../fake/VsCode.ts";
 
 const folder = (path: string) =>

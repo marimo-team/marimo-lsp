@@ -12,7 +12,6 @@ import {
 } from "effect";
 import type * as vscode from "vscode";
 
-import { type BinarySource } from "../lib/binaryResolution.ts";
 import { getExtensionVersion } from "../lib/getExtensionVersion.ts";
 import * as ExtensionContext from "../platform/ExtensionContext.ts";
 import * as Storage from "../platform/Storage.ts";
@@ -32,35 +31,16 @@ const ExtensionMode: typeof vscode.ExtensionMode = {
   Test: 3,
 };
 
-export type TySetupAction =
-  | "disabled"
-  | "startup_failed"
-  | "prompt_shown"
-  | "prompt_suppressed"
-  | "install"
-  | "update"
-  | "dismiss"
-  | "dont_show_again"
-  | "install_succeeded"
-  | "install_failed";
-
-type ResolvedBinary =
-  | {
-      readonly server: "uv";
-      readonly source: "Default" | "Configured" | "Discovered" | "Bundled";
-      readonly version: string;
-    }
-  | {
-      readonly server: "ruff" | "ty" | "pyrefly";
-      readonly resolved: BinarySource;
-      readonly version: string;
-    };
+interface ResolvedBinary {
+  readonly server: "uv";
+  readonly source: "Default" | "Configured" | "Discovered" | "Bundled";
+  readonly version: string;
+}
 
 const NOOP_SENTRY: SentryAdapter = {
   captureError() {},
   addBreadcrumb() {},
   setBinaryVersion() {},
-  setLspMode() {},
 };
 
 const NOOP_POSTHOG: PostHogAdapter = {
@@ -75,26 +55,15 @@ const NOOP_POSTHOG: PostHogAdapter = {
  * data before the private PostHog and Sentry adapters receive it.
  */
 export interface Interface {
-  readonly tySetup: (action: TySetupAction) => Effect.Effect<void>;
   readonly commandExecuted: (
     command: string,
     success: boolean,
   ) => Effect.Effect<void>;
-  readonly notebookCreated: Effect.Effect<void>;
-  readonly notebookOpened: (cellCount: number) => Effect.Effect<void>;
-  readonly tutorialOpened: (tutorial: string) => Effect.Effect<void>;
   readonly uvMissing: (
     binType: "Default" | "Configured" | "Discovered" | "Bundled",
   ) => Effect.Effect<void>;
   readonly uvInstallClicked: Effect.Effect<void>;
   readonly binaryResolved: (binary: ResolvedBinary) => Effect.Effect<void>;
-  readonly binaryUnresolved: (server: "ruff" | "ty") => Effect.Effect<void>;
-  readonly lspModeSelected: (
-    mode: "wasm" | "uv" | "configured",
-  ) => Effect.Effect<void>;
-  readonly lspStarted: (
-    mode: "wasm" | "uv" | "configured",
-  ) => Effect.Effect<void>;
   readonly errorLogger: Logger.Logger<unknown, void>;
 }
 
@@ -114,7 +83,6 @@ export const layer = Layer.effect(
     const activationId = crypto.randomUUID();
     const { extensionMode } = yield* ExtensionContext.Service;
     const development =
-      process.env.MARIMO_REPLAY_TY_PROMPT === "1" ||
       extensionMode === ExtensionMode.Development ||
       extensionMode === ExtensionMode.Test;
     const extensionVersion = Option.getOrElse(
@@ -199,41 +167,12 @@ export const layer = Layer.effect(
           });
         });
         ignoreTelemetryError(() => {
-          if (binary.server === "uv") {
-            logger.logUsage("uv_init", {
-              binType: binary.source,
-              version: binary.version,
-            });
-          } else {
-            logger.logUsage("lsp_binary_resolved", {
-              server: binary.server,
-              source: binary.resolved._tag,
-              ...("kind" in binary.resolved
-                ? { kind: binary.resolved.kind }
-                : {}),
-              version: binary.version,
-            });
-          }
+          logger.logUsage("uv_init", {
+            binType: binary.source,
+            version: binary.version,
+          });
         });
       });
-    });
-
-    const lspModeSelected = Effect.fn("Telemetry.lspModeSelected")(function* (
-      mode: "wasm" | "uv" | "configured",
-    ) {
-      yield* Effect.sync(() => adapters.sentry.setLspMode(mode));
-    });
-
-    const lspStarted = Effect.fn("Telemetry.lspStarted")(function* (
-      mode: "wasm" | "uv" | "configured",
-    ) {
-      yield* usage("marimo_lsp_started", { mode });
-    });
-
-    const tySetup = Effect.fn("Telemetry.tySetup")(function* (
-      action: TySetupAction,
-    ) {
-      if (!development) yield* usage("ty_setup", { action });
     });
 
     const commandExecuted = Effect.fn("Telemetry.commandExecuted")(function* (
@@ -241,20 +180,6 @@ export const layer = Layer.effect(
       success: boolean,
     ) {
       yield* usage("executed_command", { command, success });
-    });
-
-    const notebookCreated = usage("new_notebook_created");
-
-    const notebookOpened = Effect.fn("Telemetry.notebookOpened")(function* (
-      cellCount: number,
-    ) {
-      yield* usage("notebook_opened", { cellCount });
-    });
-
-    const tutorialOpened = Effect.fn("Telemetry.tutorialOpened")(function* (
-      tutorial: string,
-    ) {
-      yield* usage("tutorial_opened", { tutorial });
     });
 
     const uvMissing = Effect.fn("Telemetry.uvMissing")(function* (
@@ -265,25 +190,12 @@ export const layer = Layer.effect(
 
     const uvInstallClicked = usage("uv_install_clicked");
 
-    const binaryUnresolved = Effect.fn("Telemetry.binaryUnresolved")(function* (
-      server: "ruff" | "ty",
-    ) {
-      yield* usage("lsp_binary_unresolved", { server });
-    });
-
     yield* usage("extension_activated");
     return Service.of({
-      tySetup,
       commandExecuted,
-      notebookCreated,
-      notebookOpened,
-      tutorialOpened,
       uvMissing,
       uvInstallClicked,
       binaryResolved,
-      binaryUnresolved,
-      lspModeSelected,
-      lspStarted,
       errorLogger,
     });
   }),
@@ -291,19 +203,12 @@ export const layer = Layer.effect(
 
 function disabledTelemetry(): Interface {
   return {
-    tySetup: (_action: TySetupAction) => Effect.void,
     commandExecuted: (_command: string, _success: boolean) => Effect.void,
-    notebookCreated: Effect.void,
-    notebookOpened: (_cellCount: number) => Effect.void,
-    tutorialOpened: (_tutorial: string) => Effect.void,
     uvMissing: (
       _binType: "Default" | "Configured" | "Discovered" | "Bundled",
     ) => Effect.void,
     uvInstallClicked: Effect.void,
     binaryResolved: (_binary: ResolvedBinary) => Effect.void,
-    binaryUnresolved: (_server: "ruff" | "ty") => Effect.void,
-    lspModeSelected: (_mode: "wasm" | "uv" | "configured") => Effect.void,
-    lspStarted: (_mode: "wasm" | "uv" | "configured") => Effect.void,
     errorLogger: Logger.make<unknown, void>(() => undefined),
   };
 }
@@ -329,13 +234,7 @@ function makeTelemetrySender(
       if (event === "marimo.binary.resolved") {
         const server = data?.server;
         const version = data?.version;
-        if (
-          (server === "uv" ||
-            server === "ruff" ||
-            server === "ty" ||
-            server === "pyrefly") &&
-          typeof version === "string"
-        ) {
+        if (server === "uv" && typeof version === "string") {
           adapters.sentry.setBinaryVersion(server, version);
         }
         return;

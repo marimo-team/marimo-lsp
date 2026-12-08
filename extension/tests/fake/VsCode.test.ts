@@ -51,7 +51,10 @@ Vitest.describe("VsCodeTest", () => {
       yield* Effect.scoped(
         Effect.gen(function* () {
           yield* code.commands.register(
-            defineCommand(MarimoCommands.restartLsp, () => Effect.void),
+            defineCommand(
+              MarimoCommands.openAsMarimoNotebook,
+              (_resource?) => Effect.void,
+            ),
           );
           yield* code.notebooks.createNotebookController(
             "controller",
@@ -77,7 +80,7 @@ Vitest.describe("VsCodeTest", () => {
           );
           const snapshot = yield* test.snapshot;
           Vitest.expect(snapshot.commands).toEqual([
-            commandId(MarimoCommands.restartLsp),
+            commandId(MarimoCommands.openAsMarimoNotebook),
           ]);
           Vitest.expect(snapshot.controllers).toEqual(["controller"]);
           Vitest.expect(snapshot.serializers).toEqual(["test"]);
@@ -93,21 +96,6 @@ Vitest.describe("VsCodeTest", () => {
         snapshot.views,
       ]).toEqual([[], [], [], []]);
       Vitest.expect(yield* test.statusBarProviders).toEqual([]);
-    }),
-  );
-
-  it.effect(
-    "records commands without changing earlier snapshots",
-    Effect.fn(function* () {
-      const test = yield* VsCodeTest.Service;
-      const code = yield* VsCode.Service;
-      yield* code.commands.setContext("marimo.notebook.hasKernel", true);
-      const before = yield* test.snapshot;
-      yield* code.commands.setContext("marimo.notebook.hasKernel", false);
-      Vitest.expect(before.executions).toEqual([
-        { command: "setContext", args: ["marimo.notebook.hasKernel", true] },
-      ]);
-      Vitest.expect((yield* test.snapshot).executions).toHaveLength(2);
     }),
   );
 

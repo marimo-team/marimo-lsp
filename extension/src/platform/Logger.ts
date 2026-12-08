@@ -11,8 +11,8 @@ import {
   References,
 } from "effect";
 
-import * as OutputChannel from "../platform/OutputChannel.ts";
 import * as Telemetry from "../telemetry/Telemetry.ts";
+import * as OutputChannel from "./OutputChannel.ts";
 
 const structuredMessage = (u: unknown): unknown => {
   switch (typeof u) {
