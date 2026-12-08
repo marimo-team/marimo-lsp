@@ -70,16 +70,15 @@ export const layer = Layer.effect(
     ) {
       const python = yield* codec;
       return yield* Effect.try({
-        try: () => {
+        try: (): RpcMessage.ResponseExitEncoded["exit"] => {
           // SAFETY: RpcSerialization.json encodes a request object as a string.
-          // The shared Parser type also covers binary and streaming transports.
-          // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-          const encoded = parser.encode(request) as string;
+          // @ts-expect-error - Parser.encode also covers binary and streaming transports.
+          const encoded: string = parser.encode(request);
           const [exit] = parser.decode(python.call(encoded));
           // SAFETY: result.encode_exit returns one Success or Failure per call.
           // RpcClient decodes its value or error with the requesting RPC's schema.
-          // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-          return exit as RpcMessage.ResponseExitEncoded["exit"];
+          // @ts-expect-error - Parser.decode returns frames as unknown.
+          return exit;
         },
         catch: toCodecError,
       });
