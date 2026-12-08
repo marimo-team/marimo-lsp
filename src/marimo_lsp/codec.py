@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import override
 
 import msgspec
 from marimo._ast.load import source_cells
@@ -17,13 +17,7 @@ from marimo._session.notebook.file_manager import app_config
 from marimo._session.notebook.serializer import PythonNotebookSerializer
 from marimo._session.notebook.writer import NotebookWriter, cells_to_ir
 
-
-class Notebook(msgspec.Struct, frozen=True):
-    """Cells in file order, app config overrides, and the optional source header."""
-
-    cells: list[protocol.CellInput]
-    app_config: dict[str, Any]
-    header: str | None = None
+from marimo_lsp._generated import Decode, Encode, Notebook, Rpcs
 
 
 def decode(source: str, filename: str) -> Notebook:
@@ -59,17 +53,16 @@ def encode(notebook: Notebook, filename: str) -> str:
     return NotebookWriter().write_ir(Path(filename), notebook=ir, persist=False)
 
 
-def call(method: str, payload: str) -> str:
-    """Dispatch a Decode or Encode request and return its JSON-encoded result."""
-    # VS Code supplies the contents without a path. The suffix selects marimo's
-    # Python writer in Pyodide's private filesystem.
-    filename = "notebook.py"
-    match method:
-        case "Decode":
-            result = decode(msgspec.json.decode(payload, type=str), filename)
-        case "Encode":
-            result = encode(msgspec.json.decode(payload, type=Notebook), filename)
-        case _:
-            message = f"Unknown codec method: {method}"
-            raise ValueError(message)
-    return msgspec.json.encode(result).decode()
+class _Codec(Rpcs):
+    """VS Code supplies no filename. The .py suffix selects marimo's Python writer."""
+
+    @override
+    def decode(self, call: Decode.Call, /) -> Decode.Result:
+        return decode(call.payload, "notebook.py")
+
+    @override
+    def encode(self, call: Encode.Call, /) -> Encode.Result:
+        return encode(call.payload, "notebook.py")
+
+
+call = _Codec().dispatch

@@ -11,7 +11,7 @@ import msgspec
 import pytest
 from marimo._session.notebook.file_manager import AppFileManager
 
-from marimo_lsp.codec import Notebook, decode, encode
+from marimo_lsp.codec import Notebook, call, decode, encode
 
 ROOT = Path(__file__).parents[1]
 NOTEBOOKS = sorted(
@@ -57,3 +57,14 @@ def test_new_cell_accepts_core_cell_input_defaults(tmp_path: Path) -> None:
         encode(msgspec.json.decode(raw, type=Notebook), filename), filename
     )
     assert [(cell.code, cell.name) for cell in reopened.cells] == [("x = 1", "_")]
+
+
+@pytest.mark.parametrize(
+    "request_json",
+    ['{"tag":"Missing","payload":""}', '{"tag":"Encode","payload":""}'],
+)
+def test_dispatch_rejects_unknown_calls_and_mismatched_payloads(
+    request_json: str,
+) -> None:
+    with pytest.raises(msgspec.ValidationError):
+        call(request_json)

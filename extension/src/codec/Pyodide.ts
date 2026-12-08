@@ -16,7 +16,7 @@ import * as NotebookCodec from "./NotebookCodec.ts";
 
 /** Pyodide proxy for marimo_lsp.codec. RpcClient validates the JSON it returns. */
 interface PythonCodec {
-  readonly call: (method: string, json: string) => string;
+  readonly call: (request: string) => string;
   readonly destroy: () => void;
 }
 
@@ -69,8 +69,7 @@ export const layer = Layer.effect(
     ) {
       const python = yield* codec;
       return yield* Effect.try({
-        try: (): unknown =>
-          JSON.parse(python.call(request.tag, JSON.stringify(request.payload))),
+        try: (): unknown => JSON.parse(python.call(JSON.stringify(request))),
         catch: toCodecError,
       });
     });

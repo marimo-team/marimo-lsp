@@ -10,8 +10,8 @@ export const Cell = Schemas.CellInput;
 export const Notebook = Schema.Struct({
   cells: Schema.Array(Cell),
   app_config: Schemas.Document.fields.app_config,
-  header: Schema.NullOr(Schema.String),
-});
+  header: Schema.NullOr(Schema.String).annotateKey({ default: null }),
+}).annotate({ identifier: "Notebook" });
 export type Notebook = typeof Notebook.Type;
 
 /** A failure to load marimo, convert a notebook, or decode the RPC response. */

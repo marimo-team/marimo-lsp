@@ -6,15 +6,27 @@ from __future__ import annotations
 
 import argparse
 import pathlib
+import subprocess
 from collections.abc import Callable
 
 from scripts.codegen import (
     extension_commands,
     extension_constants,
 )
-from scripts.codegen.output import write_typescript
+from scripts.codegen.output import ROOT, write_text, write_typescript
 
 Generator = tuple[str, pathlib.Path, Callable[[], str]]
+
+
+def notebook_codec() -> str:
+    return subprocess.run(
+        ["pnpm", "-C", "extension", "exec", "node", "scripts/generate-codec.mts"],  # noqa: S607
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        check=True,
+        encoding="utf-8",
+    ).stdout
+
 
 GENERATORS: tuple[Generator, ...] = (
     (
@@ -27,6 +39,7 @@ GENERATORS: tuple[Generator, ...] = (
         extension_commands.OUTPUT,
         extension_commands.generate,
     ),
+    ("notebook codec RPCs", ROOT / "src/marimo_lsp/_generated.py", notebook_codec),
 )
 
 
@@ -41,7 +54,8 @@ def main() -> int:
 
     drifted: list[pathlib.Path] = []
     for label, output, generate in GENERATORS:
-        current = write_typescript(output, generate(), check=check)
+        write = write_typescript if output.suffix == ".ts" else write_text
+        current = write(output, generate(), check=check)
         if current:
             print(f"✓ {label}: {output}")
         else:
