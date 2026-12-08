@@ -9,15 +9,18 @@ const vscode = require("vscode");
 const { PythonExtension } = require("@vscode/python-extension");
 const { createTestContext } = require("./helpers.cjs");
 
-/** @param {vscode.NotebookCell} cell */
-async function run(cell) {
-  const previous = cell.executionSummary?.timing?.endTime;
+/**
+ * @param {vscode.NotebookCell} cell
+ * @param {vscode.NotebookCell} observed Cell whose completion to await.
+ */
+async function run(cell, observed = cell) {
+  const previous = observed.executionSummary?.timing?.endTime;
   using listeners = new DisposableStack();
   const ended = new Promise((resolve) => {
     const sub = vscode.workspace.onDidChangeNotebookDocument((e) => {
       const change = e.cellChanges.find(
         (change) =>
-          change.cell === cell &&
+          change.cell === observed &&
           change.executionSummary?.success !== undefined &&
           change.executionSummary.timing?.endTime !== previous,
       );
@@ -69,6 +72,50 @@ async function selectKernel(notebook) {
   assert.ok(selected, "selected the repository's Python controller");
 }
 suite("host notebook controller", () => {
+  test("paints a reactive dependent when only its upstream cell is requested", async function () {
+    this.timeout(90_000);
+    await using ctx = createTestContext();
+    const uri = await ctx.writeTempFile();
+    await fs.writeFile(
+      path.join(path.dirname(uri.fsPath), "pyproject.toml"),
+      '[tool.marimo.runtime]\non_cell_change = "autorun"\n',
+    );
+    await fs.writeFile(
+      uri.fsPath,
+      [
+        "import marimo",
+        "app = marimo.App()",
+        "",
+        "@app.cell",
+        "def _():",
+        "    x = 2",
+        "    return (x,)",
+        "",
+        "@app.cell",
+        "def _(x):",
+        "    x * 2",
+        "    return",
+        "",
+      ].join("\n"),
+    );
+    const notebook = await vscode.workspace.openNotebookDocument(uri);
+    await selectKernel(notebook);
+    const [upstream, dependent] = notebook.getCells();
+    assert.equal(await run(dependent), true, outputText(dependent));
+    assert.match(outputText(dependent), /4/);
+
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(
+      upstream.document.uri,
+      upstream.document.lineAt(0).range,
+      "x = 10",
+    );
+    assert.ok(await vscode.workspace.applyEdit(edit));
+    assert.equal(await run(upstream, dependent), true, outputText(dependent));
+    assert.match(outputText(dependent), /20/);
+    assert.equal(upstream.outputs.length, 0);
+  });
+
   test("runs unsaved code, ends failed executions, and keeps previews on unexecuted cells", async function () {
     this.timeout(90_000);
     await using ctx = createTestContext();

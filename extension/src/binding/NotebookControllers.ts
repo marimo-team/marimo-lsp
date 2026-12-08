@@ -2,7 +2,16 @@
 import * as NodePath from "node:path";
 
 import type * as py from "@vscode/python-extension";
-import { Effect, Exit, Fiber, Layer, Option, Scope, Stream } from "effect";
+import {
+  Effect,
+  Equal,
+  Exit,
+  FiberMap,
+  Layer,
+  Option,
+  Scope,
+  Stream,
+} from "effect";
 import type * as vscode from "vscode";
 
 import { LanguageId, NOTEBOOK_TYPE } from "../constants.ts";
@@ -16,7 +25,6 @@ const register = Effect.fnUntraced(function* (env: py.Environment) {
   const code = yield* VsCode.Service;
   const hosts = yield* NotebookSessions.Service;
   const python = yield* PythonExtension.Service;
-  const scope = yield* Effect.scope;
   const context = yield* Effect.context();
   const runPromise = Effect.runPromiseWith(context);
   const runFork = Effect.runForkWith(context);
@@ -30,37 +38,28 @@ const register = Effect.fnUntraced(function* (env: py.Environment) {
   );
   controller.description = env.path;
   controller.supportedLanguages = [LanguageId.Python];
-  const readers = new Map<vscode.NotebookDocument, Fiber.Fiber<void>>();
-  const watch = Effect.fnUntraced(function* (
-    document: vscode.NotebookDocument,
-  ) {
-    if (readers.has(document)) return;
-    const fiber = yield* CellResults.follow(
-      code,
-      controller,
-      hosts.subscribe(document),
-    ).pipe(Effect.forkIn(scope));
-    readers.set(document, fiber);
-    fiber.addObserver(() => {
-      if (readers.get(document) === fiber) readers.delete(document);
-    });
-  });
+  const painters = yield* FiberMap.make<vscode.NotebookDocument, void, never>();
   yield* acquireDisposable(() =>
     controller.onDidChangeSelectedNotebooks(({ notebook, selected }) => {
-      if (selected) runFork(watch(notebook));
-      else {
-        const fiber = readers.get(notebook);
-        readers.delete(notebook);
-        if (fiber) runFork(Fiber.interrupt(fiber));
+      const key = Equal.byReferenceUnsafe(notebook);
+      if (selected) {
+        runFork(
+          FiberMap.run(
+            painters,
+            key,
+            CellResults.follow(code, controller, hosts.subscribe(notebook)),
+          ),
+        );
+      } else {
+        runFork(FiberMap.remove(painters, key));
       }
     }),
   );
   controller.interruptHandler = (document) =>
     runPromise(hosts.interrupt(document));
-  controller.executeHandler = (cells, document) =>
+  controller.executeHandler = (cells) =>
     runPromise(
       Effect.gen(function* () {
-        yield* watch(document);
         const executable =
           env.executable.uri ??
           Option.getOrUndefined(yield* python.resolveEnvironment(env))
