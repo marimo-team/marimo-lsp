@@ -9,6 +9,7 @@ on:
     branches:
       - main
       - next
+      - 'rebuild/**'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
