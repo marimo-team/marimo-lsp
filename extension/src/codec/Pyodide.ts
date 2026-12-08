@@ -92,7 +92,7 @@ export const layer = Layer.effect(
         }),
       }),
     );
-    const client = yield* RpcClient.make(NotebookCodec.rpcs).pipe(
+    const client = yield* RpcClient.make(NotebookCodec.Rpcs).pipe(
       Effect.provideService(RpcClient.Protocol, protocol),
     );
     const decode = Effect.fn("NotebookCodec.decode")(function* (

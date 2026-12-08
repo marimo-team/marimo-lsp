@@ -21,17 +21,17 @@ export class CodecError extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
-export const Decode = Rpc.make("Decode", {
+export class Decode extends Rpc.make("Decode", {
   payload: Schema.String,
   success: Notebook,
   error: CodecError,
-});
-export const Encode = Rpc.make("Encode", {
+}) {}
+export class Encode extends Rpc.make("Encode", {
   payload: Notebook,
   success: Schema.String,
   error: CodecError,
-});
-export const rpcs = RpcGroup.make(Decode, Encode);
+}) {}
+export class Rpcs extends RpcGroup.make(Decode, Encode) {}
 
 export interface Interface {
   readonly decode: (source: string) => Effect.Effect<Notebook, CodecError>;
