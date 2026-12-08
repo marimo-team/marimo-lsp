@@ -130,27 +130,33 @@ it.live(
     const document = new Fake.NotebookDocument(
       NOTEBOOK_TYPE,
       Fake.Uri.file(path),
-      new Fake.NotebookData([cell("while True:\n    pass")]),
+      new Fake.NotebookData([
+        cell(
+          'import time\nprint("started", flush=True)\nfor _ in range(200):\n    time.sleep(0.05)',
+        ),
+      ]),
     );
     const notebook = yield* HostNotebook.Service;
     const records = notebook.subscribe(document).pipe(
       Stream.map((update) => update.events),
       Stream.flattenIterable,
     );
-    const running = yield* Deferred.make<void>();
-    const finished = yield* Deferred.make<void>();
+    const started = yield* Deferred.make<void>();
+    const outcome = yield* Deferred.make<string>();
     const reader = yield* records.pipe(
       Stream.tap(({ event }) =>
         Effect.gen(function* () {
-          if (event.event !== "execution") return;
-          const state = event.data.execution.state;
-          if (state.status === "running")
-            yield* Deferred.succeed(running, undefined);
-          if (
-            state.status === "completed" &&
-            state.outcome.kind !== "succeeded"
-          )
-            yield* Deferred.succeed(finished, undefined);
+          // The host can mark an execution running before Python enters the cell.
+          if (event.event === "console") {
+            const { content } = event.data.console;
+            if (content.kind === "text" && content.text.includes("started"))
+              yield* Deferred.succeed(started, undefined);
+          }
+          if (event.event === "execution") {
+            const { state } = event.data.execution;
+            if (state.status === "completed")
+              yield* Deferred.succeed(outcome, state.outcome.kind);
+          }
         }),
       ),
       Stream.filter(
@@ -163,9 +169,9 @@ it.live(
       Effect.forkScoped,
     );
     yield* notebook.run(document.getCells(), target);
-    yield* Deferred.await(running);
+    yield* Deferred.await(started);
     yield* notebook.interrupt(document);
-    yield* Deferred.await(finished);
+    expect(yield* Deferred.await(outcome)).toBe("cancelled");
     document.replaceCells([cell("12345")]);
     // Two spellings of the repo interpreter exercise the target switch on every platform.
     const executable = [
