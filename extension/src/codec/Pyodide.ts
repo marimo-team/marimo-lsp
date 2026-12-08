@@ -20,28 +20,40 @@ interface PythonCodec {
   readonly destroy: () => void;
 }
 
-async function loadCodec(extensionDir: string): Promise<PythonCodec> {
-  const require = NodeModule.createRequire(
-    NodePath.join(extensionDir, "package.json"),
-  );
-  const {
-    loadPyodide,
-  }: { loadPyodide: typeof LoadPyodide } = require("./bundled/wasm/pyodide.js");
-  const bundleDir = NodePath.join(extensionDir, "bundled", "wasm");
-  const pyodide = await loadPyodide({ indexURL: bundleDir });
-  const archive = await NodeFs.readFile(
-    NodePath.join(bundleDir, "site-packages.zip"),
-  );
-  const extractDir: string = pyodide.runPython(
-    'import sysconfig\nsysconfig.get_path("purelib")',
-  );
-  // Pyodide expects a Uint8Array. Share the bytes already in Node's Buffer.
-  pyodide.unpackArchive(
-    new Uint8Array(archive.buffer, archive.byteOffset, archive.byteLength),
-    "zip",
-    { extractDir },
-  );
-  return pyodide.pyimport("marimo_lsp.codec");
+function loadCodec(
+  extensionDir: string,
+): Effect.Effect<PythonCodec, NotebookCodec.CodecError> {
+  return Effect.tryPromise({
+    try: async () => {
+      const require = NodeModule.createRequire(
+        NodePath.join(extensionDir, "package.json"),
+      );
+      const {
+        loadPyodide,
+      }: {
+        loadPyodide: typeof LoadPyodide;
+      } = require("./bundled/wasm/pyodide.js");
+      const bundleDir = NodePath.join(extensionDir, "bundled", "wasm");
+      const pyodide = await loadPyodide({ indexURL: bundleDir });
+      const archive = await NodeFs.readFile(
+        NodePath.join(bundleDir, "site-packages.zip"),
+      );
+      const extractDir: string = pyodide.runPython(
+        'import sysconfig\nsysconfig.get_path("purelib")',
+      );
+      // Pyodide expects a Uint8Array. Share the bytes already in Node's Buffer.
+      pyodide.unpackArchive(
+        new Uint8Array(archive.buffer, archive.byteOffset, archive.byteLength),
+        "zip",
+        { extractDir },
+      );
+      return pyodide.pyimport("marimo_lsp.codec");
+    },
+    catch: (cause) =>
+      new NotebookCodec.CodecError({
+        message: `Could not load the bundled notebook codec in Pyodide: ${String(cause)}`,
+      }),
+  });
 }
 
 const toCodecError = (cause: unknown) =>
@@ -55,12 +67,8 @@ export const layer = Layer.effect(
     const { extensionUri } = yield* ExtensionContext.Service;
     // The activation scope keeps the Python proxy alive across requests.
     const codec = yield* Effect.cached(
-      Effect.acquireRelease(
-        Effect.tryPromise({
-          try: () => loadCodec(extensionUri.fsPath),
-          catch: toCodecError,
-        }),
-        (module) => Effect.sync(() => module.destroy()),
+      Effect.acquireRelease(loadCodec(extensionUri.fsPath), (module) =>
+        Effect.sync(() => module.destroy()),
       ).pipe(Scope.provide(yield* Effect.scope)),
     );
 
