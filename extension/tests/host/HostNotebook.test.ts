@@ -11,6 +11,7 @@ import {
   Result,
   Stream,
 } from "effect";
+import { FetchHttpClient } from "effect/http";
 
 import { NOTEBOOK_TYPE, LanguageId } from "../../src/constants.ts";
 import * as HostNotebook from "../../src/host/HostNotebook.ts";
@@ -24,6 +25,90 @@ const it = EffectTest.make(
 const target = { pythonExecutable };
 const cell = (source: string) =>
   new Fake.NotebookCellData(2, source, LanguageId.Python);
+
+it.live(
+  "resumes unchanged documents, rebuilds on reset, and retries a rejected run once",
+  Effect.fn(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = NodePath.join(
+      yield* fs.makeTempDirectoryScoped(),
+      "cursor.py",
+    );
+    yield* fs.writeFileString(
+      path,
+      "import marimo\napp = marimo.App()\n\n@app.cell\ndef _():\n    1\n    return\n",
+    );
+    const document = new Fake.NotebookDocument(
+      NOTEBOOK_TYPE,
+      Fake.Uri.file(path),
+      new Fake.NotebookData([cell("1")]),
+    );
+    const reads: string[] = [];
+    const submissions: number[] = [];
+    let reset = false;
+    let changeBefore: "run" | "resume" | undefined;
+    const observe: typeof fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      const headers = new Headers(init?.headers);
+      const checking = url.searchParams.get("kinds") === "document,cell";
+      const running = url.pathname.endsWith("/runtime/runs");
+      if (checking) {
+        reads.push(headers.has("last-event-id") ? "resume" : "snapshot");
+        if (reset) {
+          headers.set("last-event-id", "expired");
+          reset = false;
+        }
+      }
+      if (
+        (checking && changeBefore === "resume") ||
+        (running && changeBefore === "run")
+      ) {
+        changeBefore = undefined;
+        const edits = new URL(running ? "../edits" : "edits", url);
+        const changed = await fetch(edits, {
+          method: "POST",
+          headers: {
+            authorization: headers.get("authorization") ?? "",
+            "content-type": "application/json",
+            "idempotency-key": crypto.randomUUID(),
+          },
+          body: JSON.stringify({
+            changes: [
+              {
+                kind: "replace_cell",
+                base_etag: "*",
+                cell: { id: "Hbol", code: "2" },
+              },
+            ],
+          }),
+        });
+        expect(changed.status).toBe(200);
+        await changed.body?.cancel();
+      }
+      const response = await fetch(input, { ...init, headers });
+      if (running) submissions.push(response.status);
+      return response;
+    };
+    const notebook = yield* HostNotebook.Service;
+    const run = notebook
+      .run(document.getCells(), target)
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, observe));
+    yield* run;
+    yield* run;
+    reset = true;
+    yield* run;
+    expect(reads.splice(0)).toEqual(["snapshot", "resume", "resume"]);
+    changeBefore = "resume";
+    yield* run;
+    expect(reads.splice(0)).toEqual(["resume", "snapshot"]);
+    yield* run;
+    changeBefore = "run";
+    yield* run;
+    expect(reads).toEqual(["snapshot", "resume", "snapshot"]);
+    expect(submissions).toEqual([202, 202, 202, 202, 202, 412, 202]);
+  }),
+  30_000,
+);
 
 it.live(
   "runs unsaved source, streams and replays results, and releases the host on close",

@@ -1,7 +1,8 @@
 /**
- * VS Code owns the document. On run, sync its cells to a fresh host snapshot and
- * keep their identities for the next edit. The host owns all results. Each
- * subscriber reads its own snapshot and follows live records from there.
+ * VS Code owns the document. Before each run, resume the host's document stream.
+ * An unchanged editor and an empty replay can reuse the last sync's cell etags.
+ * A changed document is reconciled against a full snapshot. The host owns all
+ * results. Each subscriber reads its own snapshot and follows live records.
  * Closing a document releases its child. Stopping a runtime keeps the child.
  */
 import type * as Host from "@marimo-team/host-protocol/Host";
@@ -67,6 +68,14 @@ export class Service extends Context.Service<Service, Interface>()(
 ) {}
 
 type CellId = typeof Schemas.CellId.Type;
+interface SyncedCell {
+  readonly index: number;
+  readonly textDocument: vscode.TextDocument;
+  readonly textVersion: number;
+  readonly metadata: vscode.NotebookCell["metadata"];
+  readonly target: typeof Schemas.RequestedCell.Type;
+}
+
 interface Connection {
   readonly client: HttpApiClient.ForApi<typeof Host.Api>["Notebook"];
   readonly params: { readonly notebookId: typeof Schemas.NotebookId.Type };
@@ -74,6 +83,8 @@ interface Connection {
   readonly target: Target;
   readonly scope: Scope.Closeable;
   readonly cells: Map<CellId, vscode.NotebookCell>;
+  readonly local: Map<vscode.NotebookCell, SyncedCell>;
+  cursor?: string;
 }
 
 function mutation(connection: Connection) {
@@ -116,6 +127,7 @@ const connect = Effect.fnUntraced(function* (
     target,
     scope,
     cells: new Map<CellId, vscode.NotebookCell>(),
+    local: new Map<vscode.NotebookCell, SyncedCell>(),
   } satisfies Connection;
 });
 
@@ -126,28 +138,70 @@ const decodeMetadata = Schema.decodeUnknownEffect(
   }),
 );
 
+const readDocument = Effect.fnUntraced(function* (
+  connection: Connection,
+  cursor?: string,
+) {
+  const stream = yield* connection.client.events({
+    params: connection.params,
+    query: { kinds: "document,cell" },
+    headers: cursor === undefined ? {} : { cursor },
+  });
+  const events = yield* stream.pipe(
+    Stream.takeUntil((e) => e.event === "ready"),
+    Stream.runCollect,
+  );
+  const ready = events.pop();
+  if (ready?.event !== "ready")
+    return yield* Effect.fail(
+      new Error({ message: "The host did not send a complete document." }),
+    );
+  return { cursor: ready.id, events };
+});
+
 const sync = Effect.fnUntraced(function* (
   connection: Connection,
   document: vscode.NotebookDocument,
   requested: readonly vscode.NotebookCell[],
 ) {
-  const { client, params } = connection;
-  const stream = yield* client.events({
-    params,
-    query: { kinds: "document,cell" },
-    headers: {},
-  });
-  const snapshot = yield* stream.pipe(
-    Stream.takeUntil((e) => e.event === "ready"),
-    Stream.runCollect,
-  );
-  const remote = snapshot.find((e) => e.event === "document")?.data.document;
-  if (!remote || snapshot.at(-1)?.event !== "ready")
+  let snapshot = yield* readDocument(connection, connection.cursor);
+  if (
+    connection.cursor !== undefined &&
+    snapshot.events[0]?.event !== "reset"
+  ) {
+    const unchanged =
+      snapshot.events.length === 0 &&
+      document.cellCount === connection.local.size &&
+      document.getCells().every((cell, index) => {
+        const previous = connection.local.get(cell);
+        const textDocument = cell.document;
+        return (
+          previous?.index === index &&
+          previous.textDocument === textDocument &&
+          previous.textVersion === textDocument.version &&
+          previous.metadata === cell.metadata
+        );
+      });
+    if (unchanged) {
+      connection.cursor = snapshot.cursor;
+      const cells = yield* Effect.forEach(requested, (cell) => {
+        const previous = connection.local.get(cell);
+        return previous
+          ? Effect.succeed(previous.target)
+          : Effect.fail(missingCell());
+      });
+      return { remapped: false, cells };
+    }
+    snapshot = yield* readDocument(connection);
+  }
+  const remote = snapshot.events.find((e) => e.event === "document")?.data
+    .document;
+  if (!remote)
     return yield* Effect.fail(
       new Error({ message: "The host did not send a complete document." }),
     );
   const byId = new Map(
-    snapshot.flatMap((e) =>
+    snapshot.events.flatMap((e) =>
       e.event === "cell" ? [[e.data.cell.id, e.data.cell] as const] : [],
     ),
   );
@@ -161,49 +215,67 @@ const sync = Effect.fnUntraced(function* (
         )
       : Effect.succeed({ ...cell, code: cell.code });
   });
-  const known = new Map(
-    Array.from(connection.cells, ([id, cell]) => [cell, id]),
-  );
   const cells = document.getCells();
   const local = yield* Effect.forEach(
     cells,
     Effect.fnUntraced(function* (cell) {
-      const metadata = yield* decodeMetadata(cell.metadata);
+      const metadata = cell.metadata;
+      const textDocument = cell.document;
+      const textVersion = textDocument.version;
+      const code = textDocument.getText().replaceAll("\r\n", "\n");
       return {
-        ...metadata,
+        ...(yield* decodeMetadata(metadata)),
+        metadata,
+        textDocument,
+        textVersion,
         id:
-          known.get(cell) ??
-          (cell.metadata.id === "setup"
-            ? Schemas.CellId.make("setup")
-            : undefined),
-        code: cell.document.getText().replaceAll("\r\n", "\n"),
+          connection.local.get(cell)?.target.id ??
+          (metadata.id === "setup" ? Schemas.CellId.make("setup") : undefined),
+        code,
       };
     }),
   );
   const { order, changes } = syncCells(previous, local, remote.order_etag, () =>
     Schemas.CellId.make(crypto.randomUUID()),
   );
-  const indices = requested.map((cell) => cells.indexOf(cell));
-  if (indices.includes(-1))
-    return yield* Effect.fail(
-      new Error({ message: "A requested cell is no longer in this notebook." }),
-    );
+  const indices = requested.map((cell) => cell.index);
+  if (indices.some((index, i) => cells[index] !== requested[i]))
+    return yield* Effect.fail(missingCell());
   const edit = changes.length
-    ? yield* client.edit({ ...mutation(connection), payload: { changes } })
+    ? yield* connection.client.edit({
+        ...mutation(connection),
+        payload: { changes },
+      })
     : undefined;
   const remapped =
     cells.some((cell, i) => connection.cells.get(order[i]) !== cell) ||
     cells.length !== connection.cells.size;
   connection.cells.clear();
-  order.forEach((id, i) => connection.cells.set(id, cells[i]));
-  return {
-    remapped,
-    cells: indices.map((i) => {
-      const id = order[i];
-      return { id, etag: edit?.cells[id]?.etag ?? byId.get(id)?.etag };
-    }),
-  };
+  connection.local.clear();
+  const targets = order.map((id, index) => {
+    const cell = cells[index];
+    const { metadata, textDocument, textVersion } = local[index];
+    const target = { id, etag: edit?.cells[id]?.etag ?? byId.get(id)?.etag };
+    connection.cells.set(id, cell);
+    connection.local.set(cell, {
+      index,
+      textDocument,
+      metadata,
+      textVersion,
+      target,
+    });
+    return target;
+  });
+  // An edit response has no stream cursor. Verify it with a snapshot on the next run.
+  connection.cursor = edit ? undefined : snapshot.cursor;
+  return { remapped, cells: indices.map((index) => targets[index]) };
 });
+
+function missingCell() {
+  return new Error({
+    message: "A requested cell is no longer in this notebook.",
+  });
+}
 
 const waitForRuntime = Effect.fnUntraced(function* (
   connection: Connection,
@@ -284,7 +356,6 @@ const makeSession = Effect.fnUntraced(function* (
       yield* disconnect(connection);
       connection = undefined;
     }
-    const existing = connection;
     if (!connection) {
       const child = yield* Scope.fork(scope);
       connection = yield* connect(document, target, child).pipe(
@@ -294,9 +365,9 @@ const makeSession = Effect.fnUntraced(function* (
       );
     }
     const host = connection;
-    yield* Effect.gen(function* () {
+    const submit = Effect.gen(function* () {
       const synced = yield* sync(host, document, cells);
-      if (!existing || synced.remapped)
+      if (SubscriptionRef.getUnsafe(current) !== host || synced.remapped)
         yield* SubscriptionRef.set(current, host);
       const runtime = yield* host.client.start({
         ...mutation(host),
@@ -307,7 +378,13 @@ const makeSession = Effect.fnUntraced(function* (
         ...mutation(host),
         payload: { cells: synced.cells },
       });
-    }).pipe(
+    });
+    yield* submit.pipe(
+      Effect.catchTag("PreconditionFailedProblem", () => {
+        // The host rejected the edit or run before applying it.
+        host.cursor = undefined;
+        return submit;
+      }),
       Effect.onError(() =>
         host.closed.aborted || SubscriptionRef.getUnsafe(current) !== host
           ? disconnect(host)
