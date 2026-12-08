@@ -28,7 +28,7 @@ def test_codec_matches_a_marimo_session(source: Path, tmp_path: Path) -> None:
     shutil.copy(source, path)
     session = AppFileManager(str(path))
 
-    decoded = decode(source.read_text(), str(path))
+    decoded = decode(source.read_text(encoding="utf-8"), str(path))
 
     assert [cell.id for cell in decoded.cells] == list(
         session.app.cell_manager.cell_ids()
