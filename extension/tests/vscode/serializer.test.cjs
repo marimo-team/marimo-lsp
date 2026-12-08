@@ -9,7 +9,9 @@ const { CommandIds } = require("../../src/commands/CommandIds.gen.ts");
 const { createTestContext } = require("./helpers.cjs");
 
 suite("notebook serializer", () => {
-  test("opens the active Python file as cells and round-trips marimo's bytes", async () => {
+  test("opens the active Python file as cells and round-trips marimo's bytes", async function () {
+    // The first open activates the extensions and loads Pyodide on a cold runner.
+    this.timeout(60_000);
     await using ctx = createTestContext();
     const uri = await ctx.writeTempFile();
     const original = await fs.readFile(uri.fsPath);
