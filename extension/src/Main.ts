@@ -1,9 +1,9 @@
 /**
  * The extension's composition.
  *
- * This is the foundation the rebuild grows from: VS Code and the Python
- * extension, environment validation, configuration, and telemetry. Nothing
- * here talks to marimo yet.
+ * This is the foundation the rebuild grows from: the VS Code and Python
+ * extension services, telemetry, and one command. Nothing here talks to
+ * marimo yet.
  */
 import {
   Effect,

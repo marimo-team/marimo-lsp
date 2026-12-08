@@ -20,7 +20,6 @@ module.exports = defineConfig([
     mocha: {
       ui: "tdd",
       timeout: 30_000,
-      require: ["./tests/vscode/setup.cjs"],
     },
   },
 ]);
