@@ -1,5 +1,6 @@
 // @ts-check
 /// <reference types="mocha" />
+/** Verify which notebook metadata changes count as user edits in VS Code. */
 
 const NodeAssert = require("node:assert");
 const vscode = require("vscode");
@@ -14,7 +15,7 @@ suite("metadata dirty tracking", () => {
 
     NodeAssert.strictEqual(notebook.isDirty, false);
     NodeAssert.strictEqual(
-      typeof original.marimoRuntime.stableId,
+      typeof original.id,
       "string",
       "deserialization should establish runtime identity without an edit",
     );
@@ -23,10 +24,7 @@ suite("metadata dirty tracking", () => {
     persistedEdit.set(notebook.uri, [
       vscode.NotebookEdit.updateCellMetadata(0, {
         ...original,
-        marimo: {
-          ...original.marimo,
-          name: "renamed_cell",
-        },
+        name: "renamed_cell",
       }),
     ]);
     NodeAssert.strictEqual(
@@ -51,10 +49,7 @@ suite("metadata dirty tracking", () => {
     edit.set(notebook.uri, [
       vscode.NotebookEdit.updateNotebookMetadata({
         ...original,
-        marimo: {
-          ...original.marimo,
-          header: "# updated header",
-        },
+        header: "# updated header",
       }),
     ]);
     NodeAssert.strictEqual(await vscode.workspace.applyEdit(edit), true);

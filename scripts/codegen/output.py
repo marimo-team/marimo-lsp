@@ -54,12 +54,4 @@ def write_typescript(
     if not formatter_output.startswith(first_line):
         msg = f"formatter wrote diagnostics to stdout:\n{formatter_output}"
         raise RuntimeError(msg)
-    formatted = formatter_output
-
-    if output.exists() and output.read_text(encoding="utf-8") == formatted:
-        return True
-    if check:
-        return False
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(formatted, encoding="utf-8")
-    return True
+    return write_text(output, formatter_output, check=check)
