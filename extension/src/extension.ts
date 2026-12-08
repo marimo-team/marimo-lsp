@@ -6,10 +6,10 @@ import * as OutputChannel from "./platform/OutputChannel.ts";
 import * as VsCode from "./platform/VsCode.ts";
 import * as PythonExtension from "./python/PythonExtension.ts";
 import * as Telemetry from "./telemetry/Telemetry.ts";
+import * as MarimoLibrary from "./wasm/MarimoLibrary.ts";
 
 export const { activate, deactivate } = makeExtension(
-  Layer.empty.pipe(
-    Layer.provideMerge(PythonExtension.layer),
+  Layer.merge(PythonExtension.layer, MarimoLibrary.layer).pipe(
     Layer.provide(Logger.layer),
     Layer.provide(OutputChannel.layer),
     // Initialize telemetry before the logger so it can receive error reports.
