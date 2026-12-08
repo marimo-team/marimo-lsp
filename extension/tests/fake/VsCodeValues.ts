@@ -1007,7 +1007,7 @@ export function createTestTextEditor(
 }
 
 export class NotebookCell implements vscode.NotebookCell {
-  readonly index: number;
+  index: number;
   readonly notebook: vscode.NotebookDocument;
   readonly kind: vscode.NotebookCellKind;
   readonly metadata: { readonly [key: string]: unknown };
@@ -1068,7 +1068,7 @@ export class NotebookDocument implements vscode.NotebookDocument {
   readonly isUntitled: boolean;
   readonly metadata: Record<string, unknown>;
 
-  #cells: vscode.NotebookCell[];
+  #cells: NotebookCell[];
   #isClosed = false;
   #version = 1;
 
@@ -1117,6 +1117,19 @@ export class NotebookDocument implements vscode.NotebookDocument {
 
   close() {
     this.#isClosed = true;
+  }
+
+  insertCells(index: number, cells: readonly vscode.NotebookCellData[]) {
+    this.#cells.splice(
+      index,
+      0,
+      ...cells.map(
+        (data, offset) => new NotebookCell(this, data, index + offset),
+      ),
+    );
+    for (let i = index + cells.length; i < this.#cells.length; i++)
+      this.#cells[i].index = i;
+    this.#version++;
   }
 
   replaceCells(cells: ReadonlyArray<vscode.NotebookCellData>) {

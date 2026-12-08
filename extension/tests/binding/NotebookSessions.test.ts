@@ -1,0 +1,404 @@
+/** Exercise the VS Code boundary with a real private host and successive kernels. */
+import * as NodePath from "node:path";
+
+import { expect } from "@effect/vitest";
+import {
+  Deferred,
+  Effect,
+  Fiber,
+  FileSystem,
+  Layer,
+  HashMap,
+  Result,
+  Stream,
+} from "effect";
+import { FetchHttpClient } from "effect/http";
+
+import * as NotebookSessions from "../../src/binding/NotebookSessions.ts";
+import { NOTEBOOK_TYPE, LanguageId } from "../../src/constants.ts";
+import * as Fake from "../fake/VsCode.ts";
+import * as EffectTest from "../lib/EffectTest.ts";
+import { layer, pythonExecutable } from "../lib/hostLayer.ts";
+
+const it = EffectTest.make(
+  NotebookSessions.layer.pipe(Layer.provideMerge([Fake.layer, layer])),
+);
+const target = { pythonExecutable };
+const cell = (source: string) =>
+  new Fake.NotebookCellData(2, source, LanguageId.Python);
+
+it.live(
+  "shares one notebook stream across runs and readers, recovers after reset, and retries a stale run",
+  Effect.fn(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = NodePath.join(
+      yield* fs.makeTempDirectoryScoped(),
+      "cursor.py",
+    );
+    yield* fs.writeFileString(
+      path,
+      "import marimo\napp = marimo.App()\n\n@app.cell\ndef _():\n    1\n    return\n",
+    );
+    const document = new Fake.NotebookDocument(
+      NOTEBOOK_TYPE,
+      Fake.Uri.file(path),
+      new Fake.NotebookData([cell("1")]),
+    );
+    const reads: string[] = [];
+    const submissions: number[] = [];
+    let disconnect: AbortController | undefined;
+    const resumed = Promise.withResolvers<void>();
+    let changeBeforeRun = false;
+    const observe: typeof fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      const headers = new Headers(init?.headers);
+      const checking =
+        url.pathname.endsWith("/events") &&
+        url.pathname.includes("/notebooks/");
+      const running = url.pathname.endsWith("/runtime/runs");
+      if (checking) {
+        reads.push(headers.has("last-event-id") ? "resume" : "snapshot");
+        if (headers.has("last-event-id")) {
+          headers.set("last-event-id", "expired");
+          resumed.resolve();
+        } else {
+          disconnect = new AbortController();
+          return fetch(input, {
+            ...init,
+            signal: AbortSignal.any([
+              disconnect.signal,
+              ...(init?.signal ? [init.signal] : []),
+            ]),
+          });
+        }
+      }
+      if (running && changeBeforeRun) {
+        changeBeforeRun = false;
+        const changed = await fetch(new URL("../edits", url), {
+          method: "POST",
+          headers: {
+            authorization: headers.get("authorization") ?? "",
+            "content-type": "application/json",
+            "idempotency-key": crypto.randomUUID(),
+          },
+          body: JSON.stringify({
+            changes: [
+              {
+                kind: "replace_cell",
+                base_etag: "*",
+                cell: { id: "Hbol", code: "2" },
+              },
+            ],
+          }),
+        });
+        expect(changed.status).toBe(200);
+        await changed.body?.cancel();
+      }
+      const response = await fetch(input, { ...init, headers });
+      if (running) submissions.push(response.status);
+      return response;
+    };
+    const notebook = yield* NotebookSessions.Service;
+    const run = notebook
+      .run(document.getCells(), target)
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, observe));
+    yield* run;
+    yield* run;
+    yield* notebook.subscribe(document).pipe(Stream.runHead);
+    yield* notebook.subscribe(document).pipe(Stream.runHead);
+    expect(reads).toEqual(["snapshot"]);
+    disconnect?.abort();
+    yield* Effect.promise(() => resumed.promise);
+    yield* run;
+    changeBeforeRun = true;
+    yield* run;
+    expect(reads).toEqual(["snapshot", "resume"]);
+    expect(submissions).toEqual([202, 202, 202, 412, 202]);
+  }),
+  30_000,
+);
+
+it.live(
+  "runs unsaved source, streams and replays results, and releases the host on close",
+  Effect.fn(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const path = NodePath.join(directory, "example.py");
+    const source =
+      "import marimo\napp = marimo.App()\n\n@app.cell\ndef _():\n    1\n    return\n";
+    yield* fs.writeFileString(path, source);
+    const document = new Fake.NotebookDocument(
+      NOTEBOOK_TYPE,
+      Fake.Uri.file(path),
+      new Fake.NotebookData([cell("x = 23"), cell("print(x)\nx * 2")]),
+    );
+    const notebook = yield* NotebookSessions.Service;
+    const fake = yield* Fake.Service;
+    yield* fake.openNotebook(document);
+    const stream = notebook.subscribe(document);
+    const ready = yield* Deferred.make<void>();
+    const seen: NotebookSessions.CellResults[] = [];
+    const reader = yield* stream.pipe(
+      Stream.runForEach((update) =>
+        Effect.gen(function* () {
+          seen.push(...update.cells);
+          yield* Deferred.succeed(ready, undefined);
+        }),
+      ),
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(ready);
+    expect(seen).toEqual([]);
+    yield* notebook.run(document.getCells(), target);
+
+    // A fresh subscription also works when all requested work has already finished.
+    const finished = (source: string, previousRuntime?: string | null) =>
+      stream.pipe(
+        Stream.map((update) => update.cells),
+        Stream.flattenIterable,
+        Stream.filterMap(({ cell, results }) => {
+          const execution = results.find(
+            ({ execution }) =>
+              execution.state.status === "completed" &&
+              execution.runtime_id !== previousRuntime,
+          )?.execution;
+          return execution && cell.document.getText() === source
+            ? Result.succeed({ cell, execution })
+            : Result.failVoid;
+        }),
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption),
+      );
+    const result = yield* finished("print(x)\nx * 2");
+    expect(result.execution.state).toMatchObject({
+      outcome: { kind: "succeeded" },
+    });
+    const snapshot = yield* stream.pipe(
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+    );
+    const [record] =
+      snapshot.cells.find(({ cell }) => cell === document.cellAt(1))?.results ??
+      [];
+    expect(record?.output?.media?.data).toContain("46");
+    expect(
+      Array.from(HashMap.values(record.consoles), (entry) => entry.content),
+    ).toContainEqual(
+      expect.objectContaining({
+        kind: "text",
+        stream: "stdout",
+        text: expect.stringContaining("23"),
+      }),
+    );
+
+    yield* notebook.restart(document);
+    yield* notebook.run([document.cellAt(0)], target);
+    const restarted = yield* finished("x = 23", result.execution.runtime_id);
+    yield* notebook.stop(document);
+    document.replaceCells([cell("print(x)\nx * 2"), cell("x = 24")]);
+    yield* notebook.run([document.cellAt(1)], target);
+    const next = yield* finished("x = 24", restarted.execution.runtime_id);
+    expect(next.cell).toBe(document.cellAt(1));
+    expect(next.execution).toMatchObject({
+      cell_id: "Hbol",
+      state: { outcome: { kind: "succeeded" } },
+    });
+    expect(yield* fs.readFileString(path)).toBe(source);
+    yield* fake.closeNotebook(document);
+    yield* Fiber.join(reader);
+    expect(
+      seen.some(({ results }) =>
+        results.some((r) => HashMap.size(r.consoles) > 0),
+      ),
+    ).toBe(true);
+  }),
+  60_000,
+);
+
+it.live(
+  "interrupts a running cell and switches an existing subscription to a replacement child",
+  Effect.fn(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const path = NodePath.join(directory, "interrupt.py");
+    yield* fs.writeFileString(path, "import marimo\napp = marimo.App()\n");
+    const document = new Fake.NotebookDocument(
+      NOTEBOOK_TYPE,
+      Fake.Uri.file(path),
+      new Fake.NotebookData([
+        cell(
+          'import time\nprint("started", flush=True)\nfor _ in range(200):\n    time.sleep(0.05)',
+        ),
+      ]),
+    );
+    const notebook = yield* NotebookSessions.Service;
+    const records = notebook.subscribe(document).pipe(
+      Stream.map((update) => update.cells),
+      Stream.flattenIterable,
+    );
+    const started = yield* Deferred.make<void>();
+    const outcome = yield* Deferred.make<string>();
+    const reader = yield* records.pipe(
+      Stream.tap(({ results }) =>
+        Effect.gen(function* () {
+          for (const { execution, consoles } of results) {
+            // Wait until Python has entered the cell before interrupting.
+            if (
+              Array.from(HashMap.values(consoles)).some(
+                ({ content }) =>
+                  content.kind === "text" && content.text.includes("started"),
+              )
+            )
+              yield* Deferred.succeed(started, undefined);
+            if (execution.state.status === "completed")
+              yield* Deferred.succeed(outcome, execution.state.outcome.kind);
+          }
+        }),
+      ),
+      Stream.filter(({ results }) =>
+        results.some(({ output }) => output?.media?.data.includes("12345")),
+      ),
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+      Effect.forkScoped,
+    );
+    yield* notebook.run(document.getCells(), target);
+    yield* Deferred.await(started);
+    yield* notebook.interrupt(document);
+    expect(yield* Deferred.await(outcome)).toBe("cancelled");
+    document.replaceCells([cell("12345")]);
+    // Two spellings of the repo interpreter exercise the target switch on every platform.
+    const executable = [
+      NodePath.dirname(pythonExecutable),
+      ".",
+      NodePath.basename(pythonExecutable),
+    ].join(NodePath.sep);
+    yield* notebook.run(document.getCells(), { pythonExecutable: executable });
+    expect((yield* Fiber.join(reader)).cell).toBe(document.cellAt(0));
+  }),
+  30_000,
+);
+
+EffectTest.make(layer).live(
+  "keeps a code-mode insertion and its output when a run arrives during the workspace edit",
+  Effect.fn(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = NodePath.join(
+      yield* fs.makeTempDirectoryScoped(),
+      "external.py",
+    );
+    const source =
+      "import marimo\napp = marimo.App()\n\n@app.cell\ndef _():\n    1\n    return\n\n@app.cell\ndef _():\n    2\n    return\n";
+    yield* fs.writeFileString(path, source);
+    // The user already deleted the second cell before first run.
+    const document = new Fake.NotebookDocument(
+      NOTEBOOK_TYPE,
+      Fake.Uri.file(path),
+      new Fake.NotebookData([cell("1")]),
+    );
+    const inserting = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const editor = Fake.layerWith(
+      {},
+      {
+        workspace: {
+          applyEdit: (edit) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(inserting, undefined);
+              yield* Deferred.await(release);
+              for (const change of Fake.getNotebookEdits(edit, document.uri)) {
+                document.insertCells(change.range.start, change.newCells);
+              }
+              return true;
+            }),
+        },
+      },
+    );
+    const execute =
+      Promise.withResolvers<(code: string) => Promise<Response>>();
+    const edits: unknown[] = [];
+    const observe: typeof fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.pathname.endsWith("/edits")) edits.push(init?.body);
+      if (url.pathname.endsWith("/runtime/runs")) {
+        const authorization =
+          new Headers(init?.headers).get("authorization") ?? "";
+        execute.resolve((code) =>
+          fetch(new URL("execute", url), {
+            method: "POST",
+            headers: {
+              authorization,
+              "idempotency-key": crypto.randomUUID(),
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({ code }),
+          }),
+        );
+      }
+      return fetch(input, init);
+    };
+    yield* Effect.gen(function* () {
+      const binding = yield* NotebookSessions.Service;
+      const first = document.cellAt(0);
+      yield* binding.run([first], target);
+      expect(document.cellCount).toBe(1);
+      const post = yield* Effect.promise(() => execute.promise);
+      const reply = yield* Effect.promise(() =>
+        post(
+          [
+            "import marimo._code_mode as cm",
+            "async with cm.get_context() as ctx:",
+            "    cid = ctx.create_cell('6789', before='Hbol', name='external')",
+            "    ctx.run_cell(cid)",
+            "async with cm.get_context() as ctx:",
+            "    ctx.run_cell(\u0027Hbol\u0027)",
+          ].join("\n"),
+        ),
+      );
+      expect(reply.status).toBe(202);
+      yield* Deferred.await(inserting);
+      const nextRun = yield* binding
+        .run([first], target)
+        .pipe(Effect.forkScoped);
+      // A second code-mode batch runs the original cell after the new one.
+      // Its result reaches the existing cell while the insertion is still pending.
+      yield* binding.subscribe(document).pipe(
+        Stream.map((update) => update.cells),
+        Stream.flattenIterable,
+        Stream.filter(
+          ({ cell, results }) =>
+            cell === first &&
+            results.some(
+              ({ execution }) =>
+                execution.caused_by_id !== null &&
+                execution.state.status === "completed",
+            ),
+        ),
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption),
+      );
+      expect(document.cellCount).toBe(1);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(nextRun);
+      const result = yield* binding.subscribe(document).pipe(
+        Stream.map((update) => update.cells),
+        Stream.flattenIterable,
+        Stream.filter(({ results }) =>
+          results.some(({ output }) => output?.media?.data.includes("6789")),
+        ),
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption),
+      );
+      expect(result.cell).toBe(document.cellAt(0));
+      expect(result.cell.document.getText()).toBe("6789");
+      expect(result.cell.metadata.name).toBe("external");
+      expect(document.cellAt(1)).toBe(first);
+      expect(edits).toHaveLength(1);
+      expect(yield* fs.readFileString(path)).toBe(source);
+    }).pipe(
+      Effect.provide(NotebookSessions.layer.pipe(Layer.provide(editor))),
+      Effect.provideService(FetchHttpClient.Fetch, observe),
+    );
+  }),
+  30_000,
+);

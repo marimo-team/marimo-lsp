@@ -126,7 +126,7 @@ suite("host notebook controller", () => {
       Buffer.from(notebook.cellAt(2).outputs[0].items[0].data).toString(),
       "stored preview",
     );
-    // Establish a cursor after the first run pushed our unsaved edits.
+    // The same source can run again without another edit.
     assert.equal(await run(cell), true);
     await edit("raise ValueError('error marker')");
     assert.equal(await run(cell), false, outputText(cell));

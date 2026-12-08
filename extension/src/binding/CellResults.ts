@@ -4,30 +4,19 @@
  * without executions keep whatever preview VS Code already displays.
  */
 import type * as Schemas from "@marimo-team/host-protocol/Schemas";
-import { Effect, Stream } from "effect";
+import { Effect, HashMap, Stream } from "effect";
 import type * as vscode from "vscode";
 
-import type { CellEvent, Update } from "../host/HostNotebook.ts";
+import type { ExecutionResult } from "../host/NotebookModel.ts";
 import type * as VsCode from "../platform/VsCode.ts";
+import type { Update } from "./NotebookSessions.ts";
 
-type Execution = typeof Schemas.Execution.Type;
 type Media = typeof Schemas.Media.Type;
 const tracebackMime = "application/vnd.marimo+traceback";
 
-interface Result {
-  execution: Execution;
-  readonly console: Map<
-    string,
-    { seq: number; traceback: boolean; output: vscode.NotebookCellOutput }
-  >;
-  output?: vscode.NotebookCellOutput | null;
-  dirty: boolean;
-}
-
 interface Display {
-  readonly results: Map<string, Result>;
-  active?: Result;
-  painted?: Result;
+  active?: string;
+  painted?: ExecutionResult;
   task?: vscode.NotebookCellExecution;
   started?: boolean;
   outputs?: readonly vscode.NotebookCellOutput[];
@@ -51,75 +40,33 @@ function mediaItem(code: VsCode.Interface, { mimetype, data }: Media) {
   );
 }
 
-function apply(
+function outputs(
   code: VsCode.Interface,
-  display: Display,
-  event: CellEvent["event"],
+  result: ExecutionResult,
+  cache: WeakMap<object, vscode.NotebookCellOutput>,
 ) {
-  switch (event.event) {
-    case "execution": {
-      const execution = event.data.execution;
-      const result = display.results.get(execution.id);
-      if (result) {
-        result.dirty ||=
-          result.execution.state.status !== execution.state.status;
-        result.execution = execution;
-      } else {
-        display.results.set(execution.id, {
-          execution,
-          console: new Map(),
-          dirty: true,
-        });
-      }
-      break;
-    }
-    case "execution.removed":
-      display.results.delete(event.data.id);
-      break;
-    case "output": {
-      const { execution_id, media } = event.data.output;
-      const result = display.results.get(execution_id);
-      if (result) {
-        result.output = media
-          ? new code.NotebookCellOutput([mediaItem(code, media)])
-          : null;
-        result.dirty = true;
-      }
-      break;
-    }
-    case "console": {
-      const { execution_id, id, seq, content } = event.data.console;
-      const result = display.results.get(execution_id);
-      if (result) {
-        const item =
-          content.kind === "media"
-            ? mediaItem(code, content.media)
-            : code.NotebookCellOutputItem[content.stream](content.text);
-        result.console.set(id, {
-          seq,
-          traceback:
-            content.kind === "media" &&
-            content.media.mimetype === tracebackMime,
-          output: new code.NotebookCellOutput([item]),
-        });
-        result.dirty = true;
-      }
-      break;
-    }
-    case "console.removed":
-      for (const result of display.results.values()) {
-        if (result.console.delete(event.data.id)) result.dirty = true;
-      }
-      break;
+  // Keep the same VS Code output for an unchanged host record. A console append
+  // then touches just the new slot, even for a long-running execution.
+  function render(record: object, item: () => vscode.NotebookCellOutputItem) {
+    const previous = cache.get(record);
+    if (previous) return previous;
+    const output = new code.NotebookCellOutput([item()]);
+    cache.set(record, output);
+    return output;
   }
-}
-
-function outputs(code: VsCode.Interface, result: Result) {
-  const entries = Array.from(result.console.values()).sort(
+  const entries = Array.from(HashMap.values(result.consoles)).sort(
     (a, b) => a.seq - b.seq,
   );
-  const items = entries.map((entry) => entry.output);
-  if (result.output) items.push(result.output);
+  const items = entries.map((entry) =>
+    render(entry, () => {
+      const { content } = entry;
+      return content.kind === "media"
+        ? mediaItem(code, content.media)
+        : code.NotebookCellOutputItem[content.stream](content.text);
+    }),
+  );
+  const media = result.output?.media;
+  if (media) items.push(render(media, () => mediaItem(code, media)));
   const state = result.execution.state;
   if (state.status !== "completed") return items;
   const { outcome } = state;
@@ -128,7 +75,10 @@ function outputs(code: VsCode.Interface, result: Result) {
     if (
       outcome.error.kind === "exception" &&
       outcome.error.related.length === 0 &&
-      entries.some((entry) => entry.traceback)
+      entries.some(
+        ({ content }) =>
+          content.kind === "media" && content.media.mimetype === tracebackMime,
+      )
     )
       return items;
     const { name, message, traceback } = outcome.error;
@@ -191,10 +141,12 @@ const paint = Effect.fnUntraced(function* (
   controller: Omit<vscode.NotebookController, "dispose">,
   cell: vscode.NotebookCell,
   display: Display,
+  results: readonly ExecutionResult[],
+  cache: WeakMap<object, vscode.NotebookCellOutput>,
 ) {
-  let pending: Result | undefined;
-  let completed: Result | undefined;
-  for (const result of display.results.values()) {
+  let pending: ExecutionResult | undefined;
+  let completed: ExecutionResult | undefined;
+  for (const result of results) {
     const { state, created_at } = result.execution;
     if (state.status !== "completed") pending = result;
     else if (
@@ -208,15 +160,15 @@ const paint = Effect.fnUntraced(function* (
       completed = result;
   }
   const active = pending ?? completed;
-  const switched = display.active !== active;
+  const switched = display.active !== active?.execution.id;
   if (switched) {
     finish(display);
-    display.active = active;
+    display.active = active?.execution.id;
   }
   if (!active) return;
   const state = active.execution.state;
   const visible = state.status === "queued" ? completed : active;
-  const changed = visible && (visible.dirty || display.painted !== visible);
+  const changed = visible && display.painted !== visible;
   if (!switched && !changed && !display.task && state.status === "completed")
     return;
   const task = (display.task ??= controller.createNotebookCellExecution(cell));
@@ -226,16 +178,15 @@ const paint = Effect.fnUntraced(function* (
   }
   const update = Effect.gen(function* () {
     if (!visible || !changed) return;
-    const next = outputs(code, visible);
+    const next = outputs(code, visible, cache);
     // Keep the previous display until the rerun produces, clears, or finishes.
     if (
       next.length ||
-      visible.output === null ||
-      display.painted === visible ||
+      visible.output?.media === null ||
+      display.painted?.execution.id === visible.execution.id ||
       state.status === "completed"
     ) {
       yield* replaceOutputs(task, display, next);
-      visible.dirty = false;
       display.painted = visible;
     }
   });
@@ -268,6 +219,7 @@ export const follow = Effect.fn("CellResults.follow")(function* (
   stream: Stream.Stream<Update>,
 ) {
   const displays = new Map<vscode.NotebookCell, Display>();
+  const cache = new WeakMap<object, vscode.NotebookCellOutput>();
   function reset() {
     for (const display of displays.values()) finish(display);
     displays.clear();
@@ -276,26 +228,17 @@ export const follow = Effect.fn("CellResults.follow")(function* (
     Stream.runForEach(
       Effect.fnUntraced(function* (update) {
         if (update.snapshot) reset();
-        const changed = new Set<vscode.NotebookCell>();
-        for (const { cell, event } of update.events) {
+        for (const { cell, results } of update.cells) {
           if (cell.index < 0 || cell.notebook.isClosed) continue;
-          const display = displays.get(cell) ?? {
-            results: new Map<string, Result>(),
-          };
+          const display = displays.get(cell) ?? {};
           displays.set(cell, display);
-          apply(code, display, event);
-          changed.add(cell);
-        }
-        for (const cell of changed) {
-          const display = displays.get(cell);
-          if (display)
-            yield* paint(code, controller, cell, display).pipe(
-              Effect.catchCause((cause) =>
-                Effect.logWarning(
-                  "Could not update notebook cell outputs",
-                ).pipe(Effect.annotateLogs({ cause })),
+          yield* paint(code, controller, cell, display, results, cache).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not update notebook cell outputs").pipe(
+                Effect.annotateLogs({ cause }),
               ),
-            );
+            ),
+          );
         }
       }),
     ),

@@ -6,15 +6,15 @@ import { Effect, Exit, Fiber, Layer, Option, Scope, Stream } from "effect";
 import type * as vscode from "vscode";
 
 import { LanguageId, NOTEBOOK_TYPE } from "../constants.ts";
-import * as HostNotebook from "../host/HostNotebook.ts";
 import { acquireDisposable } from "../lib/acquireDisposable.ts";
 import * as VsCode from "../platform/VsCode.ts";
 import * as PythonExtension from "../python/PythonExtension.ts";
 import * as CellResults from "./CellResults.ts";
+import * as NotebookSessions from "./NotebookSessions.ts";
 
 const register = Effect.fnUntraced(function* (env: py.Environment) {
   const code = yield* VsCode.Service;
-  const hosts = yield* HostNotebook.Service;
+  const hosts = yield* NotebookSessions.Service;
   const python = yield* PythonExtension.Service;
   const scope = yield* Effect.scope;
   const context = yield* Effect.context();

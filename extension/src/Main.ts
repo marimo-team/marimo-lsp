@@ -10,9 +10,9 @@ import {
 } from "effect";
 
 import * as NotebookControllers from "./binding/NotebookControllers.ts";
+import type * as NotebookSessions from "./binding/NotebookSessions.ts";
 import * as Serializer from "./binding/Serializer.ts";
 import openAsMarimoNotebook from "./commands/openAsMarimoNotebook.ts";
-import type * as HostNotebook from "./host/HostNotebook.ts";
 import * as ExtensionContext from "./platform/ExtensionContext.ts";
 import * as VsCode from "./platform/VsCode.ts";
 import type * as PythonExtension from "./python/PythonExtension.ts";
@@ -43,7 +43,7 @@ const commands = Layer.effectDiscard(
  */
 export function makeExtension(
   services: Layer.Layer<
-    | HostNotebook.Service
+    | NotebookSessions.Service
     | MarimoLibrary.Service
     | VsCode.Service
     | PythonExtension.Service

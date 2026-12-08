@@ -92,10 +92,13 @@ effects while adapters run them.
 
 ## Notebook session state
 
-State shared by the extension belongs to the application layer. `HostNotebook` owns
-a scope for each VS Code notebook that runs cells or subscribes to results.
-Closing the document releases its host and kernel. Subscriptions read results
-from the host, and the binding owns the VS Code executions used to display them.
+State shared by the extension belongs to the application layer. `NotebookSessions`
+scopes a client to each document on first run. `HostNotebook.open` follows one
+notebook stream for the life of the child and folds messages into its model.
+Commands and local subscriptions read that model. The binding owns VS Code cell
+identities and workspace edits. The controller receives the affected cell with
+its current results and owns the VS Code execution that paints it. Closing the
+document releases the client, its reader, and the kernel.
 
 Keep subscriptions, finalizers, and background work in the owning scope. Use
 `Effect.acquireRelease`, `Effect.addFinalizer`, and `Effect.forkScoped`. The
