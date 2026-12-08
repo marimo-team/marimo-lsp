@@ -1,5 +1,6 @@
 {
   "include": ["src", "tests", "scripts", "vite.config.ts"],
+  "exclude": ["tests/vscode/disabled"],
   "compilerOptions": {
     "target": "esnext",
     "module": "esnext",

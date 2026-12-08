@@ -46,8 +46,7 @@ it.effect(
   Effect.fn(function* () {
     const telemetry = yield* Telemetry.Service;
 
-    yield* telemetry.notebookCreated;
-    yield* telemetry.lspStarted("wasm");
-    yield* telemetry.tySetup("install");
+    yield* telemetry.commandExecuted("workbench.action.files.save", true);
+    yield* telemetry.uvInstallClicked;
   }),
 );
