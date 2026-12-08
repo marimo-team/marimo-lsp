@@ -28,17 +28,26 @@ def test_codec_matches_a_marimo_session(source: Path, tmp_path: Path) -> None:
     shutil.copy(source, path)
     session = AppFileManager(str(path))
 
-    decoded = msgspec.json.decode(decode(source.read_text(), str(path)), type=Notebook)
+    decoded = decode(source.read_text(), str(path))
 
     assert [cell.id for cell in decoded.cells] == list(
         session.app.cell_manager.cell_ids()
     )
-    assert encode(msgspec.json.encode(decoded).decode(), str(path)) == (
-        session.to_code()
-    )
+    # The serializer only has the document. The writer must use its header
+    # even when the original file is unavailable.
+    assert encode(decoded, str(tmp_path / "copy.py")) == session.to_code()
 
 
 def test_an_empty_file_is_a_notebook_with_one_empty_cell() -> None:
-    decoded = msgspec.json.decode(decode("", "new.py"), type=Notebook)
+    decoded = decode("", "new.py")
 
     assert [(cell.code, cell.name) for cell in decoded.cells] == [("", "_")]
+
+
+def test_new_cell_accepts_core_cell_input_defaults(tmp_path: Path) -> None:
+    filename = str(tmp_path / "notebook.py")
+    raw = '{"cells":[{"id":"new0","code":"x = 1"}],"app_config":{},"header":null}'
+    reopened = decode(
+        encode(msgspec.json.decode(raw, type=Notebook), filename), filename
+    )
+    assert [(cell.code, cell.name) for cell in reopened.cells] == [("x = 1", "_")]
