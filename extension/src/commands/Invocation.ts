@@ -94,6 +94,7 @@ const NotebookToolbarContextShape = Schema.Union([
 
 export type NotebookToolbarContext = typeof NotebookToolbarContextShape.Type;
 
+/** The marimo document a command acts on and the editor displaying it. */
 export type NotebookTarget = {
   readonly document: vscode.NotebookDocument;
   readonly editor: vscode.NotebookEditor;
@@ -108,7 +109,7 @@ const NotebookCellContainerContext = Schema.Struct({
   from: Schema.Literal("cellContainer"),
 });
 
-/** The notebook, if it is one this extension serves. */
+/** Selects documents opened with the marimo notebook editor. */
 const marimoNotebook = (
   notebook: vscode.NotebookDocument,
 ): Option.Option<vscode.NotebookDocument> =>

@@ -5,8 +5,8 @@ import { commandContributedSurfaces, commandId } from "../src/commands.ts";
 import { MarimoCommands } from "../src/commands/MarimoCommands.ts";
 import { NOTEBOOK_TYPE } from "../src/constants.ts";
 
-// Activation loads the Pyodide bundle beside dist/, so the extension-host
-// suite covers it. These check that package.json matches the command table.
+// The extension-host suite covers activation. These check that package.json
+// matches the command table.
 
 const commands = Object.values(MarimoCommands);
 // The package.json menu each contributed invocation surface is listed under.

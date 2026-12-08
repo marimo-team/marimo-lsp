@@ -1,27 +1,13 @@
+/** Adapts marimo's frontend components and request types for the VS Code renderer. */
 import {
   type DownloadSizeLimit,
   downloadSizeLimitAtom,
 } from "@marimo-team/frontend/unstable_internal/components/data-table/download-policy/atoms.ts";
-/**
- * @module
- *
- * Type-safe imports from @marimo-team/frontend
- *
- * See marimo-frontend-untyped.js for details on why this split exists.
- */
 import type { CellId } from "@marimo-team/frontend/unstable_internal/core/cells/ids.ts";
 import { FUNCTIONS_REGISTRY } from "@marimo-team/frontend/unstable_internal/core/functions/FunctionRegistry.ts";
 import type { OutputMessage } from "@marimo-team/frontend/unstable_internal/core/kernel/messages.ts";
 import { initialModeAtom } from "@marimo-team/frontend/unstable_internal/core/mode.ts";
 import { requestClientAtom } from "@marimo-team/frontend/unstable_internal/core/network/requests.ts";
-/**
- * Type imports from @marimo-team/frontend
- *
- * These network types are imported WITHOUT ?nocheck because they're the most
- * likely to change as the API evolves. By keeping these type-checked, we ensure
- * our RequestClient interface stays in sync with marimo's actual API contracts.
- * Type errors here indicate breaking changes we need to handle.
- */
 import type {
   EditRequests,
   RunRequests,
@@ -48,12 +34,8 @@ export type RequestClient = EditRequests & RunRequests;
 export type { CellId, DownloadSizeLimit };
 
 /**
- * Initialize marimo UI components in the VS Code renderer environment.
- * This provides a minimal setup to hydrate web components without the full kernel.
- *
- * `downloadSizeLimit`, when provided, gates table exports/clipboard copies that
- * exceed the host's limit. Applied here so all VS Code–specific store overrides
- * stay in one place and the raw jotai `store` never escapes this module.
+ * Initializes marimo widgets with the renderer's request client. Pass
+ * `downloadSizeLimit` to apply the host's size limit to table exports and copies.
  */
 export function initialize(
   client: RequestClient,
@@ -61,15 +43,8 @@ export function initialize(
 ) {
   store.set(initialModeAtom, "edit");
   store.set(requestClientAtom, client);
-  // Trust data: URIs from plugins without waiting for a run through marimo's
-  // React UI — VS Code gates notebook open on workspace trust, and cell runs
-  // flow through the extension's NotebookController (bypassing useRunCells),
-  // so the atom would otherwise stay false forever.
-  //
-  // TODO: route through the untyped bridge because marimo 0.23.2 defines this
-  // atom in `components/editor/cell/useRunCells.ts`, whose transitive closure
-  // (CodeMirror, cells state, data-table UI, etc.) blows up tsc. Once the atom
-  // moves to a leaf file upstream (marimo-team/marimo#TODO), import directly.
+  // VS Code renders outputs outside marimo's editor. Enable plugin data URLs
+  // here because marimo's usual run handler never sets this flag.
   store.set(untyped.hasRunAnyCellAtom, true);
 
   if (downloadSizeLimit) {
@@ -77,8 +52,6 @@ export function initialize(
   }
 
   untyped.initializePlugins();
-  // Start the RuntimeState to listen for UI element value changes
-  // This connects the UI element events to the request client
   untyped.RuntimeState.INSTANCE.start(client.sendComponentValues);
 }
 
@@ -96,10 +69,6 @@ export function handleSendUiElementMessage(
 }
 
 export function handleModelLifecycle(msg: NotificationOf<"model-lifecycle">) {
-  // TODO: route through the untyped bridge because
-  // `plugins/impl/anywidget/registry.ts` transitively imports `trusted-url.ts`,
-  // which in marimo 0.23.2 pulls in `useRunCells.ts` and its heavy closure.
-  // Drop once the upstream atom move lands (marimo-team/marimo#TODO).
   void untyped.handleWidgetMessage(untyped.WIDGET_REGISTRY, msg);
 }
 
@@ -113,14 +82,12 @@ export function handleFunctionCallResult(
 export function handleRemoveUIElements(
   msg: NotificationOf<"remove-ui-elements">,
 ) {
-  // This removes the element from the registry to (1) clean-up
-  // memory and (2) make sure that the old value doesn't get re-used
-  // if the same cell-id is later reused for another element.
+  // A later output can reuse the cell ID. Drop the old widget values first.
   const cellId = msg.cell_id;
   untyped.UI_ELEMENT_REGISTRY.removeElementsByCell(cellId);
 }
 
-/** What a marimo output item carries to the renderer: a cell's output and console. */
+/** A cell's display output, if present, and its console messages in display order. */
 export interface CellRuntimeState {
   readonly output: OutputMessage | null;
   readonly consoleOutputs: ReadonlyArray<OutputMessage>;

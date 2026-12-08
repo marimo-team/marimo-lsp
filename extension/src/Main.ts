@@ -1,10 +1,4 @@
-/**
- * The extension's composition.
- *
- * This is the foundation the rebuild grows from: the VS Code and Python
- * extension services, telemetry, and one command. Nothing here talks to
- * marimo yet.
- */
+/** Owns the Effect runtime and VS Code registrations for one extension activation. */
 import {
   Effect,
   Layer,
@@ -26,8 +20,8 @@ const commands = Layer.effectDiscard(
     const code = yield* VsCode.Service;
     const telemetry = yield* Telemetry.Service;
     yield* code.commands.register(openAsMarimoNotebook);
-    const executed = yield* code.commands.subscribeToCommands;
-    yield* Stream.fromSubscription(executed).pipe(
+    const commandResults = yield* code.commands.subscribeToCommands;
+    yield* Stream.fromSubscription(commandResults).pipe(
       Stream.runForEach((result) =>
         Result.isFailure(result)
           ? telemetry.commandExecuted(result.failure, false)
@@ -38,10 +32,13 @@ const commands = Layer.effectDiscard(
   }),
 );
 
-const MainLive = commands;
-
+/**
+ * Creates VS Code's activation and deactivation callbacks for the supplied services.
+ * Activation waits for registration to finish. Deactivation releases the runtime
+ * and the resources its layers acquired.
+ */
 export function makeExtension(
-  layer: Layer.Layer<
+  services: Layer.Layer<
     VsCode.Service | PythonExtension.Service | Telemetry.Service,
     never,
     ExtensionContext.Service
@@ -51,15 +48,15 @@ export function makeExtension(
   readonly activate: (context: ExtensionContext.Interface) => Promise<void>;
   readonly deactivate: () => Promise<void>;
 } {
-  let closeActive: (() => Promise<void>) | undefined;
+  let disposeRuntime: (() => Promise<void>) | undefined;
 
   return {
     async activate(context) {
-      if (closeActive !== undefined) {
+      if (disposeRuntime !== undefined) {
         throw new Error("Extension is already active");
       }
       const appLayer = Layer.provide(
-        Layer.provide(MainLive, layer),
+        Layer.provide(commands, services),
         Layer.succeed(ExtensionContext.Service, context),
       ).pipe(
         Layer.provideMerge(
@@ -67,19 +64,19 @@ export function makeExtension(
         ),
       );
       const runtime = ManagedRuntime.make(appLayer);
-      closeActive = runtime.dispose;
+      disposeRuntime = runtime.dispose;
       try {
         await runtime.context();
       } catch (error) {
-        closeActive = undefined;
+        disposeRuntime = undefined;
         await runtime.dispose();
         throw error;
       }
     },
     async deactivate() {
-      const close = closeActive;
-      closeActive = undefined;
-      await close?.();
+      const dispose = disposeRuntime;
+      disposeRuntime = undefined;
+      await dispose?.();
     },
   };
 }

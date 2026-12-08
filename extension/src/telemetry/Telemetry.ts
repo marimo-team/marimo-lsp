@@ -48,13 +48,12 @@ const NOOP_POSTHOG: PostHogAdapter = {
 };
 
 /**
- * The extension's single telemetry runtime.
- *
- * Marimo consent is read once at activation. VS Code's TelemetryLogger remains
- * responsible for its global usage/error gates and for cleaning all caller
- * data before the private PostHog and Sentry adapters receive it.
+ * Reports extension usage and errors through VS Code's telemetry logger.
+ * The layer reads marimo's telemetry setting at activation. VS Code applies
+ * its own telemetry settings before forwarding events to PostHog or Sentry.
  */
 export interface Interface {
+  /** Records whether a registered command handler completed successfully. */
   readonly commandExecuted: (
     command: string,
     success: boolean,

@@ -154,7 +154,7 @@ export const withSpanAnnotations = <Message, Output>(
  * Configures logging for the extension's VS Code output channel and the
  * telemetry error sink.
  */
-export const LoggerLive = Layer.unwrap(
+export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const outputChannel = yield* OutputChannel.Service;
     const vscodeLogger = makeVsCodeLogger(outputChannel);
