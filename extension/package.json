@@ -29,6 +29,7 @@
     "test:extension": "vscode-test"
   },
   "devDependencies": {
+    "@effect/platform-node": "4.2.0",
     "@effect/tsgo": "0.63.0",
     "@effect/vitest": "4.2.0",
     "@marimo-team/frontend": "link:../.cache/marimo/frontend",

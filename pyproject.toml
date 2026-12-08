@@ -34,8 +34,16 @@ marimo-source = { tag = "0.26.1" }
 [tool.ty.src]
 exclude = ["extension/tutorials/**"]
 
+[tool.ty.environment]
+# The extension launches this directory as a script in the selected interpreter.
+extra-paths = ["extension/resources/host"]
+
 [tool.ruff]
 extend-exclude = ["vscode/*", "extension/tutorials/*"]
+
+[tool.ruff.per-file-target-version]
+# The notebook's interpreter can be as old as Python 3.11.
+"extension/resources/host/**/*.py" = "py311"
 
 [tool.ruff.lint]
 pydocstyle = { convention = "numpy" }
