@@ -59,10 +59,9 @@ def decode(source: str, filename: str) -> Notebook:
         ]
     header = parsed.header.value if parsed is not None and parsed.header else None
     return Notebook(
-        cells=[
-            msgspec.convert(cell, type=protocol.CellInput, from_attributes=True)
-            for cell in cells
-        ],
+        cells=msgspec.convert(
+            cells, type=list[protocol.CellInput], from_attributes=True
+        ),
         app_config=config,
         header=header or None,
     )

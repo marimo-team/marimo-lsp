@@ -13,9 +13,7 @@ suite("notebook serializer", () => {
     await using ctx = createTestContext();
     const uri = await ctx.writeTempFile();
     const original = await fs.readFile(uri.fsPath);
-    await vscode.window.showTextDocument(
-      await vscode.workspace.openTextDocument(uri),
-    );
+    await vscode.window.showTextDocument(uri);
     // VS Code can publish the active editor after the command completes.
     using listeners = new DisposableStack();
     /** @type {Promise<vscode.NotebookDocument>} */

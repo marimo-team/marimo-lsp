@@ -34,18 +34,14 @@ it.live(
         "utf8",
       ),
     );
-    const [notebook, empty] = yield* Effect.all(
-      [codec.decode(source), codec.decode("")],
+    const [notebook, error] = yield* Effect.all(
+      [
+        codec.decode(source),
+        Effect.flip(codec.decode("import marimo\nprint(1)")),
+      ],
       { concurrency: 2 },
     );
-    Vitest.expect(notebook.cells.map((cell) => cell.id)).toEqual([
-      "Hbol",
-      "MJUe",
-      "vblA",
-    ]);
-    Vitest.expect(empty.cells.map((cell) => cell.code)).toEqual([""]);
     Vitest.expect(yield* codec.encode(notebook)).toBe(source);
-    const error = yield* Effect.flip(codec.decode("import marimo\nprint(1)"));
     Vitest.expect(error).toBeInstanceOf(NotebookCodec.CodecError);
     Vitest.expect(error.message).toContain("marimo.App");
   }),

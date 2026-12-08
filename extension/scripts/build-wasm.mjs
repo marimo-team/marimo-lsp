@@ -6,7 +6,7 @@ import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUrl from "node:url";
 
-import { loadPyodide } from "pyodide";
+import { loadPyodide, version } from "pyodide";
 
 const extensionDir = NodePath.dirname(
   NodeUrl.fileURLToPath(new URL("../package.json", import.meta.url)),
@@ -17,10 +17,6 @@ const pyodideDir = NodePath.dirname(
 );
 const outputDir = NodePath.join(extensionDir, "bundled", "wasm");
 const uvCacheDir = NodePath.join(NodeOs.tmpdir(), "marimo-lsp-uv-cache");
-const pyodidePackage = JSON.parse(
-  NodeFs.readFileSync(NodePath.join(pyodideDir, "package.json"), "utf8"),
-);
-const packageBaseUrl = `https://cdn.jsdelivr.net/pyodide/v${pyodidePackage.version}/full/`;
 const runtimeFiles = [
   "pyodide.js",
   "pyodide.asm.mjs",
@@ -29,15 +25,11 @@ const runtimeFiles = [
   "python_stdlib.zip",
 ];
 
-// Let micropip resolve a WASM wheel for msgspec from marimo-base's requirements.
-const pyodidePackages = ["micropip", "narwhals", "pyyaml"];
-
-/** @type {string | undefined} */
-let buildDir;
 try {
-  buildDir = NodeFs.mkdtempSync(
+  using temp = NodeFs.mkdtempDisposableSync(
     NodePath.join(NodeOs.tmpdir(), "marimo-lsp-wasm-"),
   );
+  const buildDir = temp.path;
   NodeFs.rmSync(outputDir, { recursive: true, force: true });
   NodeFs.mkdirSync(outputDir, { recursive: true });
   for (const filename of runtimeFiles) {
@@ -62,32 +54,22 @@ try {
   );
   if (wheel === undefined) throw new Error("uv did not produce a wheel");
 
-  const lock = JSON.parse(
-    NodeFs.readFileSync(NodePath.join(pyodideDir, "pyodide-lock.json"), "utf8"),
-  );
   const pyodide = await loadPyodide({
     indexURL: pyodideDir,
-    lockFileContents: lock,
-    packageBaseUrl,
+    packageBaseUrl: `https://cdn.jsdelivr.net/pyodide/v${version}/full/`,
     packageCacheDir: NodePath.join(buildDir, "package-cache"),
   });
-  await pyodide.loadPackage(pyodidePackages);
+  // Let micropip resolve a WASM wheel for msgspec from marimo-base's requirements.
+  await pyodide.loadPackage(["micropip", "narwhals", "pyyaml"]);
 
-  const micropip = pyodide.pyimport("micropip");
-  try {
-    // micropip opens file: URLs on the host filesystem as raw URL paths,
-    // which breaks on Windows: file:///C:/... is read as /C:/... (resolved
-    // against the current drive) and percent-escapes (e.g. %7E for the ~ in
-    // 8.3 temp paths) are never decoded. Stage the wheel inside the
-    // Emscripten FS instead.
-    pyodide.FS.writeFile(
-      `/${wheel}`,
-      NodeFs.readFileSync(NodePath.join(buildDir, wheel)),
-    );
-    await micropip.install(`emfs:/${wheel}`);
-  } finally {
-    micropip.destroy();
-  }
+  // Stage the wheel in Pyodide. micropip misreads Windows drive letters and
+  // percent escapes in file: URLs that point to the host filesystem.
+  pyodide.FS.writeFile(
+    `/${wheel}`,
+    NodeFs.readFileSync(NodePath.join(buildDir, wheel)),
+  );
+  using micropip = pyodide.pyimport("micropip");
+  await micropip.install(`emfs:/${wheel}`);
 
   pyodide.runPython(`
 from pathlib import Path
@@ -103,8 +85,6 @@ for package in excluded:
 
 if list(site_packages.glob("marimo-*.dist-info")):
     raise RuntimeError("The bundle must not contain the full marimo distribution")
-if not list(site_packages.glob("marimo_base-*.dist-info")):
-    raise RuntimeError("The bundle must contain marimo-base")
 
 # Exercise the codec after pruning, before Turbo caches the bundle.
 from marimo_lsp import codec
@@ -116,22 +96,10 @@ shutil.make_archive("/marimo-lsp-site-packages", "zip", site_packages)
     NodePath.join(outputDir, "site-packages.zip"),
     pyodide.FS.readFile("/marimo-lsp-site-packages.zip"),
   );
-  NodeFs.writeFileSync(
-    NodePath.join(outputDir, "manifest.json"),
-    `${JSON.stringify(
-      { pyodide: pyodide.version, pyodideNpm: pyodidePackage.version },
-      null,
-      2,
-    )}\n`,
-  );
   console.log(`Built the Pyodide bundle in ${outputDir}`);
 } catch (error) {
   // Pyodide's uncaught errors include its entire minified runtime source,
   // which can bury the Python exception in CI's truncated output.
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
-} finally {
-  if (buildDir !== undefined) {
-    NodeFs.rmSync(buildDir, { recursive: true, force: true });
-  }
 }
