@@ -1,9 +1,9 @@
-/** Generate the Python calls and handlers from NotebookCodec's Effect RPC group. */
+/** Derive the Python library's calls, results, and handlers from its Effect RPC group. */
 import { referencePolicy } from "@marimo-team/host-protocol/Host";
 import * as Core from "@marimo-team/host-protocol/Schemas";
 import { Schema, SchemaRepresentation } from "effect";
 
-import { Rpcs } from "../src/codec/NotebookCodec.ts";
+import { Rpcs } from "../src/wasm/MarimoLibrary.ts";
 
 const coreAsts = new Set<Schema.Top["ast"]>(
   Object.values(Core)
@@ -12,7 +12,7 @@ const coreAsts = new Set<Schema.Top["ast"]>(
 );
 const records = new Map<string, string>();
 
-/** Python wire types used by the codec. Named marimo models come from core. */
+/** Render a payload or result type. Named marimo models come from core. */
 function pythonType(type: SchemaRepresentation.Representation): string {
   switch (type._tag) {
     case "Never":
@@ -44,7 +44,7 @@ function pythonType(type: SchemaRepresentation.Representation): string {
       if (type.representation?.id === "effect/schema/Json") return "typing.Any";
       break;
   }
-  throw new Error(`Unsupported Python codec schema: ${type._tag}`);
+  throw new Error(`Unsupported Python RPC schema: ${type._tag}`);
 }
 
 /** Collect named records as the RPCs refer to them. Core owns its Python types. */
@@ -83,7 +83,7 @@ function wireType(schema: Schema.Top): string {
     records.set(
       name,
       `class ${name}(msgspec.Struct, frozen=True${tagOptions}):
-    """The ${name} record carried by codec calls and results."""
+    """The ${name} record used by the marimo library RPCs."""
 
 ${fields.join("\n")}`,
     );
@@ -120,9 +120,9 @@ const cases = operations.map(
 );
 
 process.stdout.write(`# Copyright 2026 Marimo. All rights reserved.
-# Generated from NotebookCodec.Rpcs by \`just codegen\`. Do not edit.
+# Generated from MarimoLibrary.Rpcs by \`just codegen\`. Do not edit.
 
-"""The notebook codec's wire types and Python handler interface."""
+"""The bundled library's RPC types and Python handler interface."""
 
 import typing
 from abc import ABC, abstractmethod

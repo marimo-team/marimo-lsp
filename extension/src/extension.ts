@@ -1,15 +1,15 @@
 import { Layer } from "effect";
 
-import * as Pyodide from "./codec/Pyodide.ts";
 import { makeExtension } from "./Main.ts";
 import * as Logger from "./platform/Logger.ts";
 import * as OutputChannel from "./platform/OutputChannel.ts";
 import * as VsCode from "./platform/VsCode.ts";
 import * as PythonExtension from "./python/PythonExtension.ts";
 import * as Telemetry from "./telemetry/Telemetry.ts";
+import * as MarimoLibrary from "./wasm/MarimoLibrary.ts";
 
 export const { activate, deactivate } = makeExtension(
-  Layer.merge(PythonExtension.layer, Pyodide.layer).pipe(
+  Layer.merge(PythonExtension.layer, MarimoLibrary.layer).pipe(
     Layer.provide(Logger.layer),
     Layer.provide(OutputChannel.layer),
     // Initialize telemetry before the logger so it can receive error reports.

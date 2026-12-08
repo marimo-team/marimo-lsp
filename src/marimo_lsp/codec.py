@@ -5,11 +5,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import override
 
 import msgspec
 from marimo._ast.load import source_cells
-from marimo._ast.parse import MarimoFileError
 from marimo._core import protocol
 from marimo._messaging.notebook import NotebookCell
 from marimo._schemas.serialization import CellDef
@@ -18,8 +16,7 @@ from marimo._session.notebook.file_manager import app_config
 from marimo._session.notebook.serializer import PythonNotebookSerializer
 from marimo._session.notebook.writer import NotebookWriter, cells_to_ir
 
-from marimo_lsp._generated import CodecError, Decode, Encode, Notebook, Rpcs
-from marimo_lsp.result import Err, Ok
+from marimo_lsp._generated import Notebook
 
 
 def decode(source: str, filename: str) -> Notebook:
@@ -53,24 +50,3 @@ def encode(notebook: Notebook, filename: str) -> str:
     )
     ir = cells_to_ir(cells, notebook.app_config, header=notebook.header)
     return NotebookWriter().write_ir(Path(filename), notebook=ir, persist=False)
-
-
-class _Codec(Rpcs):
-    """VS Code supplies no filename. The .py suffix selects marimo's Python writer."""
-
-    @override
-    def decode(self, call: Decode.Call, /) -> Decode.Result:
-        try:
-            return Ok(decode(call.payload, "notebook.py"))
-        except (MarimoFileError, SyntaxError, ValueError) as exc:
-            return Err(CodecError(message=str(exc)))
-
-    @override
-    def encode(self, call: Encode.Call, /) -> Encode.Result:
-        try:
-            return Ok(encode(call.payload, "notebook.py"))
-        except (OSError, SyntaxError, ValueError) as exc:
-            return Err(CodecError(message=str(exc)))
-
-
-call = _Codec().dispatch

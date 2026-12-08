@@ -6,16 +6,16 @@
 import { Effect, Layer, Schema } from "effect";
 import type * as vscode from "vscode";
 
-import * as NotebookCodec from "../codec/NotebookCodec.ts";
 import { LanguageId, NOTEBOOK_TYPE } from "../constants.ts";
 import * as VsCode from "../platform/VsCode.ts";
+import * as MarimoLibrary from "../wasm/MarimoLibrary.ts";
 
-const decodeNotebook = Schema.decodeUnknownEffect(NotebookCodec.Notebook);
+const decodeNotebook = Schema.decodeUnknownEffect(MarimoLibrary.Notebook);
 
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const code = yield* VsCode.Service;
-    const codec = yield* NotebookCodec.Service;
+    const client = yield* MarimoLibrary.Service;
     const runPromise = Effect.runPromiseWith(yield* Effect.context());
     const decoder = new TextDecoder();
     const encoder = new TextEncoder();
@@ -23,7 +23,7 @@ export const layer = Layer.effectDiscard(
     const deserialize = Effect.fn("Serializer.deserialize")(function* (
       content: Uint8Array,
     ) {
-      const { cells, ...metadata } = yield* codec.decode(
+      const { cells, ...metadata } = yield* client.Decode(
         decoder.decode(content),
       );
       const data = new code.NotebookData(
@@ -56,7 +56,7 @@ export const layer = Layer.effectDiscard(
           code: cell.value,
         })),
       });
-      return encoder.encode(yield* codec.encode(notebook));
+      return encoder.encode(yield* client.Encode(notebook));
     });
 
     yield* code.workspace.registerNotebookSerializer(

@@ -11,7 +11,8 @@ import msgspec
 import pytest
 from marimo._session.notebook.file_manager import AppFileManager
 
-from marimo_lsp.codec import Notebook, call, decode, encode
+from marimo_lsp.codec import Notebook, decode, encode
+from marimo_lsp.rpc import call
 
 ROOT = Path(__file__).parents[1]
 NOTEBOOKS = sorted(

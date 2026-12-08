@@ -1,7 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
-# Generated from NotebookCodec.Rpcs by `just codegen`. Do not edit.
+# Generated from MarimoLibrary.Rpcs by `just codegen`. Do not edit.
 
-"""The notebook codec's wire types and Python handler interface."""
+"""The bundled library's RPC types and Python handler interface."""
 
 import typing
 from abc import ABC, abstractmethod
@@ -13,7 +13,7 @@ from marimo_lsp import result
 
 
 class Notebook(msgspec.Struct, frozen=True):
-    """The Notebook record carried by codec calls and results."""
+    """The Notebook record used by the marimo library RPCs."""
 
     cells: list[protocol.CellInput]
     app_config: dict[str, typing.Any]
@@ -21,9 +21,9 @@ class Notebook(msgspec.Struct, frozen=True):
 
 
 class CodecError(
-    msgspec.Struct, frozen=True, tag_field="_tag", tag="NotebookCodec.CodecError"
+    msgspec.Struct, frozen=True, tag_field="_tag", tag="MarimoLibrary.CodecError"
 ):
-    """The CodecError record carried by codec calls and results."""
+    """The CodecError record used by the marimo library RPCs."""
 
     message: str
 

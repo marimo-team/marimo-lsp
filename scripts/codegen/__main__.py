@@ -18,9 +18,16 @@ from scripts.codegen.output import ROOT, write_text, write_typescript
 Generator = tuple[str, pathlib.Path, Callable[[], str]]
 
 
-def notebook_codec() -> str:
+def library_rpcs() -> str:
     source = subprocess.run(
-        ["pnpm", "-C", "extension", "exec", "node", "scripts/generate-codec.mts"],  # noqa: S607
+        [  # noqa: S607
+            "pnpm",
+            "-C",
+            "extension",
+            "exec",
+            "node",
+            "scripts/generate-bundled-rpcs.mts",
+        ],
         cwd=ROOT,
         stdout=subprocess.PIPE,
         check=True,
@@ -47,7 +54,7 @@ GENERATORS: tuple[Generator, ...] = (
         extension_commands.OUTPUT,
         extension_commands.generate,
     ),
-    ("notebook codec RPCs", ROOT / "src/marimo_lsp/_generated.py", notebook_codec),
+    ("marimo library RPCs", ROOT / "src/marimo_lsp/_generated.py", library_rpcs),
 )
 
 

@@ -5,13 +5,13 @@ import { Effect, Layer } from "effect";
 import * as Serializer from "../../src/binding/Serializer.ts";
 import { NOTEBOOK_TYPE } from "../../src/constants.ts";
 import * as VsCode from "../../src/platform/VsCode.ts";
-import * as NotebookCodecTest from "../fake/NotebookCodec.ts";
+import * as MarimoLibraryTest from "../fake/MarimoLibrary.ts";
 import * as VsCodeTest from "../fake/VsCode.ts";
 import * as EffectTest from "../lib/EffectTest.ts";
 
 const it = EffectTest.make(
   Serializer.layer.pipe(
-    Layer.provide(NotebookCodecTest.layer),
+    Layer.provide(MarimoLibraryTest.layer),
     Layer.provideMerge(VsCodeTest.layer),
   ),
 );

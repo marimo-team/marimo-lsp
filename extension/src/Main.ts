@@ -10,12 +10,12 @@ import {
 } from "effect";
 
 import * as Serializer from "./binding/Serializer.ts";
-import type * as NotebookCodec from "./codec/NotebookCodec.ts";
 import openAsMarimoNotebook from "./commands/openAsMarimoNotebook.ts";
 import * as ExtensionContext from "./platform/ExtensionContext.ts";
 import * as VsCode from "./platform/VsCode.ts";
 import type * as PythonExtension from "./python/PythonExtension.ts";
 import * as Telemetry from "./telemetry/Telemetry.ts";
+import type * as MarimoLibrary from "./wasm/MarimoLibrary.ts";
 
 const commands = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -41,7 +41,7 @@ const commands = Layer.effectDiscard(
  */
 export function makeExtension(
   services: Layer.Layer<
-    | NotebookCodec.Service
+    | MarimoLibrary.Service
     | VsCode.Service
     | PythonExtension.Service
     | Telemetry.Service,
