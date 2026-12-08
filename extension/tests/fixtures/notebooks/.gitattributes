@@ -1,0 +1,2 @@
+# This fixture is compared byte for byte with marimo's writer on every OS.
+canonical.txt text eol=lf

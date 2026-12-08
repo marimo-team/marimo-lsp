@@ -18,7 +18,6 @@ they require (`tinyspy`, `@playwright/test`).
 | `harness`              | open, run, edit, run again                                                | Python controller                                  |
 | `output-reconcile`     | re-runs replace outputs instead of stacking them                          | Python controller                                  |
 | `external-edit`        | outputs and cell dependencies survive edits made outside VS Code          | `marimo.runStale`                                  |
-| `metadata-dirty`       | runtime metadata leaves the document clean, persisted metadata dirties it | serializer metadata                                |
 | `saved-session-output` | saved outputs restore without a kernel and write a sidecar marimo accepts | `marimo.restartKernel`, `__marimo__` session files |
 | `command-context`      | cell status-bar commands receive their cell                               | `marimo.runStale`                                  |
 | `code-mode`            | code run through the API replays into the notebook                        | `experimental.kernels` API                         |
