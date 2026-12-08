@@ -1,56 +1,19 @@
 /** Exercise the host client against a real marimo app in the repository's Python environment. */
 import * as NodePath from "node:path";
 
-import { NodeServices } from "@effect/platform-node";
 import { expect } from "@effect/vitest";
-import { Effect, FileSystem, Layer, Option, Result, Stream } from "effect";
-import { FetchHttpClient } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { Effect, FileSystem, Option, Result, Stream } from "effect";
 
-import * as NotebookHost from "../../src/host/NotebookHost.ts";
+import * as Launcher from "../../src/host/Launcher.ts";
 import * as ExtensionContext from "../../src/platform/ExtensionContext.ts";
 import * as ExtensionContextTest from "../fake/ExtensionContext.ts";
 import { Uri } from "../fake/VsCode.ts";
 import * as EffectTest from "../lib/EffectTest.ts";
+import { extensionDir, pythonExecutable, layer } from "../lib/hostLayer.ts";
 
-const extensionDir = NodePath.resolve(import.meta.dirname, "../..");
-const pythonExecutable = NodePath.join(
-  extensionDir,
-  "..",
-  ".venv",
-  process.platform === "win32" ? "Scripts/python.exe" : "bin/python",
-);
-const it = EffectTest.make(
-  Layer.mergeAll(
-    FetchHttpClient.layer,
-    NodeServices.layer,
-    Layer.succeed(ExtensionContext.Service, {
-      ...ExtensionContextTest.make(),
-      extensionUri: Uri.file(extensionDir),
-    }),
-  ),
-);
-
+const it = EffectTest.make(layer);
 const startTestHost = Effect.fnUntraced(function* (notebookPath: string) {
-  const directory = NodePath.dirname(notebookPath);
-  // Keep marimo's recent files and write locks inside the test directory.
-  const client = yield* NotebookHost.start({
-    pythonExecutable,
-    notebookPath,
-  }).pipe(
-    Effect.updateService(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
-      ChildProcessSpawner.make((command) =>
-        spawner.spawn(
-          ChildProcess.setEnv(command, {
-            XDG_STATE_HOME: directory,
-            XDG_CONFIG_HOME: directory,
-            XDG_CACHE_HOME: directory,
-            ...(process.platform === "win32" ? { USERPROFILE: directory } : {}),
-          }),
-        ),
-      ),
-    ),
-  );
+  const { client } = yield* Launcher.start({ pythonExecutable, notebookPath });
   const catalog = yield* client.Host.events({
     query: { kinds: "notebook" },
     headers: {},
@@ -112,7 +75,7 @@ it.live(
     );
 
     const error = yield* Effect.flip(
-      closedClient.Host.events({ query: {}, headers: {} }),
+      closedClient.Host.events({ query: { kinds: "notebook" }, headers: {} }),
     );
     expect(error._tag).toBe("HttpClientError");
   }),
@@ -204,7 +167,7 @@ it.live(
     const host = NodePath.join(directory, "resources", "host");
     yield* fs.makeDirectory(host, { recursive: true });
     yield* fs.writeFileString(NodePath.join(host, "__main__.py"), "pass\n");
-    const error = yield* NotebookHost.start({
+    const error = yield* Launcher.start({
       pythonExecutable,
       notebookPath: NodePath.join(directory, "notebook.py"),
     }).pipe(
@@ -214,7 +177,7 @@ it.live(
       }),
       Effect.flip,
     );
-    expect(error._tag).toBe("NotebookHost.StartError");
+    expect(error._tag).toBe("Launcher.StartError");
   }),
   5_000,
 );

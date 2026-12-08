@@ -1,0 +1,180 @@
+/** Exercise the VS Code boundary with a real private host and successive kernels. */
+import * as NodePath from "node:path";
+
+import { expect } from "@effect/vitest";
+import {
+  Deferred,
+  Effect,
+  Fiber,
+  FileSystem,
+  Layer,
+  Result,
+  Stream,
+} from "effect";
+
+import { NOTEBOOK_TYPE, LanguageId } from "../../src/constants.ts";
+import * as HostNotebook from "../../src/host/HostNotebook.ts";
+import * as Fake from "../fake/VsCode.ts";
+import * as EffectTest from "../lib/EffectTest.ts";
+import { layer, pythonExecutable } from "../lib/hostLayer.ts";
+
+const it = EffectTest.make(
+  HostNotebook.layer.pipe(Layer.provideMerge([Fake.layer, layer])),
+);
+const target = { pythonExecutable };
+const cell = (source: string) =>
+  new Fake.NotebookCellData(2, source, LanguageId.Python);
+
+it.live(
+  "runs unsaved source, streams and replays results, and releases the host on close",
+  Effect.fn(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const path = NodePath.join(directory, "example.py");
+    const source =
+      "import marimo\napp = marimo.App()\n\n@app.cell\ndef _():\n    1\n    return\n";
+    yield* fs.writeFileString(path, source);
+    const document = new Fake.NotebookDocument(
+      NOTEBOOK_TYPE,
+      Fake.Uri.file(path),
+      new Fake.NotebookData([cell("x = 23"), cell("print(x)\nx * 2")]),
+    );
+    const notebook = yield* HostNotebook.Service;
+    const fake = yield* Fake.Service;
+    yield* fake.openNotebook(document);
+    const stream = notebook.subscribe(document);
+    const ready = yield* Deferred.make<void>();
+    const seen: HostNotebook.CellEvent[] = [];
+    const reader = yield* stream.pipe(
+      Stream.runForEach((update) =>
+        Effect.gen(function* () {
+          seen.push(...update.events);
+          yield* Deferred.succeed(ready, undefined);
+        }),
+      ),
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(ready);
+    expect(seen).toEqual([]);
+    yield* notebook.run(document.getCells(), target);
+
+    // A fresh subscription also works when all requested work has already finished.
+    const finished = (source: string, previousRuntime?: string | null) =>
+      stream.pipe(
+        Stream.map((update) => update.events),
+        Stream.flattenIterable,
+        Stream.filterMap(({ cell, event }) =>
+          cell.document.getText() === source &&
+          event.event === "execution" &&
+          event.data.execution.state.status === "completed" &&
+          event.data.execution.runtime_id !== previousRuntime
+            ? Result.succeed({ cell, execution: event.data.execution })
+            : Result.failVoid,
+        ),
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption),
+      );
+    const result = yield* finished("print(x)\nx * 2");
+    expect(result.execution.state).toMatchObject({
+      outcome: { kind: "succeeded" },
+    });
+    const snapshot = yield* stream.pipe(
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+    );
+    const records = snapshot.events
+      .filter((e) => e.cell === document.cellAt(1))
+      .map((e) => e.event);
+    expect(
+      records.find((e) => e.event === "output")?.data.output.media?.data,
+    ).toContain("46");
+    expect(
+      records
+        .filter((e) => e.event === "console")
+        .map((e) => e.data.console.content),
+    ).toContainEqual(
+      expect.objectContaining({
+        kind: "text",
+        stream: "stdout",
+        text: expect.stringContaining("23"),
+      }),
+    );
+
+    yield* notebook.restart(document);
+    yield* notebook.run([document.cellAt(0)], target);
+    const restarted = yield* finished("x = 23", result.execution.runtime_id);
+    yield* notebook.stop(document);
+    document.replaceCells([cell("print(x)\nx * 2"), cell("x = 24")]);
+    yield* notebook.run([document.cellAt(1)], target);
+    const next = yield* finished("x = 24", restarted.execution.runtime_id);
+    expect(next.cell).toBe(document.cellAt(1));
+    expect(next.execution).toMatchObject({
+      cell_id: "Hbol",
+      state: { outcome: { kind: "succeeded" } },
+    });
+    expect(yield* fs.readFileString(path)).toBe(source);
+    yield* fake.closeNotebook(document);
+    yield* Fiber.join(reader);
+    expect(seen.some(({ event }) => event.event === "console")).toBe(true);
+  }),
+  60_000,
+);
+
+it.live(
+  "interrupts a running cell and switches an existing subscription to a replacement child",
+  Effect.fn(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const path = NodePath.join(directory, "interrupt.py");
+    yield* fs.writeFileString(path, "import marimo\napp = marimo.App()\n");
+    const document = new Fake.NotebookDocument(
+      NOTEBOOK_TYPE,
+      Fake.Uri.file(path),
+      new Fake.NotebookData([cell("while True:\n    pass")]),
+    );
+    const notebook = yield* HostNotebook.Service;
+    const records = notebook.subscribe(document).pipe(
+      Stream.map((update) => update.events),
+      Stream.flattenIterable,
+    );
+    const running = yield* Deferred.make<void>();
+    const finished = yield* Deferred.make<void>();
+    const reader = yield* records.pipe(
+      Stream.tap(({ event }) =>
+        Effect.gen(function* () {
+          if (event.event !== "execution") return;
+          const state = event.data.execution.state;
+          if (state.status === "running")
+            yield* Deferred.succeed(running, undefined);
+          if (
+            state.status === "completed" &&
+            state.outcome.kind !== "succeeded"
+          )
+            yield* Deferred.succeed(finished, undefined);
+        }),
+      ),
+      Stream.filter(
+        ({ event }) =>
+          event.event === "output" &&
+          event.data.output.media?.data.includes("12345") === true,
+      ),
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+      Effect.forkScoped,
+    );
+    yield* notebook.run(document.getCells(), target);
+    yield* Deferred.await(running);
+    yield* notebook.interrupt(document);
+    yield* Deferred.await(finished);
+    document.replaceCells([cell("12345")]);
+    // Two spellings of the repo interpreter exercise the target switch on every platform.
+    const executable = [
+      NodePath.dirname(pythonExecutable),
+      ".",
+      NodePath.basename(pythonExecutable),
+    ].join(NodePath.sep);
+    yield* notebook.run(document.getCells(), { pythonExecutable: executable });
+    expect((yield* Fiber.join(reader)).cell).toBe(document.cellAt(0));
+  }),
+  30_000,
+);
