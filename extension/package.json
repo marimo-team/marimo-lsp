@@ -17,32 +17,24 @@
     "precheck": "pnpm check:marimo-source",
     "typecheck-ci": "tsc",
     "build": "node scripts/run-turbo.mjs build:renderer build:extension",
-    "build:extension": "esbuild --format=cjs --define:import.meta.env.DEV=false --platform=node --minify --external:vscode --external:../bundled/wasm/pyodide.js --bundle --sourcemap src/extension.ts src/wasmServer.ts --outdir=dist",
+    "build:extension": "esbuild --format=cjs --define:import.meta.env.DEV=false --platform=node --minify --external:vscode --bundle --sourcemap src/extension.ts --outdir=dist",
     "build:renderer": "vp build",
     "check": "vp check && node ./scripts/check-css-variables.mjs",
     "fix": "vp fmt && vp check --fix",
     "pretest": "pnpm check:marimo-source",
     "test": "vp test",
     "pretest:extension": "pnpm check:marimo-source && pnpm build",
-    "test:extension": "vscode-test",
-    "embed-sdist": "node scripts/embed-sdist.mjs",
-    "build:wasm-lsp": "node scripts/run-turbo.mjs build:wasm-lsp:bundle",
-    "build:wasm-lsp:bundle": "node scripts/build-wasm-lsp.mjs",
-    "test:wasm-lsp": "node scripts/test-wasm-lsp.mjs",
-    "verify:wasm-lsp": "node scripts/run-turbo.mjs build:wasm-lsp:bundle build:extension && pnpm test:wasm-lsp"
+    "test:extension": "vscode-test"
   },
   "devDependencies": {
-    "@effect/platform-node": "4.1.0",
     "@effect/tsgo": "0.63.0",
     "@effect/vitest": "4.1.0",
     "@marimo-team/frontend": "link:../.cache/marimo/frontend",
+    "@marimo-team/host-protocol": "file:../.cache/marimo/packages/host-protocol",
     "@marimo-team/openapi": "link:../.cache/marimo/packages/openapi",
-    "@marimo-team/smart-cells": "link:../.cache/marimo/packages/smart-cells",
     "@oxlint/plugins": "^1.77.0",
-    "@playwright/test": "1.62.1",
     "@sentry/node": "^11.10.0",
     "@std/semver": "jsr:^1.0.8",
-    "@std/toml": "jsr:^1.0.11",
     "@tailwindcss/vite": "^4.3.3",
     "@types/mocha": "^10.0.10",
     "@types/node": "^24.13.3",
@@ -51,14 +43,12 @@
     "@types/vscode": "~1.108.0",
     "@types/vscode-notebook-renderer": "^1.72.4",
     "@vitest/coverage-v8": "5.0.5",
-    "@vscode/debugprotocol": "^1.68.0",
     "@vscode/python-extension": "^1.0.6",
     "@vscode/test-cli": "^0.0.12",
     "@vscode/test-electron": "^3.1.0",
     "effect": "4.1.0",
     "esbuild": "^0.28.1",
     "happy-dom": "^20.11.1",
-    "jest-mock-vscode": "^4.12.0",
     "jotai": "2.20.3",
     "mocha": "^11.8.0",
     "oxlint": "1.89.0",
@@ -67,52 +57,15 @@
     "pyodide": "314.0.3",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "tar": "^7.5.22",
-    "tinyspy": "^4.0.4",
     "turbo": "^2.10.8",
     "vite": "npm:@voidzero-dev/vite-plus-core@1.4.0",
     "vite-plus": "1.4.0",
-    "vitest": "5.0.5",
-    "vscode-jsonrpc": "^9.0.1",
-    "vscode-languageclient": "10.0.0",
-    "vscode-languageserver-protocol": "^3.18.2"
+    "vitest": "5.0.5"
   },
   "contributes": {
     "configuration": {
       "title": "Marimo",
       "properties": {
-        "marimo.lsp.server": {
-          "type": "string",
-          "default": "wasm",
-          "enum": [
-            "wasm",
-            "python",
-            "custom"
-          ],
-          "markdownEnumDescriptions": [
-            "Default. Run the self-contained language server using the bundled Pyodide runtime.",
-            "Run the bundled Python language server in a uv-managed CPython environment.",
-            "Development only. Run the command configured by `marimo.lsp.path`; it must match the extension source revision and has no compatibility guarantee."
-          ],
-          "markdownDescription": "Select how the extension runs the marimo language server. This does not change the Python interpreter used by notebook kernels.",
-          "scope": "window"
-        },
-        "marimo.lsp.path": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "default": [],
-          "markdownDescription": "Development-only command and arguments used when `marimo.lsp.server` is `custom`, e.g., `[\"/path/to/marimo-lsp\"]`. The server must match the extension source revision.",
-          "scope": "window"
-        },
-        "marimo.experimental.wasmLsp": {
-          "type": "boolean",
-          "markdownDescription": "Deprecated setting retained so existing configurations receive migration guidance. It no longer affects which language server runs.",
-          "markdownDeprecationMessage": "**Deprecated:** This setting no longer has any effect. Use `#marimo.lsp.server#` instead; select `python` to keep the previous native server.",
-          "deprecationMessage": "Deprecated: This setting no longer has any effect. Use marimo.lsp.server instead; select python to keep the previous native server.",
-          "scope": "window"
-        },
         "marimo.uv.path": {
           "type": "string",
           "default": "",
@@ -130,30 +83,6 @@
           "default": true,
           "description": "Anonymous usage data. This helps us prioritize features for the marimo VSCode extension."
         },
-        "marimo.ruff.path": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "Path to a custom `ruff` binary, e.g., `/usr/local/bin/ruff`. Leave empty to discover one from the Ruff extension (charliermarsh.ruff).",
-          "scope": "resource"
-        },
-        "marimo.ty.path": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "Path to a custom `ty` binary, e.g., `/usr/local/bin/ty`. Leave empty to discover one from the ty extension (astral-sh.ty).",
-          "scope": "resource"
-        },
-        "marimo.pyrefly.path": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "Path to a custom `pyrefly` binary, e.g., `/usr/local/bin/pyrefly`. Used only when no `ty` binary is found. Leave empty to discover one from the Pyrefly extension (meta.pyrefly).",
-          "scope": "resource"
-        },
-        "marimo.disableManagedLanguageFeatures": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Disable marimo's managed Python language features (completions, diagnostics, formatting). When enabled, notebook cells use the standard `python` language ID and rely on external language servers.",
-          "scope": "resource"
-        },
         "marimo.notebookFileRoot": {
           "type": "string",
           "default": "${fileDirname}",
@@ -162,44 +91,6 @@
         }
       }
     },
-    "languageModelTools": [
-      {
-        "name": "marimo_executeCode",
-        "displayName": "Run Python in the marimo kernel",
-        "modelDescription": "Run Python in a marimo notebook's live kernel. Pass the target notebook's URI as `notebookUri` (the notebook the user is working in). Each call runs in a scratchpad: the notebook's variables are in scope, but anything newly bound stays in the scratchpad. Use it to inspect state (e.g. print(df.head())) and to build the notebook. To durably create, edit, or run notebook cells, write Python that uses marimo's code mode: `import marimo._code_mode as cm` then `async with cm.get_context() as ctx: ...`. Call `help(cm)` for the current API. This tool is the execution channel for the `marimo-pair-vscode` skill, which documents how to inspect live state, explore data, prototype and debug code, drive the kernel, and make durable notebook changes safely — load that skill whenever you are working in a marimo notebook here, not only for durable edits.",
-        "userDescription": "Run Python in a marimo notebook's kernel.",
-        "toolReferenceName": "executeCode",
-        "canBeReferencedInPrompt": true,
-        "icon": "$(run)",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "code": {
-              "type": "string",
-              "description": "Python to run in the notebook's kernel."
-            },
-            "notebookUri": {
-              "type": "string",
-              "description": "URI of the marimo notebook to run in (the notebook the user is working in)."
-            }
-          },
-          "required": [
-            "notebookUri",
-            "code"
-          ]
-        }
-      }
-    ],
-    "chatInstructions": [
-      {
-        "path": "./prompts/marimo.instructions.md"
-      }
-    ],
-    "chatSkills": [
-      {
-        "path": "./skills/marimo-pair-vscode/SKILL.md"
-      }
-    ],
     "languages": [
       {
         "id": "mo-python",
@@ -215,76 +106,6 @@
         "language": "mo-python",
         "scopeName": "source.mo-python",
         "path": "./syntaxes/python.tmLanguage.json"
-      }
-    ],
-    "debuggers": [
-      {
-        "type": "marimo",
-        "label": "Marimo Debugger",
-        "languages": [
-          "python",
-          "mo-python"
-        ]
-      }
-    ],
-    "breakpoints": [
-      {
-        "language": "python"
-      },
-      {
-        "language": "mo-python"
-      }
-    ],
-    "walkthroughs": [
-      {
-        "id": "marimo-getting-started",
-        "title": "Get Started with marimo",
-        "description": "Learn how to create and run reactive Python notebooks in VS Code with marimo.",
-        "steps": [
-          {
-            "id": "check-prerequisites",
-            "title": "Choose a Notebook Environment",
-            "description": "The default marimo language server is included with the extension. To run cells, select a Python environment with marimo installed, or choose the marimo sandbox to manage notebook dependencies with `uv`. Platform-specific extension builds include `uv`, so no separate installation is needed.\n\nWe recommend the optional [ty extension](https://marketplace.visualstudio.com/items?itemName=astral-sh.ty) for Python completions and type diagnostics. If ty isn't available, marimo uses the [Pyrefly extension](https://marketplace.visualstudio.com/items?itemName=meta.pyrefly) when it's installed.",
-            "media": {
-              "image": "images/getting-started.png",
-              "altText": "marimo notebook interface"
-            },
-            "completionEvents": [
-              "onCommand:marimo.newMarimoNotebook"
-            ]
-          },
-          {
-            "id": "start-tutorial",
-            "title": "Start the Tutorial",
-            "description": "Open one of our interactive tutorials to learn marimo's reactive programming model. Each tutorial is a marimo notebook you can edit and experiment with!\n\n[Open a Tutorial](command:marimo.openTutorial)\n\n[Watch YouTube Overview](https://www.youtube.com/watch?v=3N6lInzq5MI)",
-            "media": {
-              "markdown": "walkthroughs/start-tutorial.md"
-            },
-            "completionEvents": [
-              "onCommand:marimo.openTutorial"
-            ]
-          },
-          {
-            "id": "create-notebook",
-            "title": "Create a New Notebook",
-            "description": "Ready to create your own notebook? Use the command palette to create a new marimo notebook.\n\n[Create New marimo Notebook](command:marimo.newMarimoNotebook)",
-            "media": {
-              "markdown": "walkthroughs/create-notebook.md"
-            },
-            "completionEvents": [
-              "onCommand:marimo.newMarimoNotebook"
-            ]
-          },
-          {
-            "id": "keep-exploring",
-            "title": "Keep Exploring!",
-            "description": "marimo is reactive, reproducible, and reusable. Run a cell or interact with a UI element, and marimo automatically runs dependent cells. Learn more through our resources:\n\n- [Documentation](https://docs.marimo.io/)\n- [YouTube Channel](https://www.youtube.com/@marimo-team)\n- [Discord Community](http://marimo.io/discord)",
-            "media": {
-              "markdown": "walkthroughs/keep-exploring.md"
-            },
-            "completionEvents": []
-          }
-        ]
       }
     ],
     "notebooks": [
@@ -312,337 +133,21 @@
     ],
     "commands": [
       {
-        "command": "marimo.showMarimoMenu",
-        "title": "Show marimo menu",
-        "category": "marimo"
-      },
-      {
-        "command": "marimo.showNotebookMenu",
-        "title": "Show notebook menu",
-        "shortTitle": "marimo",
-        "category": "marimo",
-        "icon": "images/small-icon.png",
-        "enablement": "notebookType == 'marimo-notebook'"
-      },
-      {
-        "command": "marimo.newMarimoNotebook",
-        "title": "New marimo notebook",
-        "shortTitle": "Marimo notebook",
-        "category": "Create"
-      },
-      {
-        "command": "marimo.openTutorial",
-        "title": "Open tutorial",
-        "category": "marimo"
-      },
-      {
-        "command": "marimo.openOutlineView",
-        "title": "Show outline",
-        "shortTitle": "Outline",
-        "category": "marimo",
-        "icon": "$(list-unordered)",
-        "enablement": "notebookType == 'marimo-notebook'"
-      },
-      {
-        "command": "marimo.createSetupCell",
-        "title": "Create setup cell",
-        "category": "marimo",
-        "enablement": "notebookType == 'marimo-notebook'"
-      },
-      {
-        "command": "marimo.publishMarimoNotebook",
-        "title": "Publish notebook…",
-        "shortTitle": "Publish notebook",
-        "category": "marimo",
-        "enablement": "notebookType == 'marimo-notebook'"
-      },
-      {
-        "command": "marimo.debugCell",
-        "title": "Debug cell",
-        "shortTitle": "Debug",
-        "category": "marimo",
-        "icon": "$(debug-alt)",
-        "enablement": "notebookType == 'marimo-notebook'"
-      },
-      {
-        "command": "marimo.hideCellCode",
-        "title": "Hide Code",
-        "category": "marimo",
-        "icon": "$(eye-closed)",
-        "enablement": "notebookType == 'marimo-notebook'"
-      },
-      {
-        "command": "marimo.showCellCode",
-        "title": "Show Code",
-        "category": "marimo",
-        "icon": "$(eye)",
-        "enablement": "notebookType == 'marimo-notebook'"
-      },
-      {
-        "command": "marimo.disableCell",
-        "title": "Disable Cell",
-        "category": "marimo",
-        "icon": "$(circle-slash)",
-        "enablement": "notebookType == 'marimo-notebook'"
-      },
-      {
-        "command": "marimo.enableCell",
-        "title": "Enable Cell",
-        "category": "marimo",
-        "icon": "$(circle-large-outline)",
-        "enablement": "notebookType == 'marimo-notebook'"
-      },
-      {
-        "command": "marimo.openSession",
-        "title": "Open Notebook",
-        "category": "marimo",
-        "icon": "$(go-to-file)"
-      },
-      {
-        "command": "marimo.restartSession",
-        "title": "Restart Kernel",
-        "category": "marimo",
-        "icon": "$(debug-restart)"
-      },
-      {
-        "command": "marimo.shutdownSession",
-        "title": "Shut Down Kernel",
-        "category": "marimo",
-        "icon": "$(close)"
-      },
-      {
-        "command": "marimo.shutdownAllSessions",
-        "title": "Shut Down All Kernels",
-        "category": "marimo",
-        "icon": "$(trash)"
-      },
-      {
-        "command": "marimo.refreshPackages",
-        "title": "Refresh packages",
-        "category": "marimo",
-        "icon": "$(refresh)"
-      },
-      {
-        "command": "marimo.runStale",
-        "title": "Run stale cells",
-        "shortTitle": "Run stale",
-        "category": "marimo",
-        "icon": "$(play)",
-        "enablement": "notebookType == 'marimo-notebook'"
-      },
-      {
-        "command": "marimo.restartKernel",
-        "title": "Restart notebook kernel",
-        "shortTitle": "Restart Kernel",
-        "category": "marimo",
-        "enablement": "notebookType == 'marimo-notebook'"
-      },
-      {
         "command": "marimo.openAsMarimoNotebook",
         "title": "Open as marimo notebook",
         "category": "marimo",
         "icon": "images/small-icon.png"
-      },
-      {
-        "command": "marimo.restartLsp",
-        "title": "Restart marimo language server (marimo-lsp)",
-        "shortTitle": "Restart marimo-lsp"
-      },
-      {
-        "command": "marimo.showDiagnostics",
-        "title": "Show diagnostics",
-        "category": "marimo"
-      },
-      {
-        "command": "marimo.reportIssue",
-        "title": "Report an issue or suggest a feature",
-        "category": "marimo"
-      },
-      {
-        "command": "marimo.exportStaticHTML",
-        "title": "Export static HTML",
-        "shortTitle": "Export static HTML",
-        "category": "marimo",
-        "enablement": "notebookType == 'marimo-notebook'"
-      },
-      {
-        "command": "marimo.updateCellMetadata",
-        "title": "Update cell metadata",
-        "category": "marimo"
-      },
-      {
-        "command": "marimo.updateActivePythonEnvironment",
-        "title": "Set Python interpreter to match notebook kernel",
-        "category": "marimo",
-        "enablement": "notebookType == 'marimo-notebook'"
       }
     ],
-    "viewsContainers": {
-      "panel": [
-        {
-          "id": "marimo-explorer",
-          "title": "marimo",
-          "icon": "images/small-icon.png"
-        }
-      ]
-    },
-    "views": {
-      "marimo-explorer": [
-        {
-          "id": "marimo-explorer-sessions",
-          "name": "Sessions"
-        },
-        {
-          "id": "marimo-explorer-variables",
-          "name": "Variables"
-        },
-        {
-          "id": "marimo-explorer-datasources",
-          "name": "Datasources"
-        },
-        {
-          "id": "marimo-explorer-packages",
-          "name": "Packages"
-        }
-      ]
-    },
     "menus": {
-      "commandPalette": [
-        {
-          "command": "marimo.showMarimoMenu",
-          "when": "never"
-        },
-        {
-          "command": "marimo.openSession",
-          "when": "never"
-        },
-        {
-          "command": "marimo.restartSession",
-          "when": "never"
-        },
-        {
-          "command": "marimo.shutdownSession",
-          "when": "never"
-        },
-        {
-          "command": "marimo.shutdownAllSessions",
-          "when": "never"
-        },
-        {
-          "command": "marimo.refreshPackages",
-          "when": "never"
-        },
-        {
-          "command": "marimo.updateCellMetadata",
-          "when": "never"
-        },
-        {
-          "command": "marimo.disableCell",
-          "when": "never"
-        },
-        {
-          "command": "marimo.enableCell",
-          "when": "never"
-        }
-      ],
-      "file/newFile": [
-        {
-          "command": "marimo.newMarimoNotebook",
-          "group": "notebook"
-        }
-      ],
-      "view/title": [
-        {
-          "command": "marimo.shutdownAllSessions",
-          "when": "view == marimo-explorer-sessions && marimo.hasLiveSessions",
-          "group": "navigation"
-        },
-        {
-          "command": "marimo.refreshPackages",
-          "when": "view == marimo-explorer-packages",
-          "group": "navigation"
-        }
-      ],
-      "view/item/context": [
-        {
-          "command": "marimo.restartSession",
-          "when": "view == marimo-explorer-sessions && viewItem == marimoSession",
-          "group": "inline@1"
-        },
-        {
-          "command": "marimo.shutdownSession",
-          "when": "view == marimo-explorer-sessions && viewItem == marimoSession",
-          "group": "inline@2"
-        },
-        {
-          "command": "marimo.restartSession",
-          "when": "view == marimo-explorer-sessions && viewItem == marimoSession",
-          "group": "session@1"
-        },
-        {
-          "command": "marimo.shutdownSession",
-          "when": "view == marimo-explorer-sessions && viewItem == marimoSession",
-          "group": "session@2"
-        }
-      ],
-      "notebook/toolbar": [
-        {
-          "command": "marimo.runStale",
-          "when": "notebookType == 'marimo-notebook' && marimo.notebook.hasStaleCells",
-          "group": "navigation@1"
-        },
-        {
-          "command": "marimo.restartKernel",
-          "when": "notebookType == 'marimo-notebook'",
-          "group": "navigation@2"
-        },
-        {
-          "command": "marimo.openOutlineView",
-          "when": "notebookType == 'marimo-notebook'",
-          "group": "navigation@3"
-        },
-        {
-          "command": "marimo.showNotebookMenu",
-          "when": "notebookType == 'marimo-notebook'",
-          "group": "navigation@4"
-        }
-      ],
-      "notebook/cell/title": [
-        {
-          "command": "marimo.hideCellCode",
-          "when": "notebookType == 'marimo-notebook' && notebookCellType == 'code' && !notebookCellInputIsCollapsed",
-          "group": "3_edit@1"
-        },
-        {
-          "command": "marimo.showCellCode",
-          "when": "notebookType == 'marimo-notebook' && notebookCellType == 'code' && notebookCellInputIsCollapsed",
-          "group": "3_edit@1"
-        },
-        {
-          "command": "marimo.disableCell",
-          "when": "notebookType == 'marimo-notebook' && notebookCellType == 'code'",
-          "group": "3_edit@2"
-        }
-      ],
       "editor/title": [
         {
           "command": "marimo.openAsMarimoNotebook",
-          "when": "resourceLangId == python && !notebookType && marimo.isPythonFileMarimoNotebook",
+          "when": "resourceLangId == python && !notebookType",
           "group": "navigation"
-        },
-        {
-          "command": "marimo.openOutlineView",
-          "when": "notebookType == 'marimo-notebook' && config.notebook.globalToolbar != true",
-          "group": "navigation@5"
         }
       ]
-    },
-    "viewsWelcome": [
-      {
-        "view": "marimo-explorer-sessions",
-        "contents": "No live sessions. Run a cell in a marimo notebook to start one."
-      }
-    ]
+    }
   },
   "activationEvents": [
     "onStartupFinished"

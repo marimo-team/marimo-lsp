@@ -21,19 +21,9 @@ import {
   type VscodeCommandArgs,
   type VscodeCommandResult,
 } from "../commands.ts";
-import type { MarimoContextKey } from "../constants.ts";
 import { acquireDisposable } from "../lib/acquireDisposable.ts";
 import { isExpectedCancellation } from "../lib/isExpectedCancellation.ts";
 import * as Window from "./Window.ts";
-
-type ContextMap = {
-  "marimo.hasLiveSessions": boolean;
-  "marimo.config.runtime.on_cell_change": "autorun" | "lazy";
-  "marimo.config.runtime.auto_reload": "off" | "lazy" | "autorun";
-  "marimo.isPythonFileMarimoNotebook": boolean;
-  "marimo.notebook.hasStaleCells": boolean;
-  "marimo.notebook.hasKernel": boolean;
-};
 
 export const withCommandContext = (command: MarimoCommand) => {
   const wireId = commandId(command);
@@ -75,10 +65,6 @@ export interface Interface {
     title: string,
     ...args: CallArgs
   ) => vscode.Command;
-  readonly setContext: <K extends MarimoContextKey>(
-    key: K,
-    value: ContextMap[K],
-  ) => Effect.Effect<void>;
   readonly register: <
     CallArgs extends CommandArguments,
     HandlerArgs extends CommandArguments,
@@ -195,12 +181,6 @@ export const layer = Layer.effect(
       );
     });
 
-    const setContext = Effect.fn("Commands.setContext")(function* <
-      K extends MarimoContextKey,
-    >(key: K, value: ContextMap[K]) {
-      yield* Effect.promise(() => api.executeCommand("setContext", key, value));
-    });
-
     function bind<
       CallArgs extends CommandArguments,
       HandlerArgs extends CommandArguments,
@@ -225,7 +205,6 @@ export const layer = Layer.effect(
       execute,
       executeVSCode,
       bind,
-      setContext,
       register,
     });
   }),

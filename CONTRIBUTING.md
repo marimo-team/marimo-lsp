@@ -44,7 +44,7 @@ Run `just --list` to see all recipes, grouped into `lint`, `fix`, `test`,
 | `just fix`         | Autofix + format everything (py + ts)           |
 | `just test`        | Run all tests (`test-py` + `test-ts`)           |
 | `just test-vscode` | VS Code extension integration tests (slow)      |
-| `just build`       | Embed the Python sdist and bundle the extension |
+| `just build`       | Bundle the extension                            |
 
 Recipes that wrap pytest or vitest forward trailing args:
 
@@ -54,21 +54,14 @@ just test-py tests/test_foo.py     # specific test file
 just test-ts --watch               # vitest in watch mode
 ```
 
-The VS Code suite also checks rendered notebook outputs. Playwright attaches to
-the test instance of VS Code over its Chromium debugging connection, so these
-tests use the real Electron webview and Python kernel. No separate browser
-install is needed. Run just this test with
-`just test-vscode --run tests/vscode/renderer.test.cjs`.
-
 ## Architecture
 
-This repository contains a Python language server under `src/marimo_lsp/` and
-a TypeScript VS Code extension under `extension/`. Start from these entry points
+This repository contains Python under `src/marimo_lsp/` and a TypeScript VS
+Code extension under `extension/`. Start from these entry points
 when tracing the current architecture:
 
-- Python server: `src/marimo_lsp/server.py`
 - VS Code extension: `extension/src/extension.ts`
-- Effect layer composition: `extension/src/features/Main.ts`
+- Effect layer composition: `extension/src/Main.ts`
 
 Use the source tree to discover individual modules; their names and locations
 change as the architecture evolves.
