@@ -11,6 +11,7 @@ import {
  */
 import type { CellId } from "@marimo-team/frontend/unstable_internal/core/cells/ids.ts";
 import { FUNCTIONS_REGISTRY } from "@marimo-team/frontend/unstable_internal/core/functions/FunctionRegistry.ts";
+import type { OutputMessage } from "@marimo-team/frontend/unstable_internal/core/kernel/messages.ts";
 import { initialModeAtom } from "@marimo-team/frontend/unstable_internal/core/mode.ts";
 import { requestClientAtom } from "@marimo-team/frontend/unstable_internal/core/network/requests.ts";
 /**
@@ -28,7 +29,7 @@ import type {
 import { store } from "@marimo-team/frontend/unstable_internal/core/state/jotai.ts";
 import { safeExtractSetUIElementMessageBuffers } from "@marimo-team/frontend/unstable_internal/utils/json/base64.ts";
 
-import type { NotificationOf, CellRuntimeState } from "../types.ts";
+import type { NotificationOf } from "../types.ts";
 
 import "@marimo-team/frontend/unstable_internal/css/common.css";
 import "@marimo-team/frontend/unstable_internal/css/globals.css";
@@ -44,7 +45,7 @@ import * as untyped from "./marimo-frontend-untyped.js";
 export { useTheme } from "@marimo-team/frontend/unstable_internal/theme/useTheme.ts";
 
 export type RequestClient = EditRequests & RunRequests;
-export type { CellRuntimeState, CellId, DownloadSizeLimit };
+export type { CellId, DownloadSizeLimit };
 
 /**
  * Initialize marimo UI components in the VS Code renderer environment.
@@ -119,7 +120,11 @@ export function handleRemoveUIElements(
   untyped.UI_ELEMENT_REGISTRY.removeElementsByCell(cellId);
 }
 
-type OutputMessage = NonNullable<CellRuntimeState["output"]>;
+/** What a marimo output item carries to the renderer: a cell's output and console. */
+export interface CellRuntimeState {
+  readonly output: OutputMessage | null;
+  readonly consoleOutputs: ReadonlyArray<OutputMessage>;
+}
 
 export const OutputRenderer: React.FC<{
   message: OutputMessage;
@@ -129,7 +134,7 @@ export const OutputRenderer: React.FC<{
 export const ConsoleOutput: React.FC<{
   cellId: CellId;
   cellName: string;
-  consoleOutputs: Array<OutputMessage>;
+  consoleOutputs: ReadonlyArray<OutputMessage>;
   stale: boolean;
   debuggerActive: boolean;
   onSubmitDebugger: (text: string, index: number) => void;

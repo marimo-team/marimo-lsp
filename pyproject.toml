@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.13"
 authors = [{ name = "Trevor Manz", email = "trevor.j.manz@gmail.com" }]
 dependencies = [
-  "marimo-base==0.25.2",
+  "marimo-base==0.26.1",
   "typing-extensions>=4.15.0",
 ]
 
@@ -31,8 +31,8 @@ build-backend = "uv_build"
 # (auto-bumped by the update-marimo-version cron), while the value below is the
 # compatibility floor we claim to support for user kernels and is bumped
 # manually when we intentionally drop support for an older release.
-minimum-kernel-version = "0.23.11"
-marimo-source = { tag = "0.25.2" }
+minimum-kernel-version = "0.26.0"
+marimo-source = { tag = "0.26.1" }
 
 [tool.ty.src]
 exclude = ["extension/tutorials/**"]

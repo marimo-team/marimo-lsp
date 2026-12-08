@@ -126,7 +126,7 @@ Vitest.describe("EnvironmentValidator", () => {
             "kind": "outdated",
             "package": "marimo",
             "requiredVersion": Version {
-              "value": "0.23.11",
+              "value": "0.26.0",
             },
           },
         ]

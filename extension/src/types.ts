@@ -1,8 +1,6 @@
 import type { RunRequests } from "@marimo-team/frontend/unstable_internal/core/network/types.ts";
 import type { components as Api } from "@marimo-team/openapi/src/api";
 
-export type { CellRuntimeState } from "@marimo-team/frontend/unstable_internal/core/cells/types.ts";
-
 type Schemas = Api["schemas"];
 export type CellId = Schemas["CellId"];
 
