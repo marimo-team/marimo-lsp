@@ -4,14 +4,13 @@
 
 This repository contains:
 
-- A Python language server under `src/marimo_lsp/`.
+- Python under `src/marimo_lsp/` for the extension.
 - A TypeScript VS Code extension under `extension/`.
 
 Start architectural investigation from the current entry points:
 
-- Python: `src/marimo_lsp/server.py`
 - Extension: `extension/src/extension.ts`
-- Effect layer composition: `extension/src/features/Main.ts`
+- Effect layer composition: `extension/src/Main.ts`
 
 Use `rg` and the source tree to discover current modules. Do not rely on
 documentation inventories of filenames; this codebase changes frequently.
