@@ -187,7 +187,7 @@ export const createPythonController = Effect.fn("createPythonController")(
                     modal: true,
                     items: ["Yes"],
                   });
-                  if (!choice) {
+                  if (Option.isNone(choice)) {
                     return;
                   }
                   const packages = error.diagnostics.map((d) =>
