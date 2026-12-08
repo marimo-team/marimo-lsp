@@ -1,11 +1,6 @@
 # Copyright 2026 Marimo. All rights reserved.
 
-"""Read and write notebook files with marimo's own parser and writer.
-
-VS Code's serializer calls these, so a file the extension saves is the file
-marimo would save. Cells come back with the ids a marimo session gives the
-same file, so a notebook other clients open by path agrees on its ids.
-"""
+"""Convert between marimo Python source and the notebook VS Code edits."""
 
 from __future__ import annotations
 
@@ -13,20 +8,18 @@ from pathlib import Path
 from typing import Any
 
 import msgspec
-from marimo._ast import load
-from marimo._ast.cell import CellConfig
-from marimo._ast.cell_id import notebook_cell_ids
-from marimo._ast.names import DEFAULT_CELL_NAME
-from marimo._ast.parse import parse_notebook
+from marimo._ast.load import source_cells
 from marimo._core import protocol
 from marimo._messaging.notebook import NotebookCell
+from marimo._schemas.serialization import CellDef
 from marimo._server.app_defaults import AppDefaults
 from marimo._session.notebook.file_manager import app_config
+from marimo._session.notebook.serializer import PythonNotebookSerializer
 from marimo._session.notebook.writer import NotebookWriter, cells_to_ir
 
 
 class Notebook(msgspec.Struct, frozen=True):
-    """A notebook file's contents."""
+    """Cells in file order, app config overrides, and the optional source header."""
 
     cells: list[protocol.CellInput]
     app_config: dict[str, Any]
@@ -34,53 +27,42 @@ class Notebook(msgspec.Struct, frozen=True):
 
 
 def decode(source: str, filename: str) -> Notebook:
-    """Parse a notebook file into its cells, app config, and header.
+    """Parse the supplied source with the cell IDs a marimo session would assign.
 
-    An empty file is a new notebook with one empty cell, as marimo opens it.
-
-    Raises
-    ------
-    MarimoFileError
-        If the file is not a marimo notebook.
-    SyntaxError
-        If the file cannot be parsed.
+    The filename identifies the source in parser errors. A notebook without
+    cells opens with one empty cell, as it does in the marimo editor.
     """
-    parsed = parse_notebook(source, filepath=filename)
-    config = app_config(parsed, AppDefaults()).asdict_difference()
-    cells = [] if parsed is None else load.source_cells(parsed)
-    if not cells:
-        cells = [
-            NotebookCell(
-                id=notebook_cell_ids().create_cell_id(),
-                code="",
-                name=DEFAULT_CELL_NAME,
-                config=CellConfig(),
-            )
-        ]
-    header = parsed.header.value if parsed is not None and parsed.header else None
+    parsed = PythonNotebookSerializer().deserialize(source, filepath=filename)
+    if not parsed.cells:
+        parsed.cells.append(CellDef())
     return Notebook(
         cells=msgspec.convert(
-            cells, type=list[protocol.CellInput], from_attributes=True
+            source_cells(parsed), type=list[protocol.CellInput], from_attributes=True
         ),
-        app_config=config,
-        header=header or None,
+        app_config=app_config(parsed, AppDefaults()).asdict_difference(),
+        header=(parsed.header.value or None) if parsed.header else None,
     )
 
 
 def encode(notebook: Notebook, filename: str) -> str:
-    """Write a notebook's cells, app config, and header as marimo source."""
-    ir = cells_to_ir(
-        (_to_notebook_cell(cell) for cell in notebook.cells),
-        notebook.app_config,
-        header=notebook.header,
+    """Return the source marimo would write to `filename`, without saving it.
+
+    The writer preserves the header on disk when available and otherwise
+    uses the header the editor received on decode.
+    """
+    # A newly inserted CellInput can omit its config. The writer expects one.
+    cells = msgspec.convert(
+        [{"config": {}, **msgspec.to_builtins(cell)} for cell in notebook.cells],
+        type=list[NotebookCell],
     )
+    ir = cells_to_ir(cells, notebook.app_config, header=notebook.header)
     return NotebookWriter().write_ir(Path(filename), notebook=ir, persist=False)
 
 
 def call(method: str, payload: str) -> str:
-    """Handle one NotebookCodec RPC from Pyodide and return its JSON result."""
-    # VS Code supplies only the document. The suffix selects the writer in
-    # the interpreter's private filesystem.
+    """Dispatch a Decode or Encode request and return its JSON-encoded result."""
+    # VS Code supplies the contents without a path. The suffix selects marimo's
+    # Python writer in Pyodide's private filesystem.
     filename = "notebook.py"
     match method:
         case "Decode":
@@ -91,10 +73,3 @@ def call(method: str, payload: str) -> str:
             message = f"Unknown codec method: {method}"
             raise ValueError(message)
     return msgspec.json.encode(result).decode()
-
-
-def _to_notebook_cell(cell: protocol.CellInput) -> NotebookCell:
-    # CellInput lets the editor omit the config on a newly inserted cell.
-    return msgspec.convert(
-        {"config": {}, **msgspec.to_builtins(cell)}, type=NotebookCell
-    )

@@ -1,5 +1,5 @@
 // @ts-check
-/** Build the offline Pyodide environment bundled with the extension. */
+/** Package marimo and the codec with Pyodide so opening a notebook works offline. */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFs from "node:fs";
 import * as NodeOs from "node:os";
