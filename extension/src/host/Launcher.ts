@@ -3,10 +3,12 @@
  *
  * @module
  */
+import { createHash } from "node:crypto";
+import { statSync, watchFile, unwatchFile } from "node:fs";
 import * as NodePath from "node:path";
 
 import * as Host from "@marimo-team/host-protocol/Host";
-import { Data, Effect, Exit, Schema, Scope, Stream } from "effect";
+import { Data, Effect, Exit, Queue, Schema, Scope, Stream } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -21,9 +23,39 @@ export class StartError extends Data.TaggedError("Launcher.StartError")<{
 interface StartOptions {
   /** Python executable used to import marimo and run the notebook. */
   readonly pythonExecutable: string;
+  readonly controllerId?: string;
+  readonly attachOnly?: boolean;
   /** The child runs in the parent directory of this absolute notebook path. */
   readonly notebookPath: string;
 }
+
+const directoryFor = Effect.fnUntraced(function* (notebookPath: string) {
+  const { globalStorageUri } = yield* ExtensionContext.Service;
+  const key = createHash("sha256").update(notebookPath).digest("hex");
+  return NodePath.join(globalStorageUri.fsPath, "hosts-v1", key);
+});
+
+/** Signals when an editor opens a shared host, including one already running. */
+export const availability = (notebookPath: string) =>
+  Stream.unwrap(
+    Effect.map(directoryFor(notebookPath), (directory) => {
+      const file = NodePath.join(directory, "active.json");
+      return Stream.callback<void>((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const changed = (stats: { size: number }) => {
+              if (stats.size > 0) Queue.offerUnsafe(queue, undefined);
+            };
+            watchFile(file, { interval: 250, persistent: false }, changed);
+            const existing = statSync(file, { throwIfNoEntry: false });
+            if (existing) changed(existing);
+            return changed;
+          }),
+          (changed) => Effect.sync(() => unwatchFile(file, changed)),
+        ),
+      );
+    }),
+  );
 
 const decodeListener = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
@@ -38,26 +70,40 @@ const decodeListener = Schema.decodeUnknownEffect(
 const startChild = Effect.fnUntraced(function* ({
   pythonExecutable,
   notebookPath,
+  controllerId,
+  attachOnly,
 }: StartOptions) {
   const { extensionUri } = yield* ExtensionContext.Service;
   const hostDir = NodePath.join(extensionUri.fsPath, "resources", "host");
+  const directory = yield* directoryFor(notebookPath);
+  const target = JSON.stringify([pythonExecutable, controllerId ?? null]);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = yield* spawner
     .spawn(
-      ChildProcess.make(pythonExecutable, [hostDir, notebookPath], {
-        cwd: NodePath.dirname(notebookPath),
-        env: { PYTHONDONTWRITEBYTECODE: "1" },
-        extendEnv: true,
-        stdin: "pipe",
-        stderr: "inherit",
-        forceKillAfter: "5 seconds",
-      }),
+      ChildProcess.make(
+        pythonExecutable,
+        [
+          hostDir,
+          notebookPath,
+          directory,
+          target,
+          attachOnly ? "attach" : "start",
+        ],
+        {
+          cwd: NodePath.dirname(notebookPath),
+          env: { PYTHONDONTWRITEBYTECODE: "1" },
+          extendEnv: true,
+          stdin: "pipe",
+          stderr: "inherit",
+          forceKillAfter: "5 seconds",
+        },
+      ),
     )
     .pipe(
       Effect.mapError((cause) => new StartError({ message: cause.message })),
     );
 
-  // Closing stdin lets marimo release its sessions before the spawner reaps the child.
+  // Closing stdin releases this editor’s lease on the shared host.
   yield* Effect.addFinalizer(() =>
     Stream.empty.pipe(
       Stream.run(child.stdin),
@@ -120,10 +166,10 @@ const startChild = Effect.fnUntraced(function* ({
 });
 
 /**
- * Starts marimo's edit app and returns a ready client for `Host.Api`.
+ * Attaches to the notebook host, starting it in the requested environment when needed.
  *
  * Supply `FetchHttpClient.layer` and keep the scope open while using the client.
- * Closing the scope disconnects its streams and stops the child.
+ * Closing the scope releases this client. The last client releases the host.
  *
  * Startup failures, including the 30-second readiness timeout, fail the effect
  * with {@link StartError} and release the child.

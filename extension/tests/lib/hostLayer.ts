@@ -26,10 +26,17 @@ export const pythonExecutable = NodePath.join(
 export const layer = Layer.mergeAll(
   FetchHttpClient.layer,
   Layer.succeed(IdGenerator, defaultIdGenerator),
-  Layer.succeed(ExtensionContext.Service, {
-    ...ExtensionContextTest.make(),
-    extensionUri: Uri.file(extensionDir),
-  }),
+  Layer.effect(
+    ExtensionContext.Service,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      return {
+        ...ExtensionContextTest.make(),
+        extensionUri: Uri.file(extensionDir),
+        globalStorageUri: Uri.file(yield* fs.makeTempDirectoryScoped()),
+      };
+    }),
+  ),
   Layer.effect(
     ChildProcessSpawner.ChildProcessSpawner,
     Effect.gen(function* () {

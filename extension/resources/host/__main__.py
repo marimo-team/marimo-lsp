@@ -8,6 +8,6 @@ from the notebook's own directory.
 """
 
 if __name__ == "__main__":
-    from _marimo_vscode_host.child import main
+    from _marimo_vscode_host.attachment import main
 
     main()

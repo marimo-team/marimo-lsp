@@ -72,8 +72,10 @@ export function asError(cause: unknown) {
   });
 }
 
-/** Closing the owning scope stops this notebook's kernel. */
+/** Closing the owning scope releases this client's attachment to the kernel. */
 export interface Interface {
+  /** Ordered source from an existing session, available before its output replay. */
+  readonly initialCells: readonly LocalCell[];
   /** Bring the host up to date with the editor's `cells`, then run `targets`. */
   readonly run: (
     cells: readonly LocalCell[],
@@ -92,6 +94,8 @@ export interface Interface {
 }
 
 interface Options {
+  readonly attachOnly?: boolean;
+  readonly controllerId?: string;
   readonly notebookPath: string;
   readonly pythonExecutable: string;
   /** The editor's id for the notebook, stamped on the runs and runtimes it sees. */
@@ -356,7 +360,19 @@ export const make: (
     );
   const initial = yield* waitForRevision();
   // The editor owns the blank placeholder supplied by marimo at startup.
-  for (const id of initial.document.order) declared.add(id);
+  const initialCells: LocalCell[] = [];
+  for (const id of initial.document.order) {
+    if (initial.document.version === 1) declared.add(id);
+    else {
+      const cell = HashMap.getUnsafe(initial.cells, id);
+      initialCells.push({
+        id,
+        code: cell.code ?? "",
+        name: cell.name,
+        config: cell.config,
+      });
+    }
+  }
   const waitForRuntime = Effect.fnUntraced(function* (
     runtime: typeof Schemas.Runtime.Type,
     until: "ready" | "ended",
@@ -463,6 +479,7 @@ export const make: (
     );
   });
   return {
+    initialCells,
     run,
     cancel,
     interrupt,
