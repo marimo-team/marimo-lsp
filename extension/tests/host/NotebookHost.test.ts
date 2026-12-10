@@ -99,12 +99,9 @@ it.live(
         );
         const document = snapshot.find((event) => event.event === "document")
           ?.data.document;
-        expect(document?.order).toEqual(["Hbol", "MJUe", "vblA"]);
-        expect(cells.find((cell) => cell.id === "Hbol")).toMatchObject({
-          name: "imports",
-          code: "import marimo as mo",
-          config: { hide_code: true },
-        });
+        expect(document?.saved_etag).toBeNull();
+        expect(document?.order).toHaveLength(1);
+        expect(cells).toMatchObject([{ id: document?.order[0], code: "" }]);
 
         expect(reply.document).toEqual(document);
         return client;
