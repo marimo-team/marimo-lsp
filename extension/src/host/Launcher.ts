@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { statSync, watchFile, unwatchFile } from "node:fs";
 import * as NodePath from "node:path";
+import { pathToFileURL } from "node:url";
 
 import * as Host from "@marimo-team/host-protocol/Host";
 import { Data, Effect, Exit, Queue, Schema, Scope, Stream } from "effect";
@@ -23,22 +24,24 @@ export class StartError extends Data.TaggedError("Launcher.StartError")<{
 interface StartOptions {
   /** Python executable used to import marimo and run the notebook. */
   readonly pythonExecutable: string;
+  /** Identifies the same notebook in every editor sharing this storage directory. */
+  readonly notebookId?: string;
   readonly controllerId?: string;
   readonly attachOnly?: boolean;
   /** The child runs in the parent directory of this absolute notebook path. */
   readonly notebookPath: string;
 }
 
-const directoryFor = Effect.fnUntraced(function* (notebookPath: string) {
+const directoryFor = Effect.fnUntraced(function* (notebookId: string) {
   const { globalStorageUri } = yield* ExtensionContext.Service;
-  const key = createHash("sha256").update(notebookPath).digest("hex");
+  const key = createHash("sha256").update(notebookId).digest("hex");
   return NodePath.join(globalStorageUri.fsPath, "hosts-v1", key);
 });
 
 /** Signals when an editor opens a shared host, including one already running. */
-export const availability = (notebookPath: string) =>
+export const availability = (notebookId: string) =>
   Stream.unwrap(
-    Effect.map(directoryFor(notebookPath), (directory) => {
+    Effect.map(directoryFor(notebookId), (directory) => {
       const file = NodePath.join(directory, "active.json");
       return Stream.callback<void>((queue) =>
         Effect.acquireRelease(
@@ -70,12 +73,13 @@ const decodeListener = Schema.decodeUnknownEffect(
 const startChild = Effect.fnUntraced(function* ({
   pythonExecutable,
   notebookPath,
+  notebookId = pathToFileURL(notebookPath).href,
   controllerId,
   attachOnly,
 }: StartOptions) {
   const { extensionUri } = yield* ExtensionContext.Service;
   const hostDir = NodePath.join(extensionUri.fsPath, "resources", "host");
-  const directory = yield* directoryFor(notebookPath);
+  const directory = yield* directoryFor(notebookId);
   const target = JSON.stringify([pythonExecutable, controllerId ?? null]);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = yield* spawner

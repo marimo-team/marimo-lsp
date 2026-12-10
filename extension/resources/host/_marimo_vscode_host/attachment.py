@@ -85,7 +85,7 @@ def _serve_owner(record: Path, target: str, notebook: str) -> None:
                 while not leases.stopping.is_set():
                     try:
                         connection = listener.accept()
-                    except AuthenticationError:
+                    except (AuthenticationError, ConnectionError, EOFError):
                         continue
                     threading.Thread(
                         target=leases.hold, args=(connection, ready), daemon=True
@@ -140,7 +140,8 @@ def main() -> None:
         _serve(directory, target, notebook)
         return
     starting = mode == "start"
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if starting:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     candidate: subprocess.Popen[bytes] | None = None
     while True:
         connection = _attach(directory / _RECORD, target, replace=starting)
@@ -153,7 +154,6 @@ def main() -> None:
                 [sys.executable, sys.argv[0], notebook, location, target, "serve"],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
                 start_new_session=os.name == "posix",
                 creationflags=subprocess.DETACHED_PROCESS if os.name == "nt" else 0,
             )
@@ -169,6 +169,11 @@ def main() -> None:
         done.set()
 
     threading.Thread(target=parent_closed, daemon=True).start()
+    def host_closed() -> None:
+        with contextlib.suppress(EOFError, OSError):
+            connection.recv_bytes()
+        done.set()
+
+    threading.Thread(target=host_closed, daemon=True).start()
     with connection:
-        while not done.wait(0.1) and not connection.poll():
-            pass
+        done.wait()
