@@ -1,13 +1,13 @@
 import { expect, it } from "@effect/vitest";
-import * as S from "@marimo-team/host-protocol/Schemas";
+import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { HashMap, Option, Schema } from "effect";
 
 import * as Model from "../../../src/host/notebook/Model.ts";
 
-const id = S.CellId.make("A");
-const tag = S.Etag.make("v1");
-const document = S.Document.make({
-  notebook_id: S.NotebookId.make("notebook"),
+const id = Schemas.CellId.make("A");
+const tag = Schemas.Etag.make("v1");
+const document = Schemas.Document.make({
+  notebook_id: Schemas.NotebookId.make("notebook"),
   order: [id],
   app_config: {},
   etag: tag,
@@ -16,14 +16,14 @@ const document = S.Document.make({
   app_config_etag: tag,
   version: 1,
 });
-const cell = S.Cell.make({
+const cell = Schemas.Cell.make({
   id,
   notebook_id: document.notebook_id,
   code: "1",
   name: "_",
   version: 1,
   etag: tag,
-  code_fingerprint: S.CodeFingerprint.make("one"),
+  code_fingerprint: Schemas.CodeFingerprint.make("one"),
   config: {
     column: null,
     disabled: false,
@@ -45,7 +45,7 @@ it("publishes complete document revisions at ready and at the end of a live edit
       event: "custom",
       id: "2",
       data: {
-        time: S.Timestamp.make("2026-01-01T00:00:00Z"),
+        time: Schemas.Timestamp.make("2026-01-01T00:00:00Z"),
         custom: { type: "test.notification", data: null },
       },
     }),
@@ -66,8 +66,8 @@ it("publishes complete document revisions at ready and at the end of a live edit
 });
 
 it("keeps a predecessor's output through a queued rerun, even if its output arrived first", () => {
-  const execution = S.Execution.make({
-    id: S.ExecutionId.make("e"),
+  const execution = Schemas.Execution.make({
+    id: Schemas.ExecutionId.make("e"),
     cell_id: id,
     created_at: null,
     code_fingerprint: cell.code_fingerprint,
@@ -82,8 +82,8 @@ it("keeps a predecessor's output through a queued rerun, even if its output arri
       depends_on: {},
     },
   });
-  const output = S.Output.make({
-    id: S.ItemId.make("o"),
+  const output = Schemas.Output.make({
+    id: Schemas.ItemId.make("o"),
     execution_id: execution.id,
     media: { mimetype: "text/plain", data: "1" },
   });
@@ -106,9 +106,9 @@ it("keeps a predecessor's output through a queued rerun, even if its output arri
   expect(Model.resultsFor(after, id)).toMatchObject([
     { execution: Option.some(execution), output: Option.some(output) },
   ]);
-  const rerun = S.Execution.make({
+  const rerun = Schemas.Execution.make({
     ...execution,
-    id: S.ExecutionId.make("rerun"),
+    id: Schemas.ExecutionId.make("rerun"),
     state: { status: "queued" },
   });
   const queued = Model.update(after, {

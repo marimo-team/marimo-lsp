@@ -17,20 +17,16 @@ type HostCell = Pick<
 };
 
 /**
- * Plans one atomic edit for the extension's private marimo host. VS Code owns
- * the open notebook and supplies its cells in editor order (`incoming`).
- * The host needs its own copy to run them. `previous` is the list of cells
- * it last confirmed, in host order.
+ * Plans the atomic edit that brings the kernel's confirmed cells up to date with VS Code.
  *
- * Python can insert a cell just before a run, so a cell in `previous` may
- * be missing from `incoming` even though the editor never deleted it.
- * `declared` holds the ids of the editor's cells for this host. Only those
- * cells can be deleted, including the blank cell the editor takes over at
- * startup.
+ * Python can insert a cell before VS Code sees it. Only IDs the editor has
+ * declared, including the initial blank cell, are eligible for deletion.
  *
- * Returns the changes to submit together, or an empty array if none are
- * needed. A reorder uses `orderEtag` from the same revision as `previous`
- * so the host can reject it if the order has since changed.
+ * @param previous Cells in the order last confirmed by the kernel.
+ * @param incoming Cells in editor order.
+ * @param orderEtag Order tag from the same revision as `previous`.
+ * @param declared Cell IDs the editor has claimed on this connection.
+ * @returns Changes to submit together, or an empty array when the cells already match.
  */
 export function planCellEdit(
   previous: readonly HostCell[],
@@ -98,19 +94,13 @@ export function planCellEdit(
 }
 
 /**
- * Match incoming cells to previous cells by source so a reload keeps their IDs
- * and outputs. Ported from marimo's `cell_matching` so a reload in VS Code
- * pairs cells the way marimo's file watcher does.
+ * Matches cells by source on reload so they keep their IDs and outputs.
  *
- *   pass 1  exact source, nearest previous cell wins for duplicates
- *   pass 2  leftovers paired by minimum total prefix/suffix edit distance,
- *           ties broken by how far a cell would move
+ * Like marimo's `cell_matching`, exact matches prefer the nearest old index.
+ * Remaining cells are paired by minimum total edit distance, with movement
+ * breaking ties. Keeping a plausible match preserves downstream identities.
  *
- * Leftovers are always paired. A wrong pair shows a stale output until the
- * next run. A missed pair gives the cell a new kernel ID and invalidates its
- * dependents.
- *
- * Returns the previous index for each incoming index, `undefined` if new.
+ * @returns The previous index for each incoming cell, or `undefined` for a new cell.
  */
 export function matchCells(
   previous: readonly string[],
@@ -189,7 +179,7 @@ function editDistance(a: string, b: string): number {
   return a.length + b.length - 2 * (prefix + suffix);
 }
 
-/** Kuhn-Munkres minimum-cost assignment. Returns the column for each row. */
+/** Finds the minimum-cost column for each row using the Kuhn-Munkres algorithm. */
 function assignMinimumCost(cost: ReadonlyArray<ReadonlyArray<number>>) {
   const n = cost.length;
   const u = new Array<number>(n + 1).fill(0);
