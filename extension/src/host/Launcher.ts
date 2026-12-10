@@ -6,7 +6,8 @@
 import * as NodePath from "node:path";
 
 import * as Host from "@marimo-team/host-protocol/Host";
-import { Data, Effect, Exit, Option, Schema, Scope, Stream } from "effect";
+import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import { Data, Effect, Exit, Schema, Scope, Stream } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -30,6 +31,7 @@ const decodeListener = Schema.decodeUnknownEffect(
     Schema.Struct({
       port: Schema.Int,
       token: Schema.String,
+      notebook_id: Schemas.NotebookId,
       marimo_version: Schema.String,
     }),
   ),
@@ -109,35 +111,9 @@ const startChild = Effect.fnUntraced(function* ({
       ),
     ),
   });
-  // Each Python host serves one notebook under its own protocol ID.
-  const hostNotebookId = yield* client.Host.events({
-    query: { kinds: "notebook" },
-    headers: {},
-  }).pipe(
-    Stream.unwrap,
-    Stream.takeWhile((event) => event.event !== "ready"),
-    Stream.filter((event) => event.event === "notebook"),
-    Stream.map((event) => event.data.notebook.id),
-    Stream.runHead,
-    Effect.mapError(
-      (cause) =>
-        new StartError({
-          message:
-            "detail" in cause && typeof cause.detail === "string"
-              ? cause.detail
-              : cause instanceof Error
-                ? cause.message
-                : "Could not read the notebook host catalog.",
-        }),
-    ),
-  );
-  if (Option.isNone(hostNotebookId))
-    return yield* Effect.fail(
-      new StartError({ message: "The host did not open the notebook." }),
-    );
   return {
     client: client.Notebook,
-    params: { notebookId: hostNotebookId.value },
+    params: { notebookId: listener.notebook_id },
     closed: lifetime.signal,
   };
 });

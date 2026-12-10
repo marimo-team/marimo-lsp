@@ -175,14 +175,6 @@ function updateKernelDocument(
   }
 }
 
-/** Publish the record under the extension's notebook ID across Python host replacements. */
-function forNotebook<T extends Run | typeof Schemas.Runtime.Type>(
-  notebookId: typeof Schemas.NotebookId.Type,
-  record: T,
-): T {
-  return { ...record, notebook_id: notebookId };
-}
-
 function kernelEvent(
   event: Protocol.StreamEvent,
   notebookId: typeof Schemas.NotebookId.Type,
@@ -190,12 +182,12 @@ function kernelEvent(
   switch (event.event) {
     case "runtime":
       return Event.Runtime({
-        runtime: forNotebook(notebookId, event.data.runtime),
+        runtime: { ...event.data.runtime, notebook_id: notebookId },
       });
     case "runtime.removed":
       return Event.RuntimeRemoved({ id: event.data.id });
     case "run":
-      return Event.Run({ run: forNotebook(notebookId, event.data.run) });
+      return Event.Run({ run: { ...event.data.run, notebook_id: notebookId } });
     case "run.removed":
       return Event.RunRemoved({ id: event.data.id });
     case "execution":
@@ -382,13 +374,11 @@ export const make: (
   const cancel = Effect.fn("Kernel.cancel")(function* (
     runId: typeof Schemas.RunId.Type,
   ) {
-    return forNotebook(
-      notebookId,
-      yield* client.cancel({
-        ...mutation(),
-        params: { ...params, runId },
-      }),
-    );
+    const run = yield* client.cancel({
+      ...mutation(),
+      params: { ...params, runId },
+    });
+    return { ...run, notebook_id: notebookId };
   }, Effect.mapError(asError));
   const run = Effect.fn("Kernel.run")(function* (
     cells: readonly LocalCell[],
@@ -435,13 +425,11 @@ export const make: (
         id,
         etag: HashMap.getUnsafe(confirmed.cells, id).etag,
       }));
-      return forNotebook(
-        notebookId,
-        yield* client.run({
-          ...mutation(),
-          payload: { cells: requested },
-        }),
-      );
+      const run = yield* client.run({
+        ...mutation(),
+        payload: { cells: requested },
+      });
+      return { ...run, notebook_id: notebookId };
     });
     return yield* submit(0).pipe(
       Effect.catchTag("PreconditionFailedProblem", (error) =>

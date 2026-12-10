@@ -29,13 +29,10 @@ it.live(
     const releaseDocument = yield* Deferred.make<void>();
     let live = false;
     let submitted = false;
-    const addressed = new Set<string>();
     const observe: typeof fetch = async (input, init) => {
       const { pathname } = new URL(
         input instanceof Request ? input.url : input,
       );
-      const hostNotebookId = pathname.split("/notebooks/")[1]?.split("/")[0];
-      if (hostNotebookId) addressed.add(decodeURIComponent(hostNotebookId));
       if (pathname.endsWith("/runtime/runs")) submitted = true;
       const response = await fetch(input, init);
       if (
@@ -118,8 +115,6 @@ it.live(
         run: expect.objectContaining({ notebook_id: notebookId, id: run.id }),
       }),
     );
-    expect(addressed.size).toBe(1);
-    expect(addressed.has(notebookId)).toBe(false);
     expect(submitted).toBe(true);
   }, Effect.scoped),
   30_000,

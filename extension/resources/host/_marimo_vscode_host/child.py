@@ -38,6 +38,7 @@ def main() -> None:
                     record = {
                         "port": port,
                         "token": token,
+                        "notebook_id": app.state.notebook_id,
                         "marimo_version": marimo.__version__,
                     }
                     print(json.dumps(record), file=ready, flush=True)
