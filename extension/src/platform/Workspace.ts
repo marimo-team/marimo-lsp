@@ -19,6 +19,11 @@ export class FileSystemError extends Data.TaggedError(
   readonly cause: unknown;
 }> {}
 
+export class EditError extends Data.TaggedError("Workspace.EditError")<{
+  readonly message: string;
+  readonly cause: unknown;
+}> {}
+
 export interface NotebookLifecycleEvent {
   readonly type: "opened" | "closed";
   readonly document: vscode.NotebookDocument;
@@ -133,7 +138,9 @@ export interface Interface {
   readonly fileRenames: Stream.Stream<vscode.FileRenameEvent>;
   readonly fileDeletes: Stream.Stream<vscode.FileDeleteEvent>;
   readonly configurationChanges: Stream.Stream<vscode.ConfigurationChangeEvent>;
-  readonly applyEdit: (edit: vscode.WorkspaceEdit) => Effect.Effect<boolean>;
+  readonly applyEdit: (
+    edit: vscode.WorkspaceEdit,
+  ) => Effect.Effect<boolean, EditError>;
   readonly openNotebookDocument: (
     uri: vscode.Uri,
   ) => Effect.Effect<vscode.NotebookDocument>;
@@ -209,7 +216,14 @@ export const layer = Layer.effect(
     const applyEdit = Effect.fn("Workspace.applyEdit")(function* (
       edit: vscode.WorkspaceEdit,
     ) {
-      return yield* Effect.promise(() => api.applyEdit(edit));
+      return yield* Effect.tryPromise({
+        try: () => api.applyEdit(edit),
+        catch: (cause) =>
+          new EditError({
+            message: cause instanceof Error ? cause.message : String(cause),
+            cause,
+          }),
+      });
     });
 
     const openNotebookDocument = Effect.fn("Workspace.openNotebookDocument")(

@@ -17,6 +17,43 @@ const it = EffectTest.make(
 );
 
 it.effect(
+  "marks cells from each file load without saving the marker",
+  Effect.fn(function* () {
+    const code = yield* VsCodeTest.Service;
+    const [{ serializer, options }] = yield* code.serializers;
+    Vitest.expect(options?.transientDocumentMetadata?.marimoLoadId).toBe(true);
+    Vitest.expect(options?.transientCellMetadata?.marimoLoadId).toBe(true);
+    const source = {
+      cells: [{ id: "a", code: "1" }],
+      app_config: {},
+      header: null,
+    };
+    const bytes = new TextEncoder().encode(JSON.stringify(source));
+    const token = {
+      isCancellationRequested: false,
+      onCancellationRequested: () => ({ dispose() {} }),
+    };
+    yield* Effect.promise(async () => {
+      const first = await serializer.deserializeNotebook(bytes, token);
+      const second = await serializer.deserializeNotebook(bytes, token);
+      Vitest.expect(second.metadata?.marimoLoadId).toEqual(
+        Vitest.expect.any(Number),
+      );
+      Vitest.expect(second.metadata?.marimoLoadId).not.toBe(
+        first.metadata?.marimoLoadId,
+      );
+      Vitest.expect(second.cells[0].metadata?.marimoLoadId).toBe(
+        second.metadata?.marimoLoadId,
+      );
+      const saved = await serializer.serializeNotebook(second, token);
+      Vitest.expect(JSON.parse(new TextDecoder().decode(saved))).toEqual(
+        source,
+      );
+    });
+  }),
+);
+
+it.effect(
   "saves new cells in order with marimo defaults and omits outputs",
   Effect.fn(function* () {
     const code = yield* VsCodeTest.Service;

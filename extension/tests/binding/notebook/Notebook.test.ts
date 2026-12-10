@@ -1,6 +1,14 @@
 import { expect, it } from "@effect/vitest";
 import * as S from "@marimo-team/host-protocol/Schemas";
-import { Effect, HashMap, Option, Queue, Schema, Stream } from "effect";
+import {
+  Deferred,
+  Effect,
+  HashMap,
+  Option,
+  Queue,
+  Schema,
+  Stream,
+} from "effect";
 import { vi } from "vitest";
 
 import * as Notebook from "../../../src/binding/notebook/Notebook.ts";
@@ -45,7 +53,10 @@ it.effect(
     }).pipe(Effect.provide([Fake.layer, hostLayer])),
 );
 
-const startNotebook = Effect.fnUntraced(function* (doc: Fake.NotebookDocument) {
+const startNotebook = Effect.fnUntraced(function* (
+  doc: Fake.NotebookDocument,
+  codeModeChanges: Stream.Stream<Kernel.CodeModeChange> = Stream.empty,
+) {
   const kernelEvents = yield* Queue.unbounded<readonly Kernel.Event[]>();
   using makeKernel = vi.spyOn(Kernel, "make");
   makeKernel.mockImplementationOnce(({ notebookId }) => {
@@ -66,16 +77,71 @@ const startNotebook = Effect.fnUntraced(function* (doc: Fake.NotebookDocument) {
       restart: Effect.void,
       stop: Effect.void,
       events: Stream.fromQueue(kernelEvents),
-      codeModeChanges: Stream.empty,
+      codeModeChanges,
     });
   });
   const notebook = yield* Notebook.make(doc);
   yield* notebook.run(doc.getCells(), { pythonExecutable: "python" });
-  const states = yield* Stream.toQueue(notebook.changes, {
-    capacity: "unbounded",
-  });
-  return { states, kernelEvents };
+  return { changes: notebook.changes, kernelEvents };
 });
+
+it.effect("applies a code-mode batch once the editor accepts it", () =>
+  Effect.gen(function* () {
+    const doc = document();
+    const id = S.CellId.make("A");
+    const other = S.CellId.make("B");
+    const change = {
+      order: [id, other],
+      created: new Map(
+        [id, other].map((id) => [id, { id, code: "1" }] as const),
+      ),
+    };
+    let attempts = 0;
+    const editor = Fake.layerWith(
+      {},
+      {
+        workspace: {
+          applyEdit: (edit) =>
+            Effect.sync(() => {
+              if (++attempts === 1) return false;
+              for (const insertion of Fake.getNotebookEdits(edit, doc.uri))
+                doc.insertCells(insertion.range.start, insertion.newCells);
+              return true;
+            }),
+        },
+      },
+    );
+    const deliveries = yield* Queue.unbounded<Deferred.Deferred<void>>();
+    const edits = Stream.fromQueue(deliveries).pipe(
+      Stream.flatMap((handled) =>
+        Stream.concat(
+          Stream.succeed(change),
+          Stream.fromEffectDrain(Deferred.succeed(handled, undefined)),
+        ),
+      ),
+    );
+    const send = Effect.gen(function* () {
+      const handled = yield* Deferred.make<void>();
+      yield* Queue.offer(deliveries, handled);
+      yield* Deferred.await(handled);
+    });
+    const { changes } = yield* startNotebook(doc, edits).pipe(
+      Effect.provide([editor, hostLayer]),
+    );
+    const current = changes.pipe(
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+    );
+    const initial = yield* current;
+    yield* send;
+    expect(yield* current).toBe(initial);
+    yield* send;
+    expect((yield* current).cells.map((cell) => cell.id)).toEqual([id, other]);
+    yield* send;
+    expect(attempts).toBe(2);
+    expect(doc.cellCount).toBe(2);
+  }),
+);
 
 it.effect(
   "keeps the previous output during a queued rerun when output arrives before its execution",
@@ -83,7 +149,8 @@ it.effect(
     Effect.gen(function* () {
       const doc = document();
       doc.insertCells(0, [new Fake.NotebookCellData(2, "1", "python")]);
-      const { states, kernelEvents } = yield* startNotebook(doc);
+      const { changes, kernelEvents } = yield* startNotebook(doc);
+      const states = yield* Stream.toQueue(changes, { capacity: "unbounded" });
       const id = (yield* Queue.take(states)).cells[0].id;
       const execution = S.Execution.make({
         id: S.ExecutionId.make("e"),
