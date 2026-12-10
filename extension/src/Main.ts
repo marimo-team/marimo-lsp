@@ -1,4 +1,8 @@
-/** Owns the Effect runtime and VS Code registrations for one extension activation. */
+/**
+ * Owns the Effect runtime and VS Code registrations for one extension activation.
+ *
+ * @module
+ */
 import {
   Effect,
   Layer,
@@ -9,7 +13,9 @@ import {
   Stream,
 } from "effect";
 
-import * as Serializer from "./binding/Serializer.ts";
+import * as Controllers from "./binding/notebook/Controllers.ts";
+import type * as OpenNotebooks from "./binding/notebook/OpenNotebooks.ts";
+import * as Serializer from "./binding/notebook/Serializer.ts";
 import openAsMarimoNotebook from "./commands/openAsMarimoNotebook.ts";
 import * as ExtensionContext from "./platform/ExtensionContext.ts";
 import * as VsCode from "./platform/VsCode.ts";
@@ -36,11 +42,14 @@ const commands = Layer.effectDiscard(
 
 /**
  * Creates VS Code's activation and deactivation callbacks for the supplied services.
- * Activation waits for registration to finish. Deactivation releases the runtime
- * and the resources its layers acquired.
+ *
+ * Activation registers commands, the notebook serializer, and controllers for
+ * known Python environments. Deactivation closes the runtime and releases
+ * those registrations and open notebook sessions.
  */
 export function makeExtension(
   services: Layer.Layer<
+    | OpenNotebooks.Service
     | MarimoLibrary.Service
     | VsCode.Service
     | PythonExtension.Service
@@ -61,7 +70,10 @@ export function makeExtension(
         throw new Error("Extension is already active");
       }
       const appLayer = Layer.provide(
-        Layer.provide(Layer.merge(commands, Serializer.layer), services),
+        Layer.provide(
+          Layer.mergeAll(commands, Serializer.layer, Controllers.layer),
+          services,
+        ),
         Layer.succeed(ExtensionContext.Service, context),
       ).pipe(
         Layer.provideMerge(
