@@ -6,6 +6,7 @@
 import * as NodePath from "node:path";
 
 import { expect } from "@effect/vitest";
+import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import {
   Effect,
   Exit,
@@ -24,22 +25,13 @@ import * as EffectTest from "../lib/EffectTest.ts";
 import { extensionDir, pythonExecutable, layer } from "../lib/hostLayer.ts";
 
 const it = EffectTest.make(layer);
-const startTestHost = Effect.fnUntraced(function* (notebookPath: string) {
-  const { client } = yield* Launcher.start({ pythonExecutable, notebookPath });
-  const catalog = yield* client.Host.events({
-    query: { kinds: "notebook" },
-    headers: {},
+const startTestHost = (notebookPath: string) =>
+  Launcher.connect({
+    notebookId: Schemas.NotebookId.make(Uri.file(notebookPath).toString()),
+    notebookPath,
+    target: { pythonExecutable },
+    mode: "start",
   });
-  const notebook = yield* catalog.pipe(
-    Stream.filterMap((event) =>
-      event.event === "notebook"
-        ? Result.succeed(event.data.notebook)
-        : Result.failVoid,
-    ),
-    Stream.runHead,
-  );
-  return { client, params: { notebookId: Option.getOrThrow(notebook).id } };
-});
 
 it.live(
   "accepts an edit while the notebook stream is open and closes with its scope",
@@ -55,12 +47,12 @@ it.live(
     const closedClient = yield* Effect.scoped(
       Effect.gen(function* () {
         const { client, params } = yield* startTestHost(notebookPath);
-        const events = yield* client.Notebook.events({
+        const events = yield* client.events({
           params,
           query: { kinds: "cell,document" },
           headers: {},
         });
-        const reply = yield* client.Notebook.edit({
+        const reply = yield* client.edit({
           params,
           headers: { idempotencyKey: crypto.randomUUID() },
           payload: { changes: [] },
@@ -79,12 +71,16 @@ it.live(
         expect(cells).toMatchObject([{ id: document?.order[0], code: "" }]);
 
         expect(reply.document).toEqual(document);
-        return client;
+        return { client, params };
       }),
     );
 
     const error = yield* Effect.flip(
-      closedClient.Host.events({ query: { kinds: "notebook" }, headers: {} }),
+      closedClient.client.events({
+        params: closedClient.params,
+        query: { kinds: "document" },
+        headers: {},
+      }),
     );
     expect(error._tag).toBe("HttpClientError");
   }),
@@ -108,12 +104,12 @@ it.live(
     yield* Effect.scoped(
       Effect.gen(function* () {
         const { client, params } = yield* startTestHost(notebookPath);
-        yield* client.Notebook.start({
+        yield* client.start({
           params,
           headers: { idempotencyKey: crypto.randomUUID() },
           payload: {},
         });
-        const runtimes = yield* client.Notebook.events({
+        const runtimes = yield* client.events({
           params,
           headers: {},
           query: { kinds: "runtime" },
@@ -129,12 +125,12 @@ it.live(
         );
         expect(Option.getOrThrow(runtimeState).status).toBe("ready");
 
-        const events = yield* client.Notebook.events({
+        const events = yield* client.events({
           params,
           headers: {},
           query: { kinds: "cell,run" },
         });
-        const run = yield* client.Notebook.execute({
+        const run = yield* client.execute({
           params,
           headers: { idempotencyKey: crypto.randomUUID() },
           payload: {
@@ -176,8 +172,10 @@ it.live(
     const host = NodePath.join(directory, "resources", "host");
     yield* fs.makeDirectory(host, { recursive: true });
     yield* fs.writeFileString(NodePath.join(host, "__main__.py"), "pass\n");
-    const error = yield* Launcher.start({
-      pythonExecutable,
+    const error = yield* Launcher.connect({
+      notebookId: Schemas.NotebookId.make("failed-start"),
+      target: { pythonExecutable },
+      mode: "start",
       notebookPath: NodePath.join(directory, "notebook.py"),
     }).pipe(
       Effect.provideService(ExtensionContext.Service, {
@@ -215,14 +213,14 @@ it.live(
       1,
     );
     const [first, ...others] = clients;
-    const runtime = yield* first.client.Notebook.start({
+    const runtime = yield* first.client.start({
       params: first.params,
       headers: { idempotencyKey: crypto.randomUUID() },
       payload: {},
     });
     yield* Scope.close(first.scope, Exit.void);
     for (const { client, params, scope } of others) {
-      const events = yield* client.Notebook.events({
+      const events = yield* client.events({
         params,
         headers: {},
         query: { kinds: "runtime" },
@@ -236,7 +234,7 @@ it.live(
     }
     const reopened = yield* startTestHost(path);
     // The fresh host has no runtime or executions from the previous session.
-    const events = yield* reopened.client.Notebook.events({
+    const events = yield* reopened.client.events({
       params: reopened.params,
       headers: {},
       query: { kinds: "runtime,execution" },

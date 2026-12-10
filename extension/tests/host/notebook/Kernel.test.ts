@@ -29,10 +29,13 @@ it.live(
     const releaseDocument = yield* Deferred.make<void>();
     let live = false;
     let submitted = false;
+    const addressed = new Set<string>();
     const observe: typeof fetch = async (input, init) => {
       const { pathname } = new URL(
         input instanceof Request ? input.url : input,
       );
+      const hostNotebookId = pathname.split("/notebooks/")[1]?.split("/")[0];
+      if (hostNotebookId) addressed.add(decodeURIComponent(hostNotebookId));
       if (pathname.endsWith("/runtime/runs")) submitted = true;
       const response = await fetch(input, init);
       if (
@@ -70,10 +73,12 @@ it.live(
       });
     };
 
+    const notebookId = Schemas.NotebookId.make("file:///notebooks/revision.py");
     const opening = yield* Kernel.make({
       notebookPath,
-      pythonExecutable,
-      notebookId: Schemas.NotebookId.make("editor"),
+      target: { pythonExecutable },
+      mode: "start",
+      notebookId,
     }).pipe(
       Effect.provideService(FetchHttpClient.Fetch, observe),
       Effect.forkScoped,
@@ -91,7 +96,31 @@ it.live(
     expect(submitted).toBe(false);
     yield* Deferred.succeed(releaseDocument, undefined);
     const run = yield* Fiber.join(running);
-    expect(run.notebook_id).toBe("editor");
+    expect(run.notebook_id).toBe(notebookId);
+    const events = yield* kernel.events.pipe(
+      Stream.flattenIterable,
+      Stream.takeUntil(
+        (event) => event._tag === "Run" && event.run.id === run.id,
+      ),
+      Stream.runCollect,
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        _tag: "Runtime",
+        runtime: expect.objectContaining({
+          notebook_id: notebookId,
+          id: run.runtime_id,
+        }),
+      }),
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        _tag: "Run",
+        run: expect.objectContaining({ notebook_id: notebookId, id: run.id }),
+      }),
+    );
+    expect(addressed.size).toBe(1);
+    expect(addressed.has(notebookId)).toBe(false);
     expect(submitted).toBe(true);
   }, Effect.scoped),
   30_000,

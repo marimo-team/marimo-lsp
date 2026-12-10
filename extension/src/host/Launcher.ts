@@ -6,10 +6,19 @@
 import { createHash } from "node:crypto";
 import { statSync, watchFile, unwatchFile } from "node:fs";
 import * as NodePath from "node:path";
-import { pathToFileURL } from "node:url";
 
 import * as Host from "@marimo-team/host-protocol/Host";
-import { Data, Effect, Exit, Queue, Schema, Scope, Stream } from "effect";
+import type * as Schemas from "@marimo-team/host-protocol/Schemas";
+import {
+  Data,
+  Effect,
+  Exit,
+  Option,
+  Queue,
+  Schema,
+  Scope,
+  Stream,
+} from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -21,25 +30,33 @@ export class StartError extends Data.TaggedError("Launcher.StartError")<{
   readonly message: string;
 }> {}
 
-interface StartOptions {
-  /** Python executable used to import marimo and run the notebook. */
+export interface Target {
   readonly pythonExecutable: string;
-  /** Identifies the same notebook in every editor sharing this storage directory. */
-  readonly notebookId?: string;
   readonly controllerId?: string;
-  readonly attachOnly?: boolean;
-  /** The child runs in the parent directory of this absolute notebook path. */
-  readonly notebookPath: string;
 }
 
-const directoryFor = Effect.fnUntraced(function* (notebookId: string) {
+/** Attaching joins a running host. Starting may create or replace it. */
+export type Mode = "attach" | "start";
+
+export interface Options {
+  /** The extension-issued protocol ID shared by all editors of this notebook. */
+  readonly notebookId: typeof Schemas.NotebookId.Type;
+  /** Absolute local path passed to the notebook's Python process. */
+  readonly notebookPath: string;
+  readonly target: Target;
+  readonly mode: Mode;
+}
+
+const directoryFor = Effect.fnUntraced(function* (
+  notebookId: typeof Schemas.NotebookId.Type,
+) {
   const { globalStorageUri } = yield* ExtensionContext.Service;
   const key = createHash("sha256").update(notebookId).digest("hex");
   return NodePath.join(globalStorageUri.fsPath, "hosts-v1", key);
 });
 
 /** Signals when an editor opens a shared host, including one already running. */
-export const availability = (notebookId: string) =>
+export const availability = (notebookId: typeof Schemas.NotebookId.Type) =>
   Stream.unwrap(
     Effect.map(directoryFor(notebookId), (directory) => {
       const file = NodePath.join(directory, "active.json");
@@ -70,13 +87,12 @@ const decodeListener = Schema.decodeUnknownEffect(
   ),
 );
 
-const startChild = Effect.fnUntraced(function* ({
-  pythonExecutable,
+const open = Effect.fnUntraced(function* ({
+  target: { pythonExecutable, controllerId },
   notebookPath,
-  notebookId = pathToFileURL(notebookPath).href,
-  controllerId,
-  attachOnly,
-}: StartOptions) {
+  notebookId,
+  mode,
+}: Options) {
   const { extensionUri } = yield* ExtensionContext.Service;
   const hostDir = NodePath.join(extensionUri.fsPath, "resources", "host");
   const directory = yield* directoryFor(notebookId);
@@ -86,13 +102,7 @@ const startChild = Effect.fnUntraced(function* ({
     .spawn(
       ChildProcess.make(
         pythonExecutable,
-        [
-          hostDir,
-          notebookPath,
-          directory,
-          target,
-          attachOnly ? "attach" : "start",
-        ],
+        [hostDir, notebookPath, directory, target, mode],
         {
           cwd: NodePath.dirname(notebookPath),
           env: { PYTHONDONTWRITEBYTECODE: "1" },
@@ -166,7 +176,37 @@ const startChild = Effect.fnUntraced(function* ({
       ),
     ),
   });
-  return { client, closed: lifetime.signal };
+  // Each Python host serves one notebook under its own protocol ID.
+  const hostNotebookId = yield* client.Host.events({
+    query: { kinds: "notebook" },
+    headers: {},
+  }).pipe(
+    Stream.unwrap,
+    Stream.takeWhile((event) => event.event !== "ready"),
+    Stream.filter((event) => event.event === "notebook"),
+    Stream.map((event) => event.data.notebook.id),
+    Stream.runHead,
+    Effect.mapError(
+      (cause) =>
+        new StartError({
+          message:
+            "detail" in cause && typeof cause.detail === "string"
+              ? cause.detail
+              : cause instanceof Error
+                ? cause.message
+                : "Could not read the notebook host catalog.",
+        }),
+    ),
+  );
+  if (Option.isNone(hostNotebookId))
+    return yield* Effect.fail(
+      new StartError({ message: "The host did not open the notebook." }),
+    );
+  return {
+    client: client.Notebook,
+    params: { notebookId: hostNotebookId.value },
+    closed: lifetime.signal,
+  };
 });
 
 /**
@@ -177,33 +217,12 @@ const startChild = Effect.fnUntraced(function* ({
  *
  * Startup failures, including the 30-second readiness timeout, fail the effect
  * with {@link StartError} and release the child.
- *
- * @example
- * ```ts
- * const firstEvent = Effect.scoped(
- *   Effect.gen(function* () {
- *     const { client } = yield* Launcher.start({ pythonExecutable, notebookPath });
- *     const catalog = yield* client.Host.events({ query: { kinds: "notebook" }, headers: {} });
- *     return yield* Stream.runHead(catalog);
- *   }),
- * );
- * ```
  */
-export const start = Effect.fn("Launcher.start")(function* (
-  options: StartOptions,
-): Effect.fn.Return<
-  {
-    readonly client: HttpApiClient.ForApi<typeof Host.Api>;
-    readonly closed: AbortSignal;
-  },
-  StartError,
-  | HttpClient.HttpClient
-  | Scope.Scope
-  | ChildProcessSpawner.ChildProcessSpawner
-  | ExtensionContext.Service
-> {
+export const connect = Effect.fn("Launcher.connect")(function* (
+  options: Options,
+) {
   const childScope = yield* Scope.fork(yield* Effect.scope);
-  return yield* startChild(options).pipe(
+  return yield* open(options).pipe(
     Scope.provide(childScope),
     Effect.onError((cause) => Scope.close(childScope, Exit.failCause(cause))),
   );
