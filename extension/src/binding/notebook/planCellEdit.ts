@@ -1,12 +1,18 @@
 /** Plan one atomic edit against the host's cells in document order. */
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
-import { Effect, Equal } from "effect";
-import { IdGenerator } from "effect/ai/IdGenerator";
+import { Equal, Schema } from "effect";
 
 type CellId = typeof Schemas.CellId.Type;
-type LocalCell = Omit<typeof Schemas.CellInput.Type, "id"> & {
-  readonly id: CellId | undefined;
-};
+export const LocalCell = Schema.Struct({
+  ...Schemas.CellInput.fields,
+  id: Schemas.CellId,
+});
+export type LocalCell = typeof LocalCell.Type;
+
+export interface DeclaredCell {
+  readonly cell: LocalCell;
+  readonly etag: string;
+}
 
 /** The host revision has an etag and normalized metadata for every cell. */
 type HostCell = Pick<
@@ -16,34 +22,23 @@ type HostCell = Pick<
   readonly code: string;
 };
 
-export const planCellEdit = Effect.fn("planCellEdit")(function* (
+export function planCellEdit(
   previous: readonly HostCell[],
   incoming: readonly LocalCell[],
   orderEtag: string,
+  declared: ReadonlyMap<CellId, DeclaredCell>,
 ) {
-  const ids = yield* IdGenerator;
-  const known = new Set(incoming.map((cell) => cell.id));
-  const candidates = previous.filter(
-    (cell) => !known.has(cell.id) && cell.id !== "setup",
-  );
-  const unknown = incoming.filter((cell) => cell.id === undefined);
-  const matches = matchCells(
-    candidates.map((cell) => cell.code),
-    unknown.map((cell) => cell.code),
-  );
-
   const byId = new Map(previous.map((cell) => [cell.id, cell]));
   const changes: Array<typeof Schemas.Change.Type> = [];
   const created: CellId[] = [];
-  let nextMatch = 0;
   const order: CellId[] = [];
   for (const local of incoming) {
-    const match = local.id === undefined ? matches[nextMatch++] : undefined;
-    const id =
-      local.id ??
-      (match === undefined
-        ? Schemas.CellId.make(yield* ids.generateId())
-        : candidates[match].id);
+    const { id } = local;
+    order.push(id);
+    const old = byId.get(id);
+    const last = declared.get(id);
+    if (last && last.etag === old?.etag && Equal.equals(last.cell, local))
+      continue;
     const cell = {
       id,
       code: local.code,
@@ -56,7 +51,6 @@ export const planCellEdit = Effect.fn("planCellEdit")(function* (
         ...local.config,
       },
     };
-    const old = byId.get(id);
     if (!old) {
       changes.push({ kind: "create_cell", cell });
       created.push(id);
@@ -67,21 +61,37 @@ export const planCellEdit = Effect.fn("planCellEdit")(function* (
     ) {
       changes.push({ kind: "replace_cell", cell, base_etag: old.etag });
     }
-    order.push(id);
   }
 
   const retained = new Set(order);
   const remaining: CellId[] = [];
   for (const { id, etag } of previous) {
-    if (retained.has(id)) remaining.push(id);
+    if (retained.has(id) || !declared.has(id)) remaining.push(id);
     else changes.push({ kind: "delete_cell", id, base_etag: etag });
   }
-  // Creates append and deletes close the gap. Request only the remaining moves.
-  if (!Equal.equals([...remaining, ...created], order)) {
-    changes.push({ kind: "set_order", order, base_etag: orderEtag });
+  // Keep runtime-created cells before their next surviving editor anchor.
+  // The editor may still be applying their insertion when it submits a run.
+  let anchor: CellId | undefined;
+  const pending = new Map<CellId | undefined, CellId[]>();
+  for (const { id } of [...previous].reverse()) {
+    if (retained.has(id)) anchor = id;
+    else if (!declared.has(id)) {
+      const group = pending.get(anchor) ?? [];
+      group.push(id);
+      pending.set(anchor, group);
+    }
   }
-  return { order, changes };
-});
+  const merged = order.flatMap((id) => [
+    ...(pending.get(id) ?? []).reverse(),
+    id,
+  ]);
+  merged.push(...(pending.get(undefined) ?? []).reverse());
+  // Creates append and deletes close the gap. Request only the remaining moves.
+  if (!Equal.equals([...remaining, ...created], merged)) {
+    changes.push({ kind: "set_order", order: merged, base_etag: orderEtag });
+  }
+  return changes;
+}
 
 /**
  * Match incoming cells to previous cells by source so a reload keeps their IDs
