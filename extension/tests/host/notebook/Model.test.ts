@@ -6,7 +6,8 @@ import * as Model from "../../../src/host/notebook/Model.ts";
 
 const id = Schemas.CellId.make("A");
 const tag = Schemas.Etag.make("v1");
-const document = Schemas.Document.make({
+
+const doc = Schemas.Document.make({
   notebook_id: Schemas.NotebookId.make("notebook"),
   order: [id],
   app_config: {},
@@ -16,9 +17,10 @@ const document = Schemas.Document.make({
   app_config_etag: tag,
   version: 1,
 });
+
 const cell = Schemas.Cell.make({
   id,
-  notebook_id: document.notebook_id,
+  notebook_id: doc.notebook_id,
   code: "1",
   name: "_",
   version: 1,
@@ -35,7 +37,7 @@ const cell = Schemas.Cell.make({
 it("publishes complete document revisions at ready and at the end of a live edit", () => {
   const initial = Model.update(Model.empty, {
     event: "document",
-    data: { document },
+    data: { document: doc },
   });
   const staged = Model.update(initial, { event: "cell", data: { cell } });
   expect(Option.isNone(staged.revision)).toBe(true);
@@ -57,7 +59,7 @@ it("publishes complete document revisions at ready and at the end of a live edit
   expect(edited.revision).toBe(ready.revision);
   const next = Model.update(edited, {
     event: "document",
-    data: { document: { ...document, version: 2 } },
+    data: { document: { ...doc, version: 2 } },
   });
   const revision = Option.getOrThrow(next.revision);
   expect(revision.document.version).toBe(2);

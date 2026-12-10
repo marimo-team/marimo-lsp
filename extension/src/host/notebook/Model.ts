@@ -1,6 +1,3 @@
-/** Confirmed host records for one client. A snapshot becomes usable at ready.
- * Live cell records are staged until the document that closes their edit.
- */
 import type * as Notebook from "@marimo-team/host-protocol/Notebook";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { HashMap, Option, Schema } from "effect";
