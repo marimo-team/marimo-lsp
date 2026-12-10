@@ -3,7 +3,8 @@
  *
  * @module
  *
- * Selecting a controller subscribes it to the notebook's cell outputs.
+ * Selecting a controller subscribes it to that document's results. The next
+ * run starts or reuses the kernel for the selected environment.
  */
 import * as NodePath from "node:path";
 
@@ -27,7 +28,7 @@ import * as PythonExtension from "../../python/PythonExtension.ts";
 import * as CellOutputs from "./CellOutputs.ts";
 import * as OpenNotebooks from "./OpenNotebooks.ts";
 
-const register = Effect.fnUntraced(function* (env: py.Environment) {
+const registerController = Effect.fnUntraced(function* (env: py.Environment) {
   const code = yield* VsCode.Service;
   const notebooks = yield* OpenNotebooks.Service;
   const python = yield* PythonExtension.Service;
@@ -56,20 +57,28 @@ const register = Effect.fnUntraced(function* (env: py.Environment) {
       }
     );
   });
-  const painters = yield* FiberMap.make<vscode.NotebookDocument, void, never>();
+  const outputSubscriptions = yield* FiberMap.make<
+    vscode.NotebookDocument,
+    void,
+    never
+  >();
   yield* acquireDisposable(() =>
     controller.onDidChangeSelectedNotebooks(({ notebook, selected }) => {
       const key = Equal.byReferenceUnsafe(notebook);
       if (selected) {
         runFork(
           FiberMap.run(
-            painters,
+            outputSubscriptions,
             key,
-            CellOutputs.follow(code, controller, notebooks.observe(notebook)),
+            CellOutputs.renderChanges(
+              code,
+              controller,
+              notebooks.observe(notebook),
+            ),
           ),
         );
       } else {
-        runFork(FiberMap.remove(painters, key));
+        runFork(FiberMap.remove(outputSubscriptions, key));
       }
     }),
   );
@@ -96,26 +105,27 @@ const register = Effect.fnUntraced(function* (env: py.Environment) {
     );
 });
 
+/** Keeps the registered controllers in sync with Python environment discovery for this window. */
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const python = yield* PythonExtension.Service;
     const scope = yield* Effect.scope;
-    const handles = new Map<string, Scope.Closeable>();
+    const controllerScopes = new Map<string, Scope.Closeable>();
     const changes = yield* python.subscribeEnvironmentChanges;
     const refresh = Effect.fnUntraced(function* () {
       const environments = yield* python.knownEnvironments;
       const paths = new Set(environments.map((env) => env.path));
-      for (const [path, handle] of handles) {
+      for (const [path, controllerScope] of controllerScopes) {
         if (!paths.has(path)) {
-          handles.delete(path);
-          yield* Scope.close(handle, Exit.void);
+          controllerScopes.delete(path);
+          yield* Scope.close(controllerScope, Exit.void);
         }
       }
       for (const env of environments) {
-        if (handles.has(env.path)) continue;
-        const handle = yield* Scope.fork(scope);
-        yield* register(env).pipe(Scope.provide(handle));
-        handles.set(env.path, handle);
+        if (controllerScopes.has(env.path)) continue;
+        const controllerScope = yield* Scope.fork(scope);
+        yield* registerController(env).pipe(Scope.provide(controllerScope));
+        controllerScopes.set(env.path, controllerScope);
       }
     });
     yield* refresh();

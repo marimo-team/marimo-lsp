@@ -15,17 +15,19 @@ const { PythonExtension } = require("@vscode/python-extension");
 const { createTestContext } = require("./helpers.cjs");
 
 /**
+ * Runs one cell and waits for its own or a dependent cell's next execution summary.
+ *
  * @param {vscode.NotebookCell} cell
- * @param {vscode.NotebookCell} observed Cell whose completion to await.
+ * @param {vscode.NotebookCell} observedCell Cell whose completion to await.
  */
-async function run(cell, observed = cell) {
-  const previous = observed.executionSummary?.timing?.endTime;
+async function runCell(cell, observedCell = cell) {
+  const previous = observedCell.executionSummary?.timing?.endTime;
   using listeners = new DisposableStack();
   const ended = new Promise((resolve) => {
     const sub = vscode.workspace.onDidChangeNotebookDocument((e) => {
       const change = e.cellChanges.find(
         (change) =>
-          change.cell === observed &&
+          change.cell === observedCell &&
           change.executionSummary?.success !== undefined &&
           change.executionSummary.timing?.endTime !== previous,
       );
@@ -40,7 +42,11 @@ async function run(cell, observed = cell) {
   return await ended;
 }
 
-/** @param {vscode.NotebookCell} cell */
+/**
+ * Reads all output items as text for assertions.
+ *
+ * @param {vscode.NotebookCell} cell
+ */
 function outputText(cell) {
   return cell.outputs
     .flatMap((o) => o.items)
@@ -49,10 +55,12 @@ function outputText(cell) {
 }
 
 /**
+ * Selects the controller for the repository interpreter or another discovered environment.
+ *
  * @param {vscode.NotebookDocument} notebook
- * @param {"repository" | "other"} which
+ * @param {"repository" | "other"} environmentChoice
  */
-async function selectKernel(notebook, which = "repository") {
+async function selectKernel(notebook, environmentChoice = "repository") {
   const editor = await vscode.window.showNotebookDocument(notebook);
   const python = await PythonExtension.api();
   await python.environments.refreshEnvironments();
@@ -62,13 +70,15 @@ async function selectKernel(notebook, which = "repository") {
     process.platform === "win32" ? "Scripts/python.exe" : "bin/python",
   );
   const env = python.environments.known.find((env) => {
-    const repository =
+    const isRepositoryEnvironment =
       env.executable.uri?.fsPath === executable || env.path === executable;
-    return which === "repository" ? repository : !repository;
+    return environmentChoice === "repository"
+      ? isRepositoryEnvironment
+      : !isRepositoryEnvironment;
   });
   assert.ok(
     env,
-    `Python discovery did not find the ${which} environment among ${python.environments.known.map((env) => env.path).join(", ")}`,
+    `Python discovery did not find the ${environmentChoice} environment among ${python.environments.known.map((env) => env.path).join(", ")}`,
   );
   const selected = await vscode.commands.executeCommand(
     "notebook.selectKernel",
@@ -81,7 +91,11 @@ async function selectKernel(notebook, which = "repository") {
   assert.ok(selected, `selected the controller for ${env.path}`);
 }
 
-/** @param {() => boolean} check */
+/**
+ * Polls until the condition holds or the test times out.
+ *
+ * @param {() => boolean} check
+ */
 async function waitUntil(check) {
   for await (const _ of ticks(25, undefined, {
     signal: AbortSignal.timeout(30_000),
@@ -117,7 +131,7 @@ suite("host notebook controller", () => {
     });
     assert.notEqual(first.viewColumn, second.viewColumn);
     assert.equal(first.notebook, second.notebook);
-    assert.equal(await run(second.notebook.cellAt(0)), true);
+    assert.equal(await runCell(second.notebook.cellAt(0)), true);
     const pid = outputText(first.notebook.cellAt(0)).trim();
     assert.match(pid, /^\d+$/);
     assert.equal(outputText(second.notebook.cellAt(0)).trim(), pid);
@@ -128,11 +142,11 @@ suite("host notebook controller", () => {
     await vscode.window.showNotebookDocument(doc, {
       viewColumn: second.viewColumn,
     });
-    assert.equal(await run(second.notebook.cellAt(0)), true);
+    assert.equal(await runCell(second.notebook.cellAt(0)), true);
     assert.equal(outputText(second.notebook.cellAt(0)).trim(), pid);
   });
 
-  test("paints a reactive dependent when only its upstream cell is requested", async function () {
+  test("displays a dependent cell's output when only its upstream cell is run", async function () {
     this.timeout(90_000);
     await using ctx = createTestContext();
     const uri = await ctx.writeTempFile();
@@ -161,7 +175,7 @@ suite("host notebook controller", () => {
     const notebook = await vscode.workspace.openNotebookDocument(uri);
     await selectKernel(notebook);
     const [upstream, dependent] = notebook.getCells();
-    assert.equal(await run(dependent), true, outputText(dependent));
+    assert.equal(await runCell(dependent), true, outputText(dependent));
     assert.match(outputText(dependent), /4/);
 
     const edit = new vscode.WorkspaceEdit();
@@ -171,7 +185,11 @@ suite("host notebook controller", () => {
       "x = 10",
     );
     assert.ok(await vscode.workspace.applyEdit(edit));
-    assert.equal(await run(upstream, dependent), true, outputText(dependent));
+    assert.equal(
+      await runCell(upstream, dependent),
+      true,
+      outputText(dependent),
+    );
     assert.match(outputText(dependent), /20/);
     assert.equal(upstream.outputs.length, 0);
   });
@@ -220,8 +238,7 @@ suite("host notebook controller", () => {
     }
     // The dependent touches the file after the blocked cell has finished in A.
     await waitUntil(() => existsSync(path.join(directory, "done")));
-    // Observe B for a bounded interval: completion should only become visible
-    // when A is selected again.
+    // Give the new controller time to process the completion from the original kernel.
     await delay(1000);
     assert.doesNotMatch(outputText(cell), /finished in A/);
     assert.notEqual(cell.executionSummary?.success, true);
@@ -246,12 +263,12 @@ suite("host notebook controller", () => {
     const notebook = await vscode.workspace.openNotebookDocument(uri);
     const [before, after] = notebook.getCells();
     await selectKernel(notebook);
-    assert.equal(await run(before), true);
+    assert.equal(await runCell(before), true);
     const pid = outputText(before).trim();
     assert.match(pid, /^\d+$/);
     await selectKernel(notebook, "other");
     await selectKernel(notebook);
-    assert.equal(await run(after), true);
+    assert.equal(await runCell(after), true);
     assert.equal(outputText(after).trim(), pid);
   });
 
@@ -291,7 +308,11 @@ suite("host notebook controller", () => {
     insert.set(uri, [vscode.NotebookEdit.insertCells(2, [preview])]);
     assert.ok(await vscode.workspace.applyEdit(insert));
 
-    /** @param {string} code */
+    /**
+     * Replaces the existing cell's source in the editor.
+     *
+     * @param {string} code
+     */
     async function edit(code) {
       const change = new vscode.WorkspaceEdit();
       change.replace(
@@ -306,16 +327,16 @@ suite("host notebook controller", () => {
       assert.equal(notebook.cellAt(1), cell);
     }
     await edit("print('stdout marker')\nmath.sqrt(81)");
-    assert.equal(await run(cell), true, outputText(cell));
+    assert.equal(await runCell(cell), true, outputText(cell));
     assert.match(outputText(cell), /stdout marker[\s\S]*9/);
     assert.equal(
       Buffer.from(notebook.cellAt(2).outputs[0].items[0].data).toString(),
       "stored preview",
     );
     // The same source can run again without another edit.
-    assert.equal(await run(cell), true);
+    assert.equal(await runCell(cell), true);
     await edit("raise ValueError('error marker')");
-    assert.equal(await run(cell), false, outputText(cell));
+    assert.equal(await runCell(cell), false, outputText(cell));
     const errors = cell.outputs.filter((output) =>
       output.items.some((item) =>
         Buffer.from(item.data).toString().includes("error marker"),
@@ -327,7 +348,7 @@ suite("host notebook controller", () => {
       `Expected one traceback, saw ${cell.outputs.flatMap((o) => o.items.map((i) => i.mime)).join(", ")}`,
     );
     await edit("answer = 42");
-    assert.equal(await run(cell), true, outputText(cell));
+    assert.equal(await runCell(cell), true, outputText(cell));
     assert.equal(cell.outputs.length, 0);
     assert.equal(await fs.readFile(uri.fsPath, "utf8"), source);
   });
@@ -357,7 +378,7 @@ suite("host notebook controller", () => {
     const notebook = await vscode.workspace.openNotebookDocument(uri);
     await selectKernel(notebook);
     const [old, survivor] = notebook.getCells();
-    assert.equal(await run(old), true);
+    assert.equal(await runCell(old), true);
     assert.match(outputText(old), /old result/);
 
     const replacement = new vscode.NotebookCellData(
@@ -372,7 +393,7 @@ suite("host notebook controller", () => {
       ]),
     ]);
     assert.ok(await vscode.workspace.applyEdit(edit));
-    assert.equal(await run(survivor), true);
+    assert.equal(await runCell(survivor), true);
     assert.equal(notebook.cellAt(0).outputs.length, 0);
     assert.equal(notebook.cellAt(0).executionSummary?.success, undefined);
   });
@@ -381,7 +402,11 @@ suite("host notebook controller", () => {
     this.timeout(90_000);
     await using ctx = createTestContext();
     const uri = await ctx.writeTempFile();
-    /** @param {string[]} bodies */
+    /**
+     * Builds a marimo file with one cell per body.
+     *
+     * @param {string[]} bodies
+     */
     function source(bodies) {
       return [
         "import marimo",
@@ -406,9 +431,9 @@ suite("host notebook controller", () => {
       ],
       { cwd: path.resolve(__dirname, "../../..") },
     );
-    const nb = await vscode.workspace.openNotebookDocument(uri);
-    await selectKernel(nb);
-    const first = nb.cellAt(0);
+    const notebook = await vscode.workspace.openNotebookDocument(uri);
+    await selectKernel(notebook);
+    const first = notebook.cellAt(0);
     const edit = new vscode.WorkspaceEdit();
     edit.replace(
       first.document.uri,
@@ -419,16 +444,17 @@ suite("host notebook controller", () => {
       "print(303)",
     );
     assert.ok(await vscode.workspace.applyEdit(edit));
-    assert.equal(await run(nb.cellAt(1)), true);
+    assert.equal(await runCell(notebook.cellAt(1)), true);
     assert.equal(first.outputs.length, 0);
-    assert.equal(await run(first), true);
+    assert.equal(await runCell(first), true);
     assert.match(outputText(first), /303/);
-    assert.ok(await nb.save());
+    assert.ok(await notebook.save());
 
     using listeners = new DisposableStack();
     const reloaded = new Promise((resolve) => {
       const sub = vscode.workspace.onDidChangeNotebookDocument((event) => {
-        if (event.notebook === nb && nb.cellCount === 3) resolve(undefined);
+        if (event.notebook === notebook && notebook.cellCount === 3)
+          resolve(undefined);
       });
       listeners.defer(() => sub.dispose());
     });
@@ -437,9 +463,9 @@ suite("host notebook controller", () => {
       source(["print(404)", "print(303)", "print(202)"]),
     );
     await reloaded;
-    assert.equal(await run(nb.cellAt(0)), true);
-    assert.match(outputText(nb.cellAt(0)), /404/);
-    assert.match(outputText(nb.cellAt(1)), /303/);
-    assert.match(outputText(nb.cellAt(2)), /202/);
+    assert.equal(await runCell(notebook.cellAt(0)), true);
+    assert.match(outputText(notebook.cellAt(0)), /404/);
+    assert.match(outputText(notebook.cellAt(1)), /303/);
+    assert.match(outputText(notebook.cellAt(2)), /202/);
   });
 });

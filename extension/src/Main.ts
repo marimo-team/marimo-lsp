@@ -43,8 +43,9 @@ const commands = Layer.effectDiscard(
 /**
  * Creates VS Code's activation and deactivation callbacks for the supplied services.
  *
- * Activation waits for registration to finish. Deactivation releases the
- * runtime and the resources its layers acquired.
+ * Activation registers commands, the notebook serializer, and controllers for
+ * known Python environments. Deactivation closes the runtime and releases
+ * those registrations and open notebook sessions.
  */
 export function makeExtension(
   services: Layer.Layer<

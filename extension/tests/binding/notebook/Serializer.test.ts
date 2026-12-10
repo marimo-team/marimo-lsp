@@ -1,4 +1,3 @@
-/** Check the VS Code save boundary for newly inserted cells and transient outputs. */
 import * as Vitest from "@effect/vitest";
 import { Effect, Layer } from "effect";
 

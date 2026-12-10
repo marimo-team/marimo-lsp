@@ -1,7 +1,11 @@
 /**
- * Opens marimo source as mo-python cells. Cell metadata carries each cell's
- * ID, name, and config. Notebook metadata carries the app config and header.
- * VS Code treats outputs as transient when it saves the document.
+ * Converts between marimo Python source and VS Code notebook cells.
+ *
+ * @module
+ *
+ * Cell metadata carries the marimo ID, name, and configuration. Document
+ * metadata carries the app configuration and file header. Outputs and the
+ * load ID exist only in the editor.
  */
 import { Effect, Layer, Schema } from "effect";
 import type * as vscode from "vscode";
@@ -12,6 +16,7 @@ import * as MarimoLibrary from "../../wasm/MarimoLibrary.ts";
 
 const decodeNotebook = Schema.decodeUnknownEffect(MarimoLibrary.Notebook);
 
+/** Registers the marimo notebook serializer for the lifetime of the scope. */
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const code = yield* VsCode.Service;
@@ -27,7 +32,7 @@ export const layer = Layer.effectDiscard(
       const { cells, ...metadata } = yield* client.Decode(
         decoder.decode(content),
       );
-      // One load can replace the cell objects of an already-open document.
+      // A shared load ID lets the notebook recognize cells replaced by a file reload.
       const marimoLoadId = ++loadId;
       const data = new code.NotebookData(
         cells.map(({ code: source, ...cellMetadata }) => {

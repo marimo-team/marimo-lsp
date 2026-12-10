@@ -330,10 +330,10 @@ it.live(
       Fake.Uri.file(path),
       new Fake.NotebookData([cell("1"), cell("2")]),
     );
-    const host = yield* OpenNotebooks.Service;
+    const notebooks = yield* OpenNotebooks.Service;
     const [first, second] = document.getCells();
     const completed = (cell: typeof first, runtime: string) =>
-      host.observe(document).pipe(
+      notebooks.observe(document).pipe(
         Stream.filter((state) => {
           const results = HashMap.get(
             state.results,
@@ -351,10 +351,13 @@ it.live(
         Stream.runHead,
         Effect.flatMap(Effect.fromOption),
       );
-    const old = yield* host.run([first], { ...target, controllerId: "A" });
-    if (!old) throw new Error("Expected a run receipt");
-    const before = yield* completed(first, old.runtime_id);
-    const replacement = yield* host.run([second], {
+    const firstRun = yield* notebooks.run([first], {
+      ...target,
+      controllerId: "A",
+    });
+    if (!firstRun) throw new Error("Expected a run receipt");
+    const before = yield* completed(first, firstRun.runtime_id);
+    const replacement = yield* notebooks.run([second], {
       controllerId: "B",
       pythonExecutable: [
         NodePath.dirname(pythonExecutable),
@@ -366,7 +369,7 @@ it.live(
     const after = yield* completed(second, replacement.runtime_id);
     expect(after.id).toBe(before.id);
     expect(replacement.notebook_id).toBe(after.id);
-    expect(replacement.runtime_id).not.toBe(old.runtime_id);
+    expect(replacement.runtime_id).not.toBe(firstRun.runtime_id);
     expect(HashMap.getUnsafe(after.results, before.cells[0].id)[0]).toBe(
       HashMap.getUnsafe(before.results, before.cells[0].id)[0],
     );
@@ -375,15 +378,15 @@ it.live(
         ({ id }) => HashMap.getUnsafe(after.results, id)[0].controllerId,
       ),
     ).toEqual(["A", "B"]);
-    expect((yield* Effect.result(host.cancel(document, old)))._tag).toBe(
-      "Failure",
-    );
+    expect(
+      (yield* Effect.result(notebooks.cancel(document, firstRun)))._tag,
+    ).toBe("Failure");
   }),
   30_000,
 );
 
 it.live(
-  "interrupts a running cell and switches an existing subscription to a replacement child",
+  "interrupts a running cell and delivers results from the replacement kernel to the same subscriber",
   Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped();
@@ -620,7 +623,7 @@ EffectTest.make(layer).live(
     const execute =
       Promise.withResolvers<(code: string) => Promise<Response>>();
     const edits: unknown[] = [];
-    const observe: typeof fetch = (input, init) => {
+    const interceptRequest: typeof fetch = (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input);
       if (url.pathname.endsWith("/edits")) edits.push(init?.body);
       if (url.pathname.endsWith("/runtime/runs")) {
@@ -709,7 +712,7 @@ EffectTest.make(layer).live(
       expect(yield* fs.readFileString(path)).toBe(source);
     }).pipe(
       Effect.provide(OpenNotebooks.layer.pipe(Layer.provide(editor))),
-      Effect.provideService(FetchHttpClient.Fetch, observe),
+      Effect.provideService(FetchHttpClient.Fetch, interceptRequest),
     );
   }),
   30_000,

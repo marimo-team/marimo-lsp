@@ -47,7 +47,7 @@ export const CellIds = Context.Reference<{ readonly create: () => CellId }>(
 );
 
 const ExecutionRecords = Schema.Struct({
-  /** The VS Code controller that owns this execution and displays its output. */
+  /** The controller whose kernel reported the execution, even if the user later switches controllers. */
   controllerId: Schema.optional(Schema.String),
   execution: Schema.Option(S.Execution),
   output: Schema.Option(S.Output),
@@ -112,9 +112,9 @@ export const Model = Schema.Struct({
   /**
    * Completed results kept when the kernel exits or is replaced.
    *
-   * A cell keeps its previous result until it is deleted or a new execution
-   * finishes for it. A rerun skipped because another run superseded it leaves
-   * the previous result in place.
+   * The same entries appear in `results` alongside any queued or running
+   * execution from the new kernel. They expire when the cell is removed or
+   * a new execution completes, unless that execution was skipped as superseded.
    */
   retained: Results,
 });
@@ -135,7 +135,7 @@ function readCells(
   createId: () => CellId,
   document: vscode.NotebookDocument,
   previous: readonly CellSnapshot[] | undefined,
-  pending: Set<CellId>,
+  pendingCellIds: Set<CellId>,
   reload?: number,
 ) {
   const opening = previous === undefined;
@@ -150,12 +150,12 @@ function readCells(
       source.metadata === cell.metadata
     )
       return source;
-    // On open, reuse IDs from the file. Pasted cells can carry another cell's metadata.
+    // Reuse file IDs on open. A pasted cell can carry another cell's ID.
     const initial =
       opening && isCellId(cell.metadata.id) ? cell.metadata.id : undefined;
     const id =
       source?.id ??
-      (cell.metadata.id === "setup" || pending.delete(cell.metadata.id)
+      (cell.metadata.id === "setup" || pendingCellIds.delete(cell.metadata.id)
         ? S.CellId.make(cell.metadata.id)
         : initial && !assigned.has(initial)
           ? initial
@@ -176,15 +176,15 @@ function readCells(
     (source) =>
       !sources.has(source.cell) && source.metadata.marimoLoadId === reload,
   );
-  const identities = matchReload(removed, added);
+  const identities = matchReloadedCells(removed, added);
   return cells.map((source) => {
     const id = identities.get(source.cell);
     return id === undefined ? source : { ...source, id };
   });
 }
 
-/** A reload can replace editor handles while the host still has the same cells. */
-function matchReload(
+/** Maps replacement VS Code cells to their previous IDs after the serializer reloads a file. */
+function matchReloadedCells(
   removed: readonly CellSnapshot[],
   added: readonly CellSnapshot[],
 ) {
@@ -205,8 +205,8 @@ function matchReload(
   return replacements;
 }
 
-/** Returns whether this execution can supply a cell's output after its kernel disconnects. */
-export function isRetainedResult({ execution }: CellResult) {
+/** Returns whether a completed result can be kept when its kernel exits. */
+export function canRetainResult({ execution }: CellResult) {
   const { state } = execution.value;
   return (
     state.status === "completed" &&
@@ -214,13 +214,12 @@ export function isRetainedResult({ execution }: CellResult) {
   );
 }
 
-/** Only completed results can outlive their Python environment. */
-function retained(results: Results) {
+function collectRetainedResults(results: Results) {
   let kept: Results = HashMap.empty();
   for (const [cell, entries] of results) {
-    const completed = entries.every(isRetainedResult)
+    const completed = entries.every(canRetainResult)
       ? entries
-      : entries.filter(isRetainedResult);
+      : entries.filter(canRetainResult);
     if (completed.length) kept = HashMap.set(kept, cell, completed);
   }
   return kept;
@@ -231,7 +230,7 @@ function executionCellId(group: ExecutionRecords) {
 }
 
 function releaseKernel(model: Model): Model {
-  const saved = retained(model.results);
+  const saved = collectRetainedResults(model.results);
   return { ...model, ...emptyKernelState, retained: saved, results: saved };
 }
 
@@ -260,7 +259,7 @@ function applyKernelEvent(
       .map((execution) => HashMap.getUnsafe(recordsByExecution, execution))
       .filter(hasExecution);
     const saved = HashMap.get(retained, id);
-    const keep = Option.isSome(saved) && !active.some(isRetainedResult);
+    const keep = Option.isSome(saved) && !active.some(canRetainResult);
     const entries = keep
       ? active.length
         ? [...saved.value, ...active]
@@ -419,13 +418,13 @@ const makeNotebookState = Effect.fnUntraced(function* (
 ) {
   const { create } = yield* CellIds;
   const code = yield* VsCode.Service;
-  const pending = new Set<CellId>();
+  const pendingCellIds = new Set<CellId>();
   const state = yield* SubscriptionRef.make(
     Model.make({
       ...emptyKernelState,
       retained: emptyKernelState.results,
       id: notebookId,
-      cells: readCells(create, document, undefined, pending),
+      cells: readCells(create, document, undefined, pendingCellIds),
       metadata: document.metadata,
     }),
   );
@@ -449,7 +448,13 @@ const makeNotebookState = Effect.fnUntraced(function* (
       return model;
     editorVersion = document.version;
     loadId = nextLoad;
-    const cells = readCells(create, document, model.cells, pending, reload);
+    const cells = readCells(
+      create,
+      document,
+      model.cells,
+      pendingCellIds,
+      reload,
+    );
     const ids = new Set(cells.map((cell) => cell.id));
     const removed = model.cells
       .filter((cell) => !ids.has(cell.id))
@@ -462,12 +467,12 @@ const makeNotebookState = Effect.fnUntraced(function* (
       retained: HashMap.removeMany(model.retained, removed),
     };
   });
-  const receiveCodeModeChange = Effect.fnUntraced(
+  const insertKernelCells = Effect.fnUntraced(
     function* ({ order, created }: Kernel.CodeModeChange) {
       yield* refreshFromEditor;
       const existing = SubscriptionRef.getUnsafe(state).cells;
       const positions = new Map(existing.map((source, i) => [source.id, i]));
-      // Insert before the next surviving anchor. Adjacent additions share one edit.
+      // Walk backward so each new cell is inserted before the next cell still in the editor.
       let index = existing.length;
       const groups = new Map<number, vscode.NotebookCellData[]>();
       const added = new Set<CellId>();
@@ -498,7 +503,8 @@ const makeNotebookState = Effect.fnUntraced(function* (
           code.NotebookEdit.insertCells(index, cells.reverse()),
         ),
       );
-      for (const id of added) pending.add(id);
+      // Accept these kernel IDs when VS Code reports the insertion, even during applyEdit.
+      for (const id of added) pendingCellIds.add(id);
       yield* code.workspace.applyEdit(edit).pipe(
         Effect.flatMap((applied) =>
           applied
@@ -509,7 +515,7 @@ const makeNotebookState = Effect.fnUntraced(function* (
         ),
         Effect.ensuring(
           Effect.sync(() => {
-            for (const id of added) pending.delete(id);
+            for (const id of added) pendingCellIds.delete(id);
           }),
         ),
       );
@@ -563,7 +569,7 @@ const makeNotebookState = Effect.fnUntraced(function* (
     prepareRun,
     releaseKernel: commit(releaseKernel),
     receiveKernelEvents,
-    receiveCodeModeChange,
+    insertKernelCells,
   };
 });
 
@@ -612,7 +618,7 @@ export const make = Effect.fnUntraced(function* (
     yield* state.releaseKernel;
     yield* Scope.close(connection.scope, Exit.void);
   });
-  const initialize = Effect.fnUntraced(function* (
+  const openConnection = Effect.fnUntraced(function* (
     child: Scope.Closeable,
     target: RunTarget,
   ) {
@@ -640,7 +646,7 @@ export const make = Effect.fnUntraced(function* (
     );
     yield* kernel.codeModeChanges.pipe(
       Stream.runForEach((change) =>
-        lock.withPermit(state.receiveCodeModeChange(change)),
+        lock.withPermit(state.insertKernelCells(change)),
       ),
       Effect.forkIn(child),
     );
@@ -655,7 +661,7 @@ export const make = Effect.fnUntraced(function* (
     )
       return current.kernel;
     const child = yield* Scope.fork(scope);
-    return yield* initialize(child, target).pipe(
+    return yield* openConnection(child, target).pipe(
       Effect.onError((cause) =>
         current?.scope === child
           ? disconnect(current)
