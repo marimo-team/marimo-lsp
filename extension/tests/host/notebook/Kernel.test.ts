@@ -70,10 +70,11 @@ it.live(
       });
     };
 
+    const notebookId = Schemas.NotebookId.make("file:///notebooks/revision.py");
     const opening = yield* Kernel.make({
       notebookPath,
       pythonExecutable,
-      notebookId: Schemas.NotebookId.make("editor"),
+      notebookId,
     }).pipe(
       Effect.provideService(FetchHttpClient.Fetch, observe),
       Effect.forkScoped,
@@ -91,7 +92,29 @@ it.live(
     expect(submitted).toBe(false);
     yield* Deferred.succeed(releaseDocument, undefined);
     const run = yield* Fiber.join(running);
-    expect(run.notebook_id).toBe("editor");
+    expect(run.notebook_id).toBe(notebookId);
+    const events = yield* kernel.events.pipe(
+      Stream.flattenIterable,
+      Stream.takeUntil(
+        (event) => event._tag === "Run" && event.run.id === run.id,
+      ),
+      Stream.runCollect,
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        _tag: "Runtime",
+        runtime: expect.objectContaining({
+          notebook_id: notebookId,
+          id: run.runtime_id,
+        }),
+      }),
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        _tag: "Run",
+        run: expect.objectContaining({ notebook_id: notebookId, id: run.id }),
+      }),
+    );
     expect(submitted).toBe(true);
   }, Effect.scoped),
   30_000,
