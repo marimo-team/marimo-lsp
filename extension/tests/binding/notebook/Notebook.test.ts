@@ -1,14 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import * as S from "@marimo-team/host-protocol/Schemas";
-import {
-  Deferred,
-  Effect,
-  HashMap,
-  Option,
-  Queue,
-  Schema,
-  Stream,
-} from "effect";
+import { Effect, HashMap, Option, Queue, Schema, Stream } from "effect";
 import { vi } from "vitest";
 
 import * as Notebook from "../../../src/binding/notebook/Notebook.ts";
@@ -51,31 +43,8 @@ it.effect("preserves decoded IDs and mints once for each inserted cell", () =>
   }).pipe(Effect.provide([Fake.layer, hostLayer])),
 );
 
-// Finish each delivery after the notebook has processed the stream element.
-const input = <A>() =>
-  Effect.gen(function* () {
-    const queue = yield* Queue.unbounded<{
-      value: A;
-      handled: Deferred.Deferred<void>;
-    }>();
-    const stream = Stream.fromQueue(queue).pipe(
-      Stream.flatMap(({ value, handled }) =>
-        Stream.concat(
-          Stream.succeed(value),
-          Stream.fromEffectDrain(Deferred.succeed(handled, undefined)),
-        ),
-      ),
-    );
-    const send = Effect.fnUntraced(function* (value: A) {
-      const handled = yield* Deferred.make<void>();
-      yield* Queue.offer(queue, { value, handled });
-      yield* Deferred.await(handled);
-    });
-    return { stream, send };
-  });
-
 const start = Effect.fnUntraced(function* (doc: Fake.NotebookDocument) {
-  const records = yield* input<readonly Kernel.Event[]>();
+  const records = yield* Queue.unbounded<readonly Kernel.Event[]>();
   using makeKernel = vi.spyOn(Kernel, "make");
   makeKernel.mockImplementationOnce(({ notebookId }) => {
     const run = Effect.succeed(
@@ -94,17 +63,16 @@ const start = Effect.fnUntraced(function* (doc: Fake.NotebookDocument) {
       interrupt: Effect.void,
       restart: Effect.void,
       stop: Effect.void,
-      events: records.stream,
+      events: Stream.fromQueue(records),
       codeModeChanges: Stream.empty,
     });
   });
   const notebook = yield* Notebook.make(doc);
   yield* notebook.run(doc.getCells(), { pythonExecutable: "python" });
-  const current = notebook.changes.pipe(
-    Stream.runHead,
-    Effect.flatMap(Effect.fromOption),
-  );
-  return { current, records };
+  const states = yield* Stream.toQueue(notebook.changes, {
+    capacity: "unbounded",
+  });
+  return { states, records };
 });
 
 it.effect(
@@ -113,8 +81,8 @@ it.effect(
     Effect.gen(function* () {
       const doc = document();
       doc.insertCells(0, [new Fake.NotebookCellData(2, "1", "python")]);
-      const notebook = yield* start(doc);
-      const id = (yield* notebook.current).cells[0].id;
+      const { states, records } = yield* start(doc);
+      const id = (yield* Queue.take(states)).cells[0].id;
       const execution = S.Execution.make({
         id: S.ExecutionId.make("e"),
         cell_id: id,
@@ -137,8 +105,8 @@ it.effect(
         media: { mimetype: "text/plain", data: "1" },
       });
       const receive = Effect.fnUntraced(function* (event: Kernel.Event) {
-        yield* notebook.records.send([event]);
-        const state = yield* notebook.current;
+        yield* Queue.offer(records, [event]);
+        const state = yield* Queue.take(states);
         expect(Schema.is(Notebook.Model)(state)).toBe(true);
         return state;
       });

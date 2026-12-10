@@ -370,29 +370,26 @@ it.live(
     ) {
       const receipt = yield* host.run(doc.getCells(), target);
       if (!receipt) throw new Error("Expected a notebook run");
-      const state = yield* host.observe(doc).pipe(
-        Stream.filter((model) =>
-          cellResults(model).some(
-            ({ cell, results }) =>
-              cell === doc.cellAt(1) &&
-              results.some(
-                ({ execution, output }) =>
-                  execution.value.run_id === receipt.id &&
-                  execution.value.state.status === "completed" &&
-                  Option.isSome(output),
-              ),
-          ),
-        ),
+      const output = yield* host.observe(doc).pipe(
+        Stream.filterMap((state) => {
+          const results = HashMap.get(state.results, state.cells[1].id);
+          for (const { execution, output } of Option.getOrElse(
+            results,
+            () => [],
+          )) {
+            if (
+              execution.value.run_id === receipt.id &&
+              execution.value.state.status === "completed" &&
+              Option.isSome(output)
+            )
+              return Result.succeed(output.value.media?.data);
+          }
+          return Result.failVoid;
+        }),
         Stream.runHead,
         Effect.flatMap(Effect.fromOption),
       );
-      const result = HashMap.getUnsafe(state.results, state.cells[1].id).find(
-        ({ execution }) => execution.value.run_id === receipt.id,
-      );
-      return {
-        runtime: receipt.runtime_id,
-        output: result && Option.getOrThrow(result.output).media?.data,
-      };
+      return { runtime: receipt.runtime_id, output };
     });
     yield* firstEditor.openNotebook(first);
     const a = yield* run(firstWindow, first);

@@ -9,7 +9,6 @@
 import * as S from "@marimo-team/host-protocol/Schemas";
 import {
   Context,
-  Data,
   Deferred,
   Exit,
   Scope,
@@ -43,10 +42,6 @@ export const CellIds = Context.Reference<{ readonly create: () => CellId }>(
     }),
   },
 );
-
-class DocumentError extends Data.TaggedError("Notebook.DocumentError")<{
-  readonly message: string;
-}> {}
 
 const Items = Schema.Struct({
   execution: Schema.Option(S.Execution),
@@ -90,42 +85,6 @@ export const Model = Schema.Struct({
   results: Results,
 });
 export type Model = typeof Model.Type;
-
-type EditorDocument = Pick<Model, "cells" | "metadata">;
-type Message = Data.TaggedEnum<{
-  ChangedEditorDocument: EditorDocument;
-  ReleasedKernel: {};
-  ReceivedKernelRuntime: { runtime: typeof S.Runtime.Type };
-  ReceivedKernelRuntimeRemoved: { id: typeof S.RuntimeId.Type };
-  ReceivedKernelRun: { run: typeof S.Run.Type };
-  ReceivedKernelRunRemoved: { id: typeof S.RunId.Type };
-  ReceivedKernelExecution: { execution: typeof S.Execution.Type };
-  ReceivedKernelExecutionRemoved: { id: typeof S.ExecutionId.Type };
-  ReceivedKernelOutput: { output: typeof S.Output.Type };
-  ReceivedKernelConsole: { console: typeof S.Console.Type };
-  ReceivedKernelConsoleRemoved: { id: typeof S.ItemId.Type };
-  ReceivedKernelStreamReset: {};
-  ReceivedKernelExit: {};
-}>;
-const Message = Data.taggedEnum<Message>();
-
-const messageFromKernel = Kernel.Event.$match({
-  Runtime: Message.ReceivedKernelRuntime,
-  RuntimeRemoved: Message.ReceivedKernelRuntimeRemoved,
-  Run: Message.ReceivedKernelRun,
-  RunRemoved: Message.ReceivedKernelRunRemoved,
-  Execution: Message.ReceivedKernelExecution,
-  ExecutionRemoved: Message.ReceivedKernelExecutionRemoved,
-  Output: Message.ReceivedKernelOutput,
-  Console: Message.ReceivedKernelConsole,
-  ConsoleRemoved: Message.ReceivedKernelConsoleRemoved,
-  Reset: () => Message.ReceivedKernelStreamReset(),
-  Exited: () => Message.ReceivedKernelExit(),
-});
-
-interface Update {
-  readonly model: Model;
-}
 
 const empty: Omit<Model, "id" | "cells" | "metadata"> = {
   runtime: Option.none(),
@@ -176,8 +135,11 @@ function executionCell(group: Items) {
   return Option.flatMapNullishOr(group.execution, ({ cell_id }) => cell_id);
 }
 
-/** Decide the next model and the work to issue after it is committed. */
-function update(model: Model, message: Message): Update {
+function clearKernel(model: Model): Model {
+  return { ...model, ...empty };
+}
+
+function applyKernelEvent(model: Model, event: Kernel.Event): Model {
   const itemsFor = (id: ExecutionId): Items =>
     Option.getOrElse(HashMap.get(model.items, id), () => ({
       execution: Option.none(),
@@ -194,10 +156,12 @@ function update(model: Model, message: Message): Update {
     const { results } = model;
     if (Option.isNone(cell)) return { results };
     const id = cell.value;
-    const active = Option.getOrElse(HashMap.get(executionsByCell, id), () => [])
+    const entries = Option.getOrElse(
+      HashMap.get(executionsByCell, id),
+      () => [],
+    )
       .map((execution) => HashMap.getUnsafe(items, execution))
       .filter(hasExecution);
-    const entries = active;
     return {
       results: entries.length
         ? HashMap.set(results, id, entries)
@@ -205,46 +169,26 @@ function update(model: Model, message: Message): Update {
     };
   }
 
-  const releaseKernel = () => ({ ...model, ...empty });
-  const changedDocument = ({ cells, metadata }: EditorDocument) => {
-    if (model.cells === cells && model.metadata === metadata) return model;
-    const ids = new Set(cells.map((cell) => cell.id));
-    const removed = model.cells
-      .filter((cell) => !ids.has(cell.id))
-      .map((cell) => cell.id);
-    return {
-      ...model,
-      cells,
-      metadata,
-      results: HashMap.removeMany(model.results, removed),
-    };
-  };
-
-  const next = Message.$match(message, {
-    ChangedEditorDocument: changedDocument,
-    ReleasedKernel: releaseKernel,
-    ReceivedKernelExit: releaseKernel,
-    ReceivedKernelStreamReset: () => ({
-      ...model,
-      ...empty,
-    }),
-    ReceivedKernelRuntime: ({ runtime }) => ({
+  return Kernel.Event.$match(event, {
+    Exited: () => clearKernel(model),
+    Reset: () => clearKernel(model),
+    Runtime: ({ runtime }) => ({
       ...model,
       runtime: Option.some(runtime),
     }),
-    ReceivedKernelRuntimeRemoved: ({ id }) =>
+    RuntimeRemoved: ({ id }) =>
       Option.exists(model.runtime, (runtime) => runtime.id === id)
         ? { ...model, runtime: Option.none<typeof S.Runtime.Type>() }
         : model,
-    ReceivedKernelRun: ({ run }) => ({
+    Run: ({ run }) => ({
       ...model,
       runs: HashMap.set(model.runs, run.id, run),
     }),
-    ReceivedKernelRunRemoved: ({ id }) => ({
+    RunRemoved: ({ id }) => ({
       ...model,
       runs: HashMap.remove(model.runs, id),
     }),
-    ReceivedKernelExecution: ({ execution }) => {
+    Execution: ({ execution }) => {
       const { cell_id, id } = execution;
       const group = itemsFor(id);
       const items = HashMap.set(model.items, id, {
@@ -272,7 +216,7 @@ function update(model: Model, message: Message): Update {
         ),
       };
     },
-    ReceivedKernelExecutionRemoved: ({ id }) => {
+    ExecutionRemoved: ({ id }) => {
       const previous = HashMap.get(model.items, id);
       if (Option.isNone(previous)) return model;
       const group = previous.value;
@@ -299,7 +243,7 @@ function update(model: Model, message: Message): Update {
         ...resultsForCell(cell, items, executionsByCell),
       };
     },
-    ReceivedKernelOutput: ({ output }) => {
+    Output: ({ output }) => {
       const group = itemsFor(output.execution_id);
       const items = HashMap.set(model.items, output.execution_id, {
         ...group,
@@ -311,7 +255,7 @@ function update(model: Model, message: Message): Update {
         ...resultsForCell(executionCell(group), items),
       };
     },
-    ReceivedKernelConsole: ({ console: entry }) => {
+    Console: ({ console: entry }) => {
       const group = itemsFor(entry.execution_id);
       const items = HashMap.set(model.items, entry.execution_id, {
         ...group,
@@ -328,7 +272,7 @@ function update(model: Model, message: Message): Update {
         ...resultsForCell(executionCell(group), items),
       };
     },
-    ReceivedKernelConsoleRemoved: ({ id }) => {
+    ConsoleRemoved: ({ id }) => {
       const owner = HashMap.get(model.consoleOwners, id);
       if (Option.isNone(owner)) return model;
       const group = itemsFor(owner.value);
@@ -344,7 +288,6 @@ function update(model: Model, message: Message): Update {
       };
     },
   });
-  return { model: next };
 }
 
 /** Bind one editor document to its kernel records and publish confirmed model changes. */
@@ -362,37 +305,33 @@ const bind = Effect.fnUntraced(function* (
     }),
   );
 
-  function commit(transition: (model: Model) => Update | undefined) {
-    return SubscriptionRef.modifySome(state, (model) => {
+  function commit(transition: (model: Model) => Model) {
+    return SubscriptionRef.updateSome(state, (model) => {
       const next = transition(model);
-      return [
-        undefined,
-        next && next.model !== model ? Option.some(next.model) : Option.none(),
-      ] as const;
+      return next === model ? Option.none() : Option.some(next);
     });
-  }
-  function dispatch(message: Message) {
-    return commit((model) => update(model, message));
   }
   let editorVersion = document.version;
-  const readDocument = commit((previous) => {
-    if (document.version === editorVersion) return undefined;
+  const readDocument = commit((model) => {
+    if (document.version === editorVersion) return model;
     editorVersion = document.version;
-    const cells = readCells(create, document, previous.cells);
-    return update(
-      previous,
-      Message.ChangedEditorDocument({ cells, metadata: document.metadata }),
-    );
+    const cells = readCells(create, document, model.cells);
+    const ids = new Set(cells.map((cell) => cell.id));
+    const removed = model.cells
+      .filter((cell) => !ids.has(cell.id))
+      .map((cell) => cell.id);
+    return {
+      ...model,
+      cells,
+      metadata: document.metadata,
+      results: HashMap.removeMany(model.results, removed),
+    };
   });
 
-  const releaseKernel = dispatch(Message.ReleasedKernel());
+  const releaseKernel = commit(clearKernel);
   // A replay becomes visible to subscribers as one confirmed model.
   const receiveKernelEvents = (batch: readonly Kernel.Event[]) =>
-    commit((model) => {
-      for (const event of batch)
-        model = update(model, messageFromKernel(event)).model;
-      return { model };
-    });
+    commit((model) => batch.reduce(applyKernelEvent, model));
   const prepareRun = Effect.fnUntraced(function* (
     cells: readonly vscode.NotebookCell[],
   ) {
@@ -403,7 +342,7 @@ const bind = Effect.fnUntraced(function* (
       const source = sources[cell.index];
       if (source?.cell !== cell)
         return yield* Effect.fail(
-          new DocumentError({
+          new Kernel.Error({
             message: "A requested cell is no longer in this notebook.",
           }),
         );
@@ -415,7 +354,7 @@ const bind = Effect.fnUntraced(function* (
         id,
         code: code.replaceAll("\r\n", "\n"),
       })),
-    );
+    ).pipe(Effect.mapError(Kernel.asError));
     return { cells: declaration, targets };
   });
   return {
@@ -500,15 +439,14 @@ export const make = Effect.fnUntraced(function* (
     );
     return kernel;
   });
-  const run = Effect.fnUntraced(
-    function* (cells: readonly vscode.NotebookCell[], target: Target) {
-      const kernel = yield* connect(target);
-      const declaration = yield* state.prepareRun(cells);
-      return yield* kernel.run(declaration.cells, declaration.targets);
-    },
-    Effect.mapError(Kernel.asError),
-    whileOpen,
-  );
+  const run = Effect.fnUntraced(function* (
+    cells: readonly vscode.NotebookCell[],
+    target: Target,
+  ) {
+    const kernel = yield* connect(target);
+    const declaration = yield* state.prepareRun(cells);
+    return yield* kernel.run(declaration.cells, declaration.targets);
+  }, whileOpen);
   const withKernel = Effect.fnUntraced(function* (
     f: (kernel: Kernel.Interface) => Effect.Effect<void, Kernel.Error>,
   ) {
