@@ -1,12 +1,12 @@
-/** Plan one atomic edit against the host's cells in document order. */
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
-import { Effect, Equal } from "effect";
-import { IdGenerator } from "effect/ai/IdGenerator";
+import { Equal, Schema } from "effect";
 
 type CellId = typeof Schemas.CellId.Type;
-type LocalCell = Omit<typeof Schemas.CellInput.Type, "id"> & {
-  readonly id: CellId | undefined;
-};
+export const LocalCell = Schema.Struct({
+  ...Schemas.CellInput.fields,
+  id: Schemas.CellId,
+});
+export type LocalCell = typeof LocalCell.Type;
 
 /** The host revision has an etag and normalized metadata for every cell. */
 type HostCell = Pick<
@@ -16,34 +16,34 @@ type HostCell = Pick<
   readonly code: string;
 };
 
-export const planCellEdit = Effect.fn("planCellEdit")(function* (
+/**
+ * Plans one atomic edit for the extension's private marimo host. VS Code owns
+ * the open notebook and supplies its cells in editor order (`incoming`).
+ * The host needs its own copy to run them. `previous` is the list of cells
+ * it last confirmed, in host order.
+ *
+ * Python can insert a cell just before a run, so a cell in `previous` may
+ * be missing from `incoming` even though the editor never deleted it.
+ * `declared` holds the ids of the editor's cells for this host. Only those
+ * cells can be deleted, including the blank cell the editor takes over at
+ * startup.
+ *
+ * Returns the changes to submit together, or an empty array if none are
+ * needed. A reorder uses `orderEtag` from the same revision as `previous`
+ * so the host can reject it if the order has since changed.
+ */
+export function planCellEdit(
   previous: readonly HostCell[],
   incoming: readonly LocalCell[],
   orderEtag: string,
+  declared: ReadonlySet<CellId>,
 ) {
-  const ids = yield* IdGenerator;
-  const known = new Set(incoming.map((cell) => cell.id));
-  const candidates = previous.filter(
-    (cell) => !known.has(cell.id) && cell.id !== "setup",
-  );
-  const unknown = incoming.filter((cell) => cell.id === undefined);
-  const matches = matchCells(
-    candidates.map((cell) => cell.code),
-    unknown.map((cell) => cell.code),
-  );
-
   const byId = new Map(previous.map((cell) => [cell.id, cell]));
   const changes: Array<typeof Schemas.Change.Type> = [];
   const created: CellId[] = [];
-  let nextMatch = 0;
   const order: CellId[] = [];
   for (const local of incoming) {
-    const match = local.id === undefined ? matches[nextMatch++] : undefined;
-    const id =
-      local.id ??
-      (match === undefined
-        ? Schemas.CellId.make(yield* ids.generateId())
-        : candidates[match].id);
+    const { id } = local;
     const cell = {
       id,
       code: local.code,
@@ -73,15 +73,29 @@ export const planCellEdit = Effect.fn("planCellEdit")(function* (
   const retained = new Set(order);
   const remaining: CellId[] = [];
   for (const { id, etag } of previous) {
-    if (retained.has(id)) remaining.push(id);
+    if (retained.has(id) || !declared.has(id)) remaining.push(id);
     else changes.push({ kind: "delete_cell", id, base_etag: etag });
   }
-  // Creates append and deletes close the gap. Request only the remaining moves.
-  if (!Equal.equals([...remaining, ...created], order)) {
-    changes.push({ kind: "set_order", order, base_etag: orderEtag });
+  // Keep runtime-created cells before their next surviving editor anchor.
+  // The editor may still be applying their insertion when it submits a run.
+  const before = new Map<CellId, CellId[]>();
+  let unanchored: CellId[] = [];
+  for (const { id } of previous) {
+    if (retained.has(id)) {
+      before.set(id, unanchored);
+      unanchored = [];
+    } else if (!declared.has(id)) unanchored.push(id);
   }
-  return { order, changes };
-});
+  const merged = [
+    ...order.flatMap((id) => [...(before.get(id) ?? []), id]),
+    ...unanchored,
+  ];
+  // Creates append and deletes close the gap. Request only the remaining moves.
+  if (!Equal.equals([...remaining, ...created], merged)) {
+    changes.push({ kind: "set_order", order: merged, base_etag: orderEtag });
+  }
+  return changes;
+}
 
 /**
  * Match incoming cells to previous cells by source so a reload keeps their IDs
