@@ -351,10 +351,11 @@ it.live(
         Stream.runHead,
         Effect.flatMap(Effect.fromOption),
       );
-    const old = yield* host.run([first], target);
+    const old = yield* host.run([first], { ...target, controllerId: "A" });
     if (!old) throw new Error("Expected a run receipt");
     const before = yield* completed(first, old.runtime_id);
     const replacement = yield* host.run([second], {
+      controllerId: "B",
       pythonExecutable: [
         NodePath.dirname(pythonExecutable),
         ".",
@@ -369,6 +370,11 @@ it.live(
     expect(HashMap.getUnsafe(after.results, before.cells[0].id)[0]).toBe(
       HashMap.getUnsafe(before.results, before.cells[0].id)[0],
     );
+    expect(
+      after.cells.map(
+        ({ id }) => HashMap.getUnsafe(after.results, id)[0].controllerId,
+      ),
+    ).toEqual(["A", "B"]);
     expect((yield* Effect.result(host.cancel(document, old)))._tag).toBe(
       "Failure",
     );

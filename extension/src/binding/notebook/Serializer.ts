@@ -6,9 +6,9 @@
 import { Effect, Layer, Schema } from "effect";
 import type * as vscode from "vscode";
 
-import { LanguageId, NOTEBOOK_TYPE } from "../constants.ts";
-import * as VsCode from "../platform/VsCode.ts";
-import * as MarimoLibrary from "../wasm/MarimoLibrary.ts";
+import { LanguageId, NOTEBOOK_TYPE } from "../../constants.ts";
+import * as VsCode from "../../platform/VsCode.ts";
+import * as MarimoLibrary from "../../wasm/MarimoLibrary.ts";
 
 const decodeNotebook = Schema.decodeUnknownEffect(MarimoLibrary.Notebook);
 

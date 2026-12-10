@@ -47,6 +47,8 @@ export const CellIds = Context.Reference<{ readonly create: () => CellId }>(
 );
 
 const ExecutionRecords = Schema.Struct({
+  /** The VS Code controller that owns this execution and displays its output. */
+  controllerId: Schema.optional(Schema.String),
   execution: Schema.Option(S.Execution),
   output: Schema.Option(S.Output),
   consoles: Schema.HashMap(S.ItemId, S.Console),
@@ -233,7 +235,11 @@ function releaseKernel(model: Model): Model {
   return { ...model, ...emptyKernelState, retained: saved, results: saved };
 }
 
-function applyKernelEvent(model: Model, event: Kernel.Event): Model {
+function applyKernelEvent(
+  model: Model,
+  event: Kernel.Event,
+  controllerId: string | undefined,
+): Model {
   const recordsForExecution = (id: ExecutionId): ExecutionRecords =>
     Option.getOrElse(HashMap.get(model.recordsByExecution, id), () => ({
       execution: Option.none(),
@@ -296,6 +302,7 @@ function applyKernelEvent(model: Model, event: Kernel.Event): Model {
       const group = recordsForExecution(id);
       const recordsByExecution = HashMap.set(model.recordsByExecution, id, {
         ...group,
+        controllerId,
         execution: Option.some(execution),
       });
       const executionsByCell =
@@ -513,8 +520,16 @@ const makeNotebookState = Effect.fnUntraced(function* (
   );
 
   // Publish the whole batch so a subscriber sees a complete replay.
-  const receiveKernelEvents = (batch: readonly Kernel.Event[]) =>
-    commit((model) => batch.reduce(applyKernelEvent, model));
+  const receiveKernelEvents = (
+    batch: readonly Kernel.Event[],
+    controllerId: string | undefined,
+  ) =>
+    commit((model) =>
+      batch.reduce(
+        (next, event) => applyKernelEvent(next, event, controllerId),
+        model,
+      ),
+    );
   // Sync the whole document so the kernel sees edits to dependencies outside the selection.
   const prepareRun = Effect.fnUntraced(function* (
     cells: readonly vscode.NotebookCell[],
@@ -619,7 +634,7 @@ export const make = Effect.fnUntraced(function* (
       Stream.runForEach((batch) => {
         if (current !== connection) return Effect.void;
         if (batch.some(Kernel.Event.$is("Exited"))) connection.exited = true;
-        return state.receiveKernelEvents(batch);
+        return state.receiveKernelEvents(batch, target.controllerId);
       }),
       Effect.forkIn(child),
     );
