@@ -26,14 +26,15 @@ import { SecureRandom } from "effect/crypto";
 import type * as vscode from "vscode";
 
 import { VscodeNotebookCellSchema } from "../../commands/Invocation.ts";
-import * as Launcher from "../../host/Launcher.ts";
 import * as Kernel from "../../host/notebook/Kernel.ts";
-import { LocalCell, matchExactCells } from "./planCellEdit.ts";
+import { LocalCell } from "./planCellEdit.ts";
 
 type CellId = typeof S.CellId.Type;
 type ExecutionId = typeof S.ExecutionId.Type;
 
-/** Mints an ID for a new editor cell that other windows can refer to. */
+const isCellId = Schema.is(S.CellId);
+
+/** Mints the protocol ID used by the editor and its kernel for a new cell. */
 export const CellIds = Context.Reference<{ readonly create: () => CellId }>(
   "@marimo/Notebook/CellIds",
   {
@@ -143,7 +144,7 @@ function readCells(
 ) {
   const sources = new Map(previous.map((source) => [source.cell, source]));
   const assigned = new Set<CellId>();
-  return document.getCells().map((cell, index) => {
+  return document.getCells().map((cell) => {
     const source = sources.get(cell);
     if (
       source &&
@@ -151,17 +152,14 @@ function readCells(
       source.metadata === cell.metadata
     )
       return source;
-    const initial = opening
-      ? typeof cell.metadata.id === "string"
-        ? cell.metadata.id
-        : `editor/${index}`
-      : undefined;
+    const initial =
+      opening && isCellId(cell.metadata.id) ? cell.metadata.id : undefined;
     const id =
       source?.id ??
       (cell.metadata.id === "setup"
         ? S.CellId.make("setup")
-        : initial && !assigned.has(S.CellId.make(initial))
-          ? S.CellId.make(initial)
+        : initial && !assigned.has(initial)
+          ? initial
           : createId());
     assigned.add(id);
     return {
@@ -395,28 +393,6 @@ const bind = Effect.fnUntraced(function* (
         model = update(model, messageFromKernel(event)).model;
       return { model };
     });
-  // The codec assigns IDs in file order. A saved reorder can give a late
-  // editor different IDs from the ones already used by the running host.
-  const rebind = (host: readonly LocalCell[]) =>
-    commit((model) => {
-      if (!host.length) return undefined;
-      const matches = matchExactCells(
-        host.map((c) => c.code),
-        model.cells.map((c) => c.code.replaceAll("\r\n", "\n")),
-      );
-      const exact = matches.map((index) =>
-        index === undefined ? undefined : host[index].id,
-      );
-      const reserved = new Set(exact);
-      const cells = model.cells.map((cell, i) => ({
-        ...cell,
-        id: exact[i] ?? (reserved.has(cell.id) ? create() : cell.id),
-      }));
-      return update(
-        model,
-        Message.ChangedEditorDocument({ cells, metadata: model.metadata }),
-      );
-    });
   const prepareRun = Effect.fnUntraced(function* (
     cells: readonly vscode.NotebookCell[],
   ) {
@@ -447,13 +423,15 @@ const bind = Effect.fnUntraced(function* (
     changes: SubscriptionRef.changes(state),
     readDocument,
     prepareRun,
-    rebind,
     releaseKernel,
     receiveKernelEvents,
   };
 });
 
-export type Target = Launcher.Target;
+export interface Target {
+  readonly pythonExecutable: string;
+  readonly controllerId?: string;
+}
 
 interface Connection {
   readonly kernel: Kernel.Interface;
@@ -485,11 +463,7 @@ export const make = Effect.fnUntraced(function* (
     yield* state.releaseKernel;
     yield* Scope.close(connection.scope, Exit.void);
   });
-  let firstAttachment = true;
-  const connect = Effect.fnUntraced(function* (
-    target: Target,
-    mode: Launcher.Mode,
-  ) {
+  const connect = Effect.fnUntraced(function* (target: Target) {
     if (
       current &&
       !current.exited &&
@@ -500,8 +474,7 @@ export const make = Effect.fnUntraced(function* (
     const child = yield* Scope.fork(scope);
     const kernel = yield* Kernel.make({
       notebookId,
-      target,
-      mode,
+      pythonExecutable: target.pythonExecutable,
       notebookPath: document.uri.fsPath,
     }).pipe(
       Scope.provide(child),
@@ -514,12 +487,8 @@ export const make = Effect.fnUntraced(function* (
       target,
       exited: false,
     };
-    // Keep the existing attachment until its replacement is ready.
+    // Keep the current kernel if launching its replacement fails.
     if (current) yield* disconnect(current);
-    if (firstAttachment) {
-      yield* state.rebind(kernel.initialCells);
-      firstAttachment = false;
-    }
     current = connection;
     yield* kernel.events.pipe(
       Stream.runForEach((batch) => {
@@ -533,7 +502,7 @@ export const make = Effect.fnUntraced(function* (
   });
   const run = Effect.fnUntraced(
     function* (cells: readonly vscode.NotebookCell[], target: Target) {
-      const kernel = yield* connect(target, "start");
+      const kernel = yield* connect(target);
       const declaration = yield* state.prepareRun(cells);
       return yield* kernel.run(declaration.cells, declaration.targets);
     },
@@ -565,27 +534,13 @@ export const make = Effect.fnUntraced(function* (
   const changes = state.changes.pipe(
     Stream.interruptWhen(Deferred.await(closed)),
   );
-  function observe(target?: Target) {
-    if (!target || document.isUntitled || document.uri.scheme !== "file")
-      return changes;
-    return changes.pipe(
-      Stream.mergeEffect(
-        Launcher.availability(notebookId).pipe(
-          Stream.runForEach(() =>
-            whileOpen(connect(target, "attach")).pipe(Effect.ignore),
-          ),
-          Effect.provideContext(context),
-        ),
-      ),
-    );
-  }
   return {
     run,
     cancel,
     interrupt: withKernel((kernel) => kernel.interrupt),
     restart: withKernel((kernel) => kernel.restart),
     stop: withKernel((kernel) => kernel.stop),
-    observe,
+    changes,
     readDocument: state.readDocument,
   };
 });

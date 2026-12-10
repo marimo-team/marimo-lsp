@@ -25,7 +25,9 @@ it.effect("preserves decoded IDs and mints once for each inserted cell", () =>
     const doc = document();
     const original = new Fake.NotebookCellData(2, "1", "python");
     original.metadata = { id: "Hbol" };
-    doc.insertCells(0, [original]);
+    const missingId = new Fake.NotebookCellData(2, "0", "python");
+    missingId.metadata = { id: "" };
+    doc.insertCells(0, [original, missingId]);
     let sequence = 0;
     const notebook = yield* Notebook.make(doc).pipe(
       Effect.provideService(Notebook.CellIds, {
@@ -36,13 +38,15 @@ it.effect("preserves decoded IDs and mints once for each inserted cell", () =>
       doc.insertCells(0, [new Fake.NotebookCellData(2, source, "python")]);
       yield* notebook.readDocument;
     }
-    const state = yield* notebook
-      .observe()
-      .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
+    const state = yield* notebook.changes.pipe(
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+    );
     expect(state.cells.map((cell) => [cell.code, cell.id])).toEqual([
-      ["3", "new-2"],
-      ["2", "new-1"],
+      ["3", "new-3"],
+      ["2", "new-2"],
       ["1", "Hbol"],
+      ["0", "new-1"],
     ]);
   }).pipe(Effect.provide([Fake.layer, hostLayer])),
 );
@@ -85,7 +89,6 @@ const start = Effect.fnUntraced(function* (doc: Fake.NotebookDocument) {
       }),
     );
     return Effect.succeed({
-      initialCells: [],
       run: () => run,
       cancel: () => run,
       interrupt: Effect.void,
@@ -97,9 +100,10 @@ const start = Effect.fnUntraced(function* (doc: Fake.NotebookDocument) {
   });
   const notebook = yield* Notebook.make(doc);
   yield* notebook.run(doc.getCells(), { pythonExecutable: "python" });
-  const current = notebook
-    .observe()
-    .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
+  const current = notebook.changes.pipe(
+    Stream.runHead,
+    Effect.flatMap(Effect.fromOption),
+  );
   return { current, records };
 });
 

@@ -33,7 +33,6 @@ export interface Interface {
   readonly stop: (document: vscode.NotebookDocument) => Effect.Effect<void>;
   readonly observe: (
     document: vscode.NotebookDocument,
-    target?: Notebook.Target,
   ) => Stream.Stream<Notebook.Model>;
 }
 export class Service extends Context.Service<Service, Interface>()(
@@ -134,12 +133,9 @@ export const layer = Layer.effect(
       const entry = yield* session(document);
       return yield* entry.cancel(run);
     });
-    const observe = (
-      document: vscode.NotebookDocument,
-      target?: Notebook.Target,
-    ) =>
+    const observe = (document: vscode.NotebookDocument) =>
       Stream.unwrap(
-        session(document).pipe(Effect.map((entry) => entry.observe(target))),
+        session(document).pipe(Effect.map((entry) => entry.changes)),
       );
     return Service.of({ list, run, interrupt, restart, stop, cancel, observe });
   }),

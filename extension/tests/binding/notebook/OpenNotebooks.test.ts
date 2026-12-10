@@ -345,64 +345,81 @@ it.live(
 );
 
 it.live(
-  "shares one run and its replay across independent editors of the same URI",
+  "isolates unsaved source and kernel lifetime for the same URI in two windows",
   Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped();
-    const path = NodePath.join(directory, "shared.py");
-    yield* fs.writeFileString(path, "import marimo\napp = marimo.App()\n");
-    const source = 'with open("calls", "a") as f:\n    f.write("x")\n12345';
-    const open = (sources: string[]) =>
+    const uri = Fake.Uri.file(NodePath.join(directory, "notebook.py"));
+    yield* fs.writeFileString(
+      uri.fsPath,
+      "import marimo\napp = marimo.App()\n",
+    );
+    const open = (value: number) =>
       new Fake.NotebookDocument(
         NOTEBOOK_TYPE,
-        Fake.Uri.file(path),
-        new Fake.NotebookData(sources.map(cell)),
+        uri,
+        new Fake.NotebookData([cell(`x = ${value}`), cell("x * 10")]),
       );
-    const first = open([source, "42"]);
-    const second = open([source, "42"]);
-    const notebooks = yield* OpenNotebooks.Service;
-    const fake = yield* Fake.Service;
-    const ready = yield* Deferred.make<void>();
-    const completed = (doc: Fake.NotebookDocument, index: number) =>
-      notebooks.observe(doc, target).pipe(
-        Stream.tap(() => Deferred.succeed(ready, undefined)),
-        Stream.filter((state) =>
-          cellResults(state).some(
+    const first = open(1);
+    const second = open(2);
+    const firstWindow = yield* OpenNotebooks.Service;
+    const firstEditor = yield* Fake.Service;
+    const run = Effect.fnUntraced(function* (
+      host: OpenNotebooks.Interface,
+      doc: Fake.NotebookDocument,
+    ) {
+      const receipt = yield* host.run(doc.getCells(), target);
+      if (!receipt) throw new Error("Expected a notebook run");
+      const state = yield* host.observe(doc).pipe(
+        Stream.filter((model) =>
+          cellResults(model).some(
             ({ cell, results }) =>
-              cell === doc.cellAt(index) &&
+              cell === doc.cellAt(1) &&
               results.some(
                 ({ execution, output }) =>
+                  execution.value.run_id === receipt.id &&
                   execution.value.state.status === "completed" &&
-                  Option.exists(
-                    output,
-                    (o) => o.media?.data.includes("12345") === true,
-                  ),
+                  Option.isSome(output),
               ),
           ),
         ),
         Stream.runHead,
         Effect.flatMap(Effect.fromOption),
       );
-    yield* fake.openNotebook(first);
-    const observing = yield* completed(second, 0).pipe(Effect.forkScoped);
-    yield* Deferred.await(ready);
-    const run = yield* notebooks.run([first.cellAt(0)], target);
-    const live = yield* Fiber.join(observing);
-    expect(live.id).toBe(first.uri.toString());
-    expect(live.runtime.pipe(Option.getOrThrow).id).toBe(run?.runtime_id);
-    const late = open(["42", source]);
-    const replay = yield* completed(late, 1);
-    expect(replay.id).toBe(live.id);
-    expect(replay.cells[1].id).toBe(live.cells[0].id);
-    expect(Array.from(HashMap.keys(replay.runs))).toContain(run?.id);
-    expect(yield* fs.readFileString(NodePath.join(directory, "calls"))).toBe(
-      "x",
+      const result = HashMap.getUnsafe(state.results, state.cells[1].id).find(
+        ({ execution }) => execution.value.run_id === receipt.id,
+      );
+      return {
+        runtime: receipt.runtime_id,
+        output: result && Option.getOrThrow(result.output).media?.data,
+      };
+    });
+    yield* firstEditor.openNotebook(first);
+    const a = yield* run(firstWindow, first);
+    expect(a.output).toContain("10");
+    const firstClosed = yield* firstWindow
+      .observe(first)
+      .pipe(Stream.runDrain, Effect.forkScoped);
+
+    yield* Effect.gen(function* () {
+      const host = yield* OpenNotebooks.Service;
+      yield* (yield* Fake.Service).openNotebook(second);
+      const initial = yield* host
+        .observe(second)
+        .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
+      expect(initial.id).toBe(uri.toString());
+      expect(Option.isNone(initial.runtime)).toBe(true);
+      expect(HashMap.size(initial.results)).toBe(0);
+      const b = yield* run(host, second);
+      expect(b.output).toContain("20");
+      expect(b.runtime).not.toBe(a.runtime);
+
+      yield* firstEditor.closeNotebook(first);
+      yield* Fiber.join(firstClosed);
+      expect(yield* run(host, second)).toEqual(b);
+    }).pipe(
+      Effect.provide(OpenNotebooks.layer.pipe(Layer.provideMerge(Fake.layer))),
     );
-    yield* fake.closeNotebook(first);
-    yield* notebooks.observe(first).pipe(Stream.runDrain, Effect.exit);
-    const next = yield* notebooks.run([second.cellAt(0)], target);
-    expect(next?.runtime_id).toBe(run?.runtime_id);
-    expect(next?.id).not.toBe(run?.id);
   }),
   30_000,
 );
