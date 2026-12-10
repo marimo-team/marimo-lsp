@@ -90,10 +90,7 @@ At VS Code callback boundaries, capture the current context
 with `Effect.runPromiseWith` or `Effect.runForkWith`. Domain code returns
 effects while adapters run them.
 
-## Notebook session state
-
-State shared by the extension belongs to the application layer. State and
-resources owned by one notebook belong to `NotebookSessionResources`.
+## Resource lifetimes
 
 Keep subscriptions, finalizers, and background work in the owning scope. Use
 `Effect.acquireRelease`, `Effect.addFinalizer`, and `Effect.forkScoped`. The
@@ -146,7 +143,7 @@ narrow adapters.
 
 ## Testing
 
-Tests live in `extension/tests` and mirror `extension/src` one level deep.
+Tests under `extension/tests` mirror module paths under `extension/src`.
 Beside the mirror, `tests/fake` holds fakes of external boundaries,
 `tests/lib` holds the runner and shared helpers, `tests/fixtures` holds
 data, and `tests/vscode` holds the extension-host suite. Read a neighbouring

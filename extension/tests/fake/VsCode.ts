@@ -809,7 +809,10 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
         );
       },
       notebookDocumentOpened: Stream.fromPubSub(documentOpened),
-      notebookDocumentChanges: Stream.fromPubSub(documentChanges),
+      subscribeNotebookChanges: Effect.map(
+        PubSub.subscribe(documentChanges),
+        Stream.fromSubscription,
+      ),
       notebookDocumentClosed: Stream.fromPubSub(documentClosed),
       // Mirrors the real implementation's guarantee: the subscription is
       // live and the snapshot captured before the effect completes, so an

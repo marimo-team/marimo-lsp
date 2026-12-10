@@ -7,7 +7,6 @@ import * as NodePath from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
 import { Effect, FileSystem, Layer } from "effect";
-import { defaultIdGenerator, IdGenerator } from "effect/ai/IdGenerator";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
@@ -25,7 +24,6 @@ export const pythonExecutable = NodePath.join(
 
 export const layer = Layer.mergeAll(
   FetchHttpClient.layer,
-  Layer.succeed(IdGenerator, defaultIdGenerator),
   Layer.succeed(ExtensionContext.Service, {
     ...ExtensionContextTest.make(),
     extensionUri: Uri.file(extensionDir),
