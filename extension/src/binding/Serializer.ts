@@ -19,6 +19,7 @@ export const layer = Layer.effectDiscard(
     const runPromise = Effect.runPromiseWith(yield* Effect.context());
     const decoder = new TextDecoder();
     const encoder = new TextEncoder();
+    let loadId = 0;
 
     const deserialize = Effect.fn("Serializer.deserialize")(function* (
       content: Uint8Array,
@@ -26,6 +27,8 @@ export const layer = Layer.effectDiscard(
       const { cells, ...metadata } = yield* client.Decode(
         decoder.decode(content),
       );
+      // One load can replace the cell objects of an already-open document.
+      const marimoLoadId = ++loadId;
       const data = new code.NotebookData(
         cells.map(({ code: source, ...cellMetadata }) => {
           const cell = new code.NotebookCellData(
@@ -33,11 +36,11 @@ export const layer = Layer.effectDiscard(
             source,
             LanguageId.Python,
           );
-          cell.metadata = cellMetadata;
+          cell.metadata = { ...cellMetadata, marimoLoadId };
           return cell;
         }),
       );
-      data.metadata = metadata;
+      data.metadata = { ...metadata, marimoLoadId };
       return data;
     });
 
@@ -65,7 +68,11 @@ export const layer = Layer.effectDiscard(
         deserializeNotebook: (content) => runPromise(deserialize(content)),
         serializeNotebook: (data) => runPromise(serialize(data)),
       },
-      { transientOutputs: true },
+      {
+        transientOutputs: true,
+        transientCellMetadata: { marimoLoadId: true },
+        transientDocumentMetadata: { marimoLoadId: true },
+      },
     );
   }),
 );
