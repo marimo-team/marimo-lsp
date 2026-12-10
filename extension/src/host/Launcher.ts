@@ -6,6 +6,7 @@
 import * as NodePath from "node:path";
 
 import * as Host from "@marimo-team/host-protocol/Host";
+import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Data, Effect, Exit, Schema, Scope, Stream } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
@@ -30,6 +31,7 @@ const decodeListener = Schema.decodeUnknownEffect(
     Schema.Struct({
       port: Schema.Int,
       token: Schema.String,
+      notebook_id: Schemas.NotebookId,
       marimo_version: Schema.String,
     }),
   ),
@@ -79,13 +81,6 @@ const startChild = Effect.fnUntraced(function* ({
           message: "The child did not report its HTTP listener",
         }),
     ),
-    Effect.timeoutOrElse({
-      duration: "30 seconds",
-      orElse: () =>
-        Effect.fail(
-          new StartError({ message: "The child was not ready in time" }),
-        ),
-    }),
   );
   yield* Effect.annotateCurrentSpan("marimo.version", listener.marimo_version);
   const httpClient = yield* HttpClient.HttpClient;
@@ -116,45 +111,27 @@ const startChild = Effect.fnUntraced(function* ({
       ),
     ),
   });
-  return { client, closed: lifetime.signal };
+  return {
+    client: client.Notebook,
+    params: { notebookId: listener.notebook_id },
+    closed: lifetime.signal,
+  };
 });
 
-/**
- * Starts marimo's edit app and returns a ready client for `Host.Api`.
- *
- * Supply `FetchHttpClient.layer` and keep the scope open while using the client.
- * Closing the scope disconnects its streams and stops the child.
- *
- * Startup failures, including the 30-second readiness timeout, fail the effect
- * with {@link StartError} and release the child.
- *
- * @example
- * ```ts
- * const firstEvent = Effect.scoped(
- *   Effect.gen(function* () {
- *     const { client } = yield* Launcher.start({ pythonExecutable, notebookPath });
- *     const catalog = yield* client.Host.events({ query: { kinds: "notebook" }, headers: {} });
- *     return yield* Stream.runHead(catalog);
- *   }),
- * );
- * ```
- */
+/** Starts a private Python child and releases it when its notebook scope closes. */
 export const start = Effect.fn("Launcher.start")(function* (
   options: StartOptions,
-): Effect.fn.Return<
-  {
-    readonly client: HttpApiClient.ForApi<typeof Host.Api>;
-    readonly closed: AbortSignal;
-  },
-  StartError,
-  | HttpClient.HttpClient
-  | Scope.Scope
-  | ChildProcessSpawner.ChildProcessSpawner
-  | ExtensionContext.Service
-> {
+) {
   const childScope = yield* Scope.fork(yield* Effect.scope);
   return yield* startChild(options).pipe(
     Scope.provide(childScope),
+    Effect.timeoutOrElse({
+      duration: "30 seconds",
+      orElse: () =>
+        Effect.fail(
+          new StartError({ message: "The child was not ready in time" }),
+        ),
+    }),
     Effect.onError((cause) => Scope.close(childScope, Exit.failCause(cause))),
   );
 });
