@@ -76,8 +76,7 @@ it.live(
     const notebookId = Schemas.NotebookId.make("file:///notebooks/revision.py");
     const opening = yield* Kernel.make({
       notebookPath,
-      target: { pythonExecutable },
-      mode: "start",
+      pythonExecutable,
       notebookId,
     }).pipe(
       Effect.provideService(FetchHttpClient.Fetch, observe),

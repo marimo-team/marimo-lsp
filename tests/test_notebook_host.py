@@ -24,9 +24,6 @@ def test_private_host_requires_authentication(tmp_path: Path) -> None:
             sys.executable,
             str(HOST),
             str(notebook),
-            str(tmp_path / "registry"),
-            sys.executable,
-            "start",
             cwd=tmp_path,
             env={
                 **os.environ,

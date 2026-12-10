@@ -72,10 +72,8 @@ export function asError(cause: unknown) {
   });
 }
 
-/** Closing the owning scope releases this client's attachment to the kernel. */
+/** Closing the owning scope stops this notebook's kernel. */
 export interface Interface {
-  /** Ordered source from an existing session, available before its output replay. */
-  readonly initialCells: readonly LocalCell[];
   /** Bring the host up to date with the editor's `cells`, then run `targets`. */
   readonly run: (
     cells: readonly LocalCell[],
@@ -91,6 +89,13 @@ export interface Interface {
   readonly events: Stream.Stream<readonly Event[]>;
   /** Cells created by Python for the editor to insert. */
   readonly codeModeChanges: Stream.Stream<CodeModeChange>;
+}
+
+interface Options {
+  readonly notebookPath: string;
+  readonly pythonExecutable: string;
+  /** The editor's id for the notebook, stamped on the runs and runtimes it sees. */
+  readonly notebookId: typeof Schemas.NotebookId.Type;
 }
 
 interface ConfirmedRevision {
@@ -213,7 +218,7 @@ function kernelEvent(
 
 /** Acquire the kernel for as long as the notebook connection's scope stays open. */
 export const make: (
-  options: Launcher.Options,
+  options: Options,
 ) => Effect.Effect<
   Interface,
   Error,
@@ -221,9 +226,9 @@ export const make: (
   | ExtensionContext.Service
   | HttpClient.HttpClient
   | ChildProcessSpawner.ChildProcessSpawner
-> = Effect.fn("Kernel.make")(function* (options: Launcher.Options) {
+> = Effect.fn("Kernel.make")(function* (options: Options) {
   const { notebookId } = options;
-  const { client, params, closed } = yield* Launcher.connect(options);
+  const { client, params, closed } = yield* Launcher.start(options);
   const mutation = () => ({
     params,
     headers: { idempotencyKey: crypto.randomUUID() },
@@ -337,19 +342,7 @@ export const make: (
     );
   const initial = yield* waitForRevision();
   // The editor owns the blank placeholder supplied by marimo at startup.
-  const initialCells: LocalCell[] = [];
-  for (const id of initial.document.order) {
-    if (initial.document.version === 1) declared.add(id);
-    else {
-      const cell = HashMap.getUnsafe(initial.cells, id);
-      initialCells.push({
-        id,
-        code: cell.code ?? "",
-        name: cell.name,
-        config: cell.config,
-      });
-    }
-  }
+  for (const id of initial.document.order) declared.add(id);
   const waitForRuntime = Effect.fnUntraced(function* (
     runtime: typeof Schemas.Runtime.Type,
     until: "ready" | "ended",
@@ -458,7 +451,6 @@ export const make: (
     );
   });
   return {
-    initialCells,
     run,
     cancel,
     interrupt,

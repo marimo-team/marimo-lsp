@@ -6,16 +6,7 @@
 import * as NodePath from "node:path";
 
 import { expect } from "@effect/vitest";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
-import {
-  Effect,
-  Exit,
-  FileSystem,
-  Scope,
-  Option,
-  Result,
-  Stream,
-} from "effect";
+import { Effect, FileSystem, Option, Result, Stream } from "effect";
 
 import * as Launcher from "../../src/host/Launcher.ts";
 import * as ExtensionContext from "../../src/platform/ExtensionContext.ts";
@@ -26,12 +17,7 @@ import { extensionDir, pythonExecutable, layer } from "../lib/hostLayer.ts";
 
 const it = EffectTest.make(layer);
 const startTestHost = (notebookPath: string) =>
-  Launcher.connect({
-    notebookId: Schemas.NotebookId.make(Uri.file(notebookPath).toString()),
-    notebookPath,
-    target: { pythonExecutable },
-    mode: "start",
-  });
+  Launcher.start({ notebookPath, pythonExecutable });
 
 it.live(
   "accepts an edit while the notebook stream is open and closes with its scope",
@@ -172,10 +158,8 @@ it.live(
     const host = NodePath.join(directory, "resources", "host");
     yield* fs.makeDirectory(host, { recursive: true });
     yield* fs.writeFileString(NodePath.join(host, "__main__.py"), "pass\n");
-    const error = yield* Launcher.connect({
-      notebookId: Schemas.NotebookId.make("failed-start"),
-      target: { pythonExecutable },
-      mode: "start",
+    const error = yield* Launcher.start({
+      pythonExecutable,
       notebookPath: NodePath.join(directory, "notebook.py"),
     }).pipe(
       Effect.provideService(ExtensionContext.Service, {
@@ -187,67 +171,4 @@ it.live(
     expect(error._tag).toBe("Launcher.StartError");
   }),
   5_000,
-);
-
-it.live(
-  "elects one host for simultaneous starts and keeps it until the last client leaves",
-  Effect.fn(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = NodePath.join(
-      yield* fs.makeTempDirectoryScoped(),
-      "shared.py",
-    );
-    yield* fs.writeFileString(path, "import marimo\napp = marimo.App()\n");
-    const parent = yield* Effect.scope;
-    const clients = yield* Effect.forEach(
-      [0, 1, 2, 3],
-      () =>
-        Effect.gen(function* () {
-          const scope = yield* Scope.fork(parent);
-          const host = yield* startTestHost(path).pipe(Scope.provide(scope));
-          return { scope, ...host };
-        }),
-      { concurrency: "unbounded" },
-    );
-    expect(new Set(clients.map(({ params }) => params.notebookId)).size).toBe(
-      1,
-    );
-    const [first, ...others] = clients;
-    const runtime = yield* first.client.start({
-      params: first.params,
-      headers: { idempotencyKey: crypto.randomUUID() },
-      payload: {},
-    });
-    yield* Scope.close(first.scope, Exit.void);
-    for (const { client, params, scope } of others) {
-      const events = yield* client.events({
-        params,
-        headers: {},
-        query: { kinds: "runtime" },
-      });
-      const seen = yield* events.pipe(
-        Stream.filter((e) => e.event === "runtime"),
-        Stream.runHead,
-      );
-      expect(Option.getOrThrow(seen).data.runtime.id).toBe(runtime.body.id);
-      yield* Scope.close(scope, Exit.void);
-    }
-    const reopened = yield* startTestHost(path);
-    // The fresh host has no runtime or executions from the previous session.
-    const events = yield* reopened.client.events({
-      params: reopened.params,
-      headers: {},
-      query: { kinds: "runtime,execution" },
-    });
-    expect(
-      yield* events.pipe(
-        Stream.takeWhile((e) => e.event !== "ready"),
-        Stream.filter(
-          (e) => e.event === "runtime" && e.data.runtime.id === runtime.body.id,
-        ),
-        Stream.runCollect,
-      ),
-    ).toHaveLength(0);
-  }),
-  30_000,
 );
