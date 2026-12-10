@@ -10,7 +10,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as ExtensionContext from "../platform/ExtensionContext.ts";
 
 /** A failure to launch the child or establish the host connection. */
-export class StartError extends Data.TaggedError("NotebookHost.StartError")<{
+export class StartError extends Data.TaggedError("Launcher.StartError")<{
   readonly message: string;
 }> {}
 
@@ -94,7 +94,7 @@ const startChild = Effect.fnUntraced(function* ({
     Effect.ignore,
     Effect.forkScoped,
   );
-  return yield* HttpApiClient.makeWith(Host.Api, {
+  const client = yield* HttpApiClient.makeWith(Host.Api, {
     baseUrl: `http://127.0.0.1:${listener.port}/api/marimo/v1`,
     httpClient: httpClient.pipe(
       HttpClient.mapRequest(HttpClientRequest.bearerToken(listener.token)),
@@ -111,13 +111,13 @@ const startChild = Effect.fnUntraced(function* ({
       ),
     ),
   });
+  return { client, closed: lifetime.signal };
 });
 
 /**
  * Start marimo's edit app for one notebook and return a client for `Host.Api`.
  *
- * The client is ready to use when this effect succeeds. Start the kernel separately
- * with `client.Notebook.start`. Keep the enclosing scope open while using the client
+ * The client is ready to use when this effect succeeds. Keep the enclosing scope open while using the client
  * or reading its event streams. Closing it disconnects the streams and stops the child.
  *
  * Provide a fetch-backed HTTP client with `FetchHttpClient.layer`.
@@ -128,17 +128,20 @@ const startChild = Effect.fnUntraced(function* ({
  * ```ts
  * const firstEvent = Effect.scoped(
  *   Effect.gen(function* () {
- *     const client = yield* NotebookHost.start({ pythonExecutable, notebookPath });
- *     const catalog = yield* client.Host.events({ query: {}, headers: {} });
+ *     const { client } = yield* Launcher.start({ pythonExecutable, notebookPath });
+ *     const catalog = yield* client.Host.events({ query: { kinds: "notebook" }, headers: {} });
  *     return yield* Stream.runHead(catalog);
  *   }),
  * );
  * ```
  */
-export const start = Effect.fn("NotebookHost.start")(function* (
+export const start = Effect.fn("Launcher.start")(function* (
   options: StartOptions,
 ): Effect.fn.Return<
-  HttpApiClient.ForApi<typeof Host.Api>,
+  {
+    readonly client: HttpApiClient.ForApi<typeof Host.Api>;
+    readonly closed: AbortSignal;
+  },
   StartError,
   | HttpClient.HttpClient
   | Scope.Scope
