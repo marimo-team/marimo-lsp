@@ -32,9 +32,10 @@ type NotebookLifecycleSource = Pick<
 >;
 
 /**
- * Subscribe before taking the initial snapshot so no event can be missed. A
- * document may be observed twice (snapshot and event) but never zero times;
- * consumers must treat a re-observed open as idempotent.
+ * Subscribes before taking the initial snapshot so every open document is observed.
+ *
+ * A document can appear in both the snapshot and a live open event.
+ * Consumers must handle a repeated open for the same document.
  */
 export const makeNotebookLifecycle = Effect.fn(
   "Workspace.makeNotebookLifecycle",
@@ -110,7 +111,11 @@ export interface Interface {
     impl: vscode.NotebookSerializer,
     options?: vscode.NotebookDocumentContentOptions,
   ) => Effect.Effect<void, never, Scope.Scope>;
-  readonly notebookDocumentChanges: Stream.Stream<vscode.NotebookDocumentChangeEvent>;
+  readonly subscribeNotebookChanges: Effect.Effect<
+    Stream.Stream<vscode.NotebookDocumentChangeEvent>,
+    never,
+    Scope.Scope
+  >;
   readonly notebookDocumentOpened: Stream.Stream<vscode.NotebookDocument>;
   readonly subscribeNotebookLifecycle: Effect.Effect<
     Stream.Stream<NotebookLifecycleEvent>,
@@ -257,14 +262,16 @@ export const layer = Layer.effect(
         return api.isTrusted;
       },
       registerNotebookSerializer,
-      notebookDocumentChanges:
-        Stream.callback<vscode.NotebookDocumentChangeEvent>((queue) =>
-          acquireDisposable(() =>
-            api.onDidChangeNotebookDocument((event) =>
-              Queue.offerUnsafe(queue, event),
-            ),
+      subscribeNotebookChanges: Effect.gen(function* () {
+        const queue =
+          yield* Queue.unbounded<vscode.NotebookDocumentChangeEvent>();
+        yield* acquireDisposable(() =>
+          api.onDidChangeNotebookDocument((event) =>
+            Queue.offerUnsafe(queue, event),
           ),
-        ),
+        );
+        return Stream.fromQueue(queue);
+      }),
       notebookDocumentOpened: Stream.callback<vscode.NotebookDocument>(
         (queue) =>
           acquireDisposable(() =>
