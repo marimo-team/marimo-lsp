@@ -19,6 +19,7 @@ export class FileSystemError extends Data.TaggedError(
   readonly cause: unknown;
 }> {}
 
+/** Captures an exception raised by VS Code while applying a workspace edit. */
 export class EditError extends Data.TaggedError("Workspace.EditError")<{
   readonly message: string;
   readonly cause: unknown;
@@ -138,6 +139,7 @@ export interface Interface {
   readonly fileRenames: Stream.Stream<vscode.FileRenameEvent>;
   readonly fileDeletes: Stream.Stream<vscode.FileDeleteEvent>;
   readonly configurationChanges: Stream.Stream<vscode.ConfigurationChangeEvent>;
+  /** Returns whether VS Code applied the edit. If the API throws, the effect fails with `EditError`. */
   readonly applyEdit: (
     edit: vscode.WorkspaceEdit,
   ) => Effect.Effect<boolean, EditError>;
