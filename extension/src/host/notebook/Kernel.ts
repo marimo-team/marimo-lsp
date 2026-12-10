@@ -177,15 +177,17 @@ function updateKernelDocument(
 
 function kernelEvent(
   event: Protocol.StreamEvent,
-  notebook_id: typeof Schemas.NotebookId.Type,
+  notebookId: typeof Schemas.NotebookId.Type,
 ): Event | undefined {
   switch (event.event) {
     case "runtime":
-      return Event.Runtime({ runtime: { ...event.data.runtime, notebook_id } });
+      return Event.Runtime({
+        runtime: { ...event.data.runtime, notebook_id: notebookId },
+      });
     case "runtime.removed":
       return Event.RuntimeRemoved({ id: event.data.id });
     case "run":
-      return Event.Run({ run: { ...event.data.run, notebook_id } });
+      return Event.Run({ run: { ...event.data.run, notebook_id: notebookId } });
     case "run.removed":
       return Event.RunRemoved({ id: event.data.id });
     case "execution":
@@ -217,36 +219,12 @@ export const make: (
   | HttpClient.HttpClient
   | ChildProcessSpawner.ChildProcessSpawner
 > = Effect.fn("Kernel.make")(function* (options: Options) {
-  const { client, closed } = yield* Launcher.start(options);
-  const catalog = yield* client.Host.events({
-    query: { kinds: "notebook" },
-    headers: {},
-  });
-  const notebook = yield* catalog.pipe(
-    Stream.takeWhile((e) => e.event !== "ready"),
-    Stream.filterMap((e) =>
-      e.event === "notebook"
-        ? Result.succeed(e.data.notebook.id)
-        : Result.failVoid,
-    ),
-    Stream.runHead,
-  );
-  if (Option.isNone(notebook))
-    return yield* Effect.fail(
-      new Error({ message: "The host did not open the notebook." }),
-    );
-  const params = { notebookId: notebook.value };
+  const { notebookId } = options;
+  const { client, params, closed } = yield* Launcher.start(options);
   const mutation = () => ({
     params,
     headers: { idempotencyKey: crypto.randomUUID() },
   });
-  // The window notebook survives a replacement child. Expose its id on records
-  // that leave this connection and address HTTP requests with the child's id.
-  const owned = <
-    A extends { readonly notebook_id: typeof Schemas.NotebookId.Type },
-  >(
-    record: A,
-  ) => ({ ...record, notebook_id: options.notebookId });
   let kernelDocument = emptyDocument;
   let cursor: string | undefined;
   let observed: ConfirmedRevision | undefined;
@@ -258,7 +236,7 @@ export const make: (
   // A snapshot or cursor replay becomes visible as one update at ready.
   let replay: Event[] = [];
   const read = Effect.gen(function* () {
-    const hostEvents = yield* client.Notebook.events({
+    const hostEvents = yield* client.events({
       params,
       headers: cursor === undefined ? {} : { cursor },
       query: {
@@ -269,7 +247,7 @@ export const make: (
       Effect.gen(function* () {
         const before = kernelDocument;
         kernelDocument = updateKernelDocument(kernelDocument, event);
-        const record = kernelEvent(event, options.notebookId);
+        const record = kernelEvent(event, notebookId);
         if (record) {
           if (record._tag === "Reset") replay = [];
           if (kernelDocument.live) yield* Queue.offer(events, [record]);
@@ -383,25 +361,24 @@ export const make: (
     );
   });
   const interrupt = Effect.gen(function* () {
-    yield* client.Notebook.interrupt(mutation());
+    yield* client.interrupt(mutation());
   }).pipe(Effect.mapError(asError), Effect.withSpan("Kernel.interrupt"));
   const restart = Effect.gen(function* () {
-    const runtime = yield* client.Notebook.restart(mutation());
+    const runtime = yield* client.restart(mutation());
     yield* waitForRuntime(runtime, "ready");
   }).pipe(Effect.mapError(asError), Effect.withSpan("Kernel.restart"));
   const stop = Effect.gen(function* () {
-    const runtime = yield* client.Notebook.stop(mutation());
+    const runtime = yield* client.stop(mutation());
     yield* waitForRuntime(runtime, "ended");
   }).pipe(Effect.mapError(asError), Effect.withSpan("Kernel.stop"));
   const cancel = Effect.fn("Kernel.cancel")(function* (
     runId: typeof Schemas.RunId.Type,
   ) {
-    return owned(
-      yield* client.Notebook.cancel({
-        ...mutation(),
-        params: { ...params, runId },
-      }),
-    );
+    const run = yield* client.cancel({
+      ...mutation(),
+      params: { ...params, runId },
+    });
+    return { ...run, notebook_id: notebookId };
   }, Effect.mapError(asError));
   const run = Effect.fn("Kernel.run")(function* (
     cells: readonly LocalCell[],
@@ -430,7 +407,7 @@ export const make: (
               message: "The notebook changed again while preparing the run.",
             }),
           );
-        const receipt = yield* client.Notebook.edit({
+        const receipt = yield* client.edit({
           ...mutation(),
           payload: { changes },
         });
@@ -438,7 +415,7 @@ export const make: (
       }
       declared.clear();
       for (const cell of cells) declared.add(cell.id);
-      const runtime = yield* client.Notebook.start({
+      const runtime = yield* client.start({
         ...mutation(),
         payload: {},
       });
@@ -448,12 +425,11 @@ export const make: (
         id,
         etag: HashMap.getUnsafe(confirmed.cells, id).etag,
       }));
-      return owned(
-        yield* client.Notebook.run({
-          ...mutation(),
-          payload: { cells: requested },
-        }),
-      );
+      const run = yield* client.run({
+        ...mutation(),
+        payload: { cells: requested },
+      });
+      return { ...run, notebook_id: notebookId };
     });
     return yield* submit(0).pipe(
       Effect.catchTag("PreconditionFailedProblem", (error) =>

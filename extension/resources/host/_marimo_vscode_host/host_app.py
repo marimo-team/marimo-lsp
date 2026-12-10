@@ -149,7 +149,11 @@ def create_host_app(notebook_path: str, *, port: int, token: str) -> Starlette:
                 auto_instantiate=False,
                 main=False,
             )
-            await bridge.adopt(session)
+            adopted = await bridge.adopt(session)
+            if adopted is None:
+                msg = "The host did not open the notebook."
+                raise RuntimeError(msg)
+            app.state.notebook_id = adopted.id
             yield
         finally:
             receipt_expiry.cancel()

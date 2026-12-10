@@ -16,22 +16,8 @@ import * as EffectTest from "../lib/EffectTest.ts";
 import { extensionDir, pythonExecutable, layer } from "../lib/hostLayer.ts";
 
 const it = EffectTest.make(layer);
-const startTestHost = Effect.fnUntraced(function* (notebookPath: string) {
-  const { client } = yield* Launcher.start({ pythonExecutable, notebookPath });
-  const catalog = yield* client.Host.events({
-    query: { kinds: "notebook" },
-    headers: {},
-  });
-  const notebook = yield* catalog.pipe(
-    Stream.filterMap((event) =>
-      event.event === "notebook"
-        ? Result.succeed(event.data.notebook)
-        : Result.failVoid,
-    ),
-    Stream.runHead,
-  );
-  return { client, params: { notebookId: Option.getOrThrow(notebook).id } };
-});
+const startTestHost = (notebookPath: string) =>
+  Launcher.start({ notebookPath, pythonExecutable });
 
 it.live(
   "accepts an edit while the notebook stream is open and closes with its scope",
@@ -47,12 +33,12 @@ it.live(
     const closedClient = yield* Effect.scoped(
       Effect.gen(function* () {
         const { client, params } = yield* startTestHost(notebookPath);
-        const events = yield* client.Notebook.events({
+        const events = yield* client.events({
           params,
           query: { kinds: "cell,document" },
           headers: {},
         });
-        const reply = yield* client.Notebook.edit({
+        const reply = yield* client.edit({
           params,
           headers: { idempotencyKey: crypto.randomUUID() },
           payload: { changes: [] },
@@ -71,12 +57,16 @@ it.live(
         expect(cells).toMatchObject([{ id: document?.order[0], code: "" }]);
 
         expect(reply.document).toEqual(document);
-        return client;
+        return { client, params };
       }),
     );
 
     const error = yield* Effect.flip(
-      closedClient.Host.events({ query: { kinds: "notebook" }, headers: {} }),
+      closedClient.client.events({
+        params: closedClient.params,
+        query: { kinds: "document" },
+        headers: {},
+      }),
     );
     expect(error._tag).toBe("HttpClientError");
   }),
@@ -100,12 +90,12 @@ it.live(
     yield* Effect.scoped(
       Effect.gen(function* () {
         const { client, params } = yield* startTestHost(notebookPath);
-        yield* client.Notebook.start({
+        yield* client.start({
           params,
           headers: { idempotencyKey: crypto.randomUUID() },
           payload: {},
         });
-        const runtimes = yield* client.Notebook.events({
+        const runtimes = yield* client.events({
           params,
           headers: {},
           query: { kinds: "runtime" },
@@ -121,12 +111,12 @@ it.live(
         );
         expect(Option.getOrThrow(runtimeState).status).toBe("ready");
 
-        const events = yield* client.Notebook.events({
+        const events = yield* client.events({
           params,
           headers: {},
           query: { kinds: "cell,run" },
         });
-        const run = yield* client.Notebook.execute({
+        const run = yield* client.execute({
           params,
           headers: { idempotencyKey: crypto.randomUUID() },
           payload: {
