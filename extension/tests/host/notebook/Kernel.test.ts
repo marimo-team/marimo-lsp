@@ -13,6 +13,7 @@ const it = EffectTest.make(layer);
 
 it.live(
   "waits for the initial snapshot and a confirmed edit before running cells",
+  // Release the kernel before the host fixture removes its Python log directory.
   Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped();
@@ -92,6 +93,6 @@ it.live(
     const run = yield* Fiber.join(running);
     expect(run.notebook_id).toBe("editor");
     expect(submitted).toBe(true);
-  }),
+  }, Effect.scoped),
   30_000,
 );
