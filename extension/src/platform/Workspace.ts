@@ -32,9 +32,10 @@ type NotebookLifecycleSource = Pick<
 >;
 
 /**
- * Subscribe before taking the initial snapshot so no event can be missed. A
- * document may be observed twice (snapshot and event) but never zero times;
- * consumers must treat a re-observed open as idempotent.
+ * Reports documents that are already open and subsequent open and close events.
+ *
+ * The listeners are installed before the snapshot is taken. A document opened
+ * during setup can appear twice, so handle repeated opens for the same document.
  */
 export const makeNotebookLifecycle = Effect.fn(
   "Workspace.makeNotebookLifecycle",
@@ -110,7 +111,17 @@ export interface Interface {
     impl: vscode.NotebookSerializer,
     options?: vscode.NotebookDocumentContentOptions,
   ) => Effect.Effect<void, never, Scope.Scope>;
-  readonly notebookDocumentChanges: Stream.Stream<vscode.NotebookDocumentChangeEvent>;
+  /**
+   * Subscribes to notebook changes and buffers events until the stream is read.
+   *
+   * The listener is active when this effect returns. Closing the caller's
+   * scope removes it.
+   */
+  readonly subscribeNotebookChanges: Effect.Effect<
+    Stream.Stream<vscode.NotebookDocumentChangeEvent>,
+    never,
+    Scope.Scope
+  >;
   readonly notebookDocumentOpened: Stream.Stream<vscode.NotebookDocument>;
   readonly subscribeNotebookLifecycle: Effect.Effect<
     Stream.Stream<NotebookLifecycleEvent>,
@@ -257,14 +268,16 @@ export const layer = Layer.effect(
         return api.isTrusted;
       },
       registerNotebookSerializer,
-      notebookDocumentChanges:
-        Stream.callback<vscode.NotebookDocumentChangeEvent>((queue) =>
-          acquireDisposable(() =>
-            api.onDidChangeNotebookDocument((event) =>
-              Queue.offerUnsafe(queue, event),
-            ),
+      subscribeNotebookChanges: Effect.gen(function* () {
+        const queue =
+          yield* Queue.unbounded<vscode.NotebookDocumentChangeEvent>();
+        yield* acquireDisposable(() =>
+          api.onDidChangeNotebookDocument((event) =>
+            Queue.offerUnsafe(queue, event),
           ),
-        ),
+        );
+        return Stream.fromQueue(queue);
+      }),
       notebookDocumentOpened: Stream.callback<vscode.NotebookDocument>(
         (queue) =>
           acquireDisposable(() =>
