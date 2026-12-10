@@ -42,12 +42,20 @@ class _Leases:
     def __init__(self) -> None:
         self.stopping = threading.Event()
         self.lock = threading.Lock()
-        self.clients = 0
+        self.clients: set[Connection] = set()
 
     def stop_if_unused(self) -> None:
         with self.lock:
             if not self.clients:
                 self.stopping.set()
+
+    def _replace(self) -> None:
+        with self.lock:
+            self.stopping.set()
+            # Clients release their HTTP streams before the server drains them.
+            for client in self.clients:
+                with contextlib.suppress(OSError):
+                    client.send_bytes(b"closing")
 
     def hold(self, connection: Connection, ready: bytes) -> None:
         with connection:
@@ -55,15 +63,15 @@ class _Leases:
                 with self.lock:
                     if self.stopping.is_set():
                         return
-                    self.clients += 1
-                try:
                     connection.send_bytes(ready)
+                    self.clients.add(connection)
+                try:
                     if connection.recv_bytes(16) == b"replace":
-                        self.stopping.set()
+                        self._replace()
                 finally:
                     with self.lock:
-                        self.clients -= 1
-                        if self.clients == 0:
+                        self.clients.remove(connection)
+                        if not self.clients:
                             self.stopping.set()
             except (EOFError, OSError):
                 pass
