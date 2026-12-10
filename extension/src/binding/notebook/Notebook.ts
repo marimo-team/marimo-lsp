@@ -26,7 +26,7 @@ import type * as vscode from "vscode";
 import { VscodeNotebookCellSchema } from "../../commands/Invocation.ts";
 import * as Launcher from "../../host/Launcher.ts";
 import * as Kernel from "../../host/notebook/Kernel.ts";
-import { LocalCell, matchCells } from "./planCellEdit.ts";
+import { LocalCell, matchExactCells } from "./planCellEdit.ts";
 
 type CellId = typeof S.CellId.Type;
 type ExecutionId = typeof S.ExecutionId.Type;
@@ -388,15 +388,12 @@ const bind = Effect.fnUntraced(function* (
   const rebind = (host: readonly LocalCell[]) =>
     commit((model) => {
       if (!host.length) return undefined;
-      const matches = matchCells(
+      const matches = matchExactCells(
         host.map((c) => c.code),
         model.cells.map((c) => c.code.replaceAll("\r\n", "\n")),
       );
-      const exact = matches.map((index, i) =>
-        index !== undefined &&
-        host[index].code === model.cells[i].code.replaceAll("\r\n", "\n")
-          ? host[index].id
-          : undefined,
+      const exact = matches.map((index) =>
+        index === undefined ? undefined : host[index].id,
       );
       const reserved = new Set(exact);
       const cells = model.cells.map((cell, i) => ({
@@ -563,35 +560,34 @@ export const make = Effect.fnUntraced(function* (
   const changes = state.changes.pipe(
     Stream.interruptWhen(Deferred.await(closed)),
   );
+  function observe(target?: Target) {
+    if (!target || document.isUntitled || document.uri.scheme !== "file")
+      return changes;
+    const attach = Effect.fnUntraced(function* () {
+      if (
+        current &&
+        !current.exited &&
+        current.target.pythonExecutable === target.pythonExecutable
+      )
+        return;
+      yield* connect(target, true).pipe(Effect.ignore);
+    }, whileOpen);
+    return changes.pipe(
+      Stream.mergeEffect(
+        Launcher.availability(notebookId).pipe(
+          Stream.runForEach(attach),
+          Effect.provideContext(context),
+        ),
+      ),
+    );
+  }
   return {
     run,
     cancel,
     interrupt: withKernel((kernel) => kernel.interrupt),
     restart: withKernel((kernel) => kernel.restart),
     stop: withKernel((kernel) => kernel.stop),
-    observe: (target?: Target) =>
-      target && !document.isUntitled && document.uri.scheme === "file"
-        ? changes.pipe(
-            Stream.drainFork(
-              Launcher.availability(document.uri.fsPath).pipe(
-                Stream.runForEach(() =>
-                  whileOpen(
-                    Effect.suspend(() =>
-                      current &&
-                      !current.exited &&
-                      current.target.pythonExecutable ===
-                        target.pythonExecutable
-                        ? Effect.void
-                        : connect(target, true).pipe(Effect.ignore),
-                    ),
-                  ),
-                ),
-                Effect.provideContext(context),
-                Stream.fromEffect,
-              ),
-            ),
-          )
-        : changes,
+    observe,
     readDocument: state.readDocument,
   };
 });

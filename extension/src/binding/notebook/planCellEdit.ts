@@ -93,19 +93,11 @@ export function planCellEdit(
   return changes;
 }
 
-/**
- * Matches cells by source on reload so they keep their IDs and outputs.
- *
- * Like marimo's `cell_matching`, exact matches prefer the nearest old index.
- * Remaining cells are paired by minimum total edit distance, with movement
- * breaking ties. Keeping a plausible match preserves downstream identities.
- *
- * @returns The previous index for each incoming cell, or `undefined` for a new cell.
- */
-export function matchCells(
+/** Matches identical source, preferring the nearest previous position for duplicates. */
+export function matchExactCells(
   previous: readonly string[],
   incoming: readonly string[],
-): ReadonlyArray<number | undefined> {
+) {
   const result = new Array<number | undefined>(incoming.length).fill(undefined);
 
   const previousBySource = new Map<string, number[]>();
@@ -120,6 +112,23 @@ export function matchCells(
     if (candidates?.length) result[index] = popNearest(candidates, index);
   });
 
+  return result;
+}
+
+/**
+ * Matches cells by source on reload so they keep their IDs and outputs.
+ *
+ * Like marimo's `cell_matching`, exact matches prefer the nearest old index.
+ * Remaining cells are paired by minimum total edit distance, with movement
+ * breaking ties. Keeping a plausible match preserves downstream identities.
+ *
+ * @returns The previous index for each incoming cell, or `undefined` for a new cell.
+ */
+export function matchCells(
+  previous: readonly string[],
+  incoming: readonly string[],
+): ReadonlyArray<number | undefined> {
+  const result = matchExactCells(previous, incoming);
   const claimed = new Set(result);
   const leftPrevious = previous
     .map((_, index) => index)
