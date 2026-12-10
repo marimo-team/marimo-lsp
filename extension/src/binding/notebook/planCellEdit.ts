@@ -1,12 +1,12 @@
-/** Plan one atomic edit against the host's cells in document order. */
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
-import { Effect, Equal } from "effect";
-import { IdGenerator } from "effect/ai/IdGenerator";
+import { Equal, Schema } from "effect";
 
 type CellId = typeof Schemas.CellId.Type;
-type LocalCell = Omit<typeof Schemas.CellInput.Type, "id"> & {
-  readonly id: CellId | undefined;
-};
+export const LocalCell = Schema.Struct({
+  ...Schemas.CellInput.fields,
+  id: Schemas.CellId,
+});
+export type LocalCell = typeof LocalCell.Type;
 
 /** The host revision has an etag and normalized metadata for every cell. */
 type HostCell = Pick<
@@ -16,34 +16,30 @@ type HostCell = Pick<
   readonly code: string;
 };
 
-export const planCellEdit = Effect.fn("planCellEdit")(function* (
+/**
+ * Plans the atomic edit that brings the kernel's confirmed cells up to date with VS Code.
+ *
+ * Python can insert a cell before VS Code sees it. Only IDs the editor has
+ * declared, including the initial blank cell, are eligible for deletion.
+ *
+ * @param previous Cells in the order last confirmed by the kernel.
+ * @param incoming Cells in editor order.
+ * @param orderEtag Order tag from the same revision as `previous`.
+ * @param declared Cell IDs the editor has claimed on this connection.
+ * @returns Changes to submit together, or an empty array when the cells already match.
+ */
+export function planCellEdit(
   previous: readonly HostCell[],
   incoming: readonly LocalCell[],
   orderEtag: string,
+  declared: ReadonlySet<CellId>,
 ) {
-  const ids = yield* IdGenerator;
-  const known = new Set(incoming.map((cell) => cell.id));
-  const candidates = previous.filter(
-    (cell) => !known.has(cell.id) && cell.id !== "setup",
-  );
-  const unknown = incoming.filter((cell) => cell.id === undefined);
-  const matches = matchCells(
-    candidates.map((cell) => cell.code),
-    unknown.map((cell) => cell.code),
-  );
-
   const byId = new Map(previous.map((cell) => [cell.id, cell]));
   const changes: Array<typeof Schemas.Change.Type> = [];
   const created: CellId[] = [];
-  let nextMatch = 0;
   const order: CellId[] = [];
   for (const local of incoming) {
-    const match = local.id === undefined ? matches[nextMatch++] : undefined;
-    const id =
-      local.id ??
-      (match === undefined
-        ? Schemas.CellId.make(yield* ids.generateId())
-        : candidates[match].id);
+    const { id } = local;
     const cell = {
       id,
       code: local.code,
@@ -73,30 +69,38 @@ export const planCellEdit = Effect.fn("planCellEdit")(function* (
   const retained = new Set(order);
   const remaining: CellId[] = [];
   for (const { id, etag } of previous) {
-    if (retained.has(id)) remaining.push(id);
+    if (retained.has(id) || !declared.has(id)) remaining.push(id);
     else changes.push({ kind: "delete_cell", id, base_etag: etag });
   }
-  // Creates append and deletes close the gap. Request only the remaining moves.
-  if (!Equal.equals([...remaining, ...created], order)) {
-    changes.push({ kind: "set_order", order, base_etag: orderEtag });
+  // Keep runtime-created cells before their next surviving editor anchor.
+  // The editor may still be applying their insertion when it submits a run.
+  const before = new Map<CellId, CellId[]>();
+  let unanchored: CellId[] = [];
+  for (const { id } of previous) {
+    if (retained.has(id)) {
+      before.set(id, unanchored);
+      unanchored = [];
+    } else if (!declared.has(id)) unanchored.push(id);
   }
-  return { order, changes };
-});
+  const merged = [
+    ...order.flatMap((id) => [...(before.get(id) ?? []), id]),
+    ...unanchored,
+  ];
+  // Creates append and deletes close the gap. Request only the remaining moves.
+  if (!Equal.equals([...remaining, ...created], merged)) {
+    changes.push({ kind: "set_order", order: merged, base_etag: orderEtag });
+  }
+  return changes;
+}
 
 /**
- * Match incoming cells to previous cells by source so a reload keeps their IDs
- * and outputs. Ported from marimo's `cell_matching` so a reload in VS Code
- * pairs cells the way marimo's file watcher does.
+ * Matches cells by source on reload so they keep their IDs and outputs.
  *
- *   pass 1  exact source, nearest previous cell wins for duplicates
- *   pass 2  leftovers paired by minimum total prefix/suffix edit distance,
- *           ties broken by how far a cell would move
+ * Like marimo's `cell_matching`, exact matches prefer the nearest old index.
+ * Remaining cells are paired by minimum total edit distance, with movement
+ * breaking ties. Keeping a plausible match preserves downstream identities.
  *
- * Leftovers are always paired. A wrong pair shows a stale output until the
- * next run. A missed pair gives the cell a new kernel ID and invalidates its
- * dependents.
- *
- * Returns the previous index for each incoming index, `undefined` if new.
+ * @returns The previous index for each incoming cell, or `undefined` for a new cell.
  */
 export function matchCells(
   previous: readonly string[],
@@ -175,7 +179,7 @@ function editDistance(a: string, b: string): number {
   return a.length + b.length - 2 * (prefix + suffix);
 }
 
-/** Kuhn-Munkres minimum-cost assignment. Returns the column for each row. */
+/** Finds the minimum-cost column for each row using the Kuhn-Munkres algorithm. */
 function assignMinimumCost(cost: ReadonlyArray<ReadonlyArray<number>>) {
   const n = cost.length;
   const u = new Array<number>(n + 1).fill(0);

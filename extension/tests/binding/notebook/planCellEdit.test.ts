@@ -1,23 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
-import { Effect, Layer, Schema } from "effect";
-import { IdGenerator } from "effect/ai/IdGenerator";
+import { Schema } from "effect";
 
 import {
   matchCells,
   planCellEdit,
 } from "../../../src/binding/notebook/planCellEdit.ts";
-import * as EffectTest from "../../lib/EffectTest.ts";
 
 describe("planCellEdit", () => {
-  const test = EffectTest.make(
-    Layer.sync(IdGenerator, () => {
-      let counter = 0;
-      return { generateId: () => Effect.sync(() => `new-${++counter}`) };
-    }),
-  );
-
-  const a = Schemas.CellId.make("a");
   const tag = Schemas.Etag.make("etag");
   const config = {
     column: null,
@@ -25,92 +15,29 @@ describe("planCellEdit", () => {
     hide_code: false,
     expand_output: false,
   };
-  function local(code: string, cellId?: typeof Schemas.CellId.Type) {
-    return { id: cellId, code };
-  }
   function cell(key: string, code: string) {
     return { id: Schemas.CellId.make(key), code, name: "_", config, etag: tag };
   }
 
-  test.effect(
-    "leaves matching sources and default metadata alone on first sync",
-    Effect.fn(function* () {
-      expect(
-        yield* planCellEdit([cell("a", "42")], [local("42")], tag),
-      ).toEqual({
-        order: ["a"],
-        changes: [],
-      });
-    }),
-  );
+  it("replaces the starting cell even when the source matches", () => {
+    const blank = cell("blank", "");
+    const id = Schemas.CellId.make("editor");
+    expect(
+      planCellEdit([blank], [{ id, code: "" }], tag, new Set([blank.id])),
+    ).toMatchObject([
+      { kind: "create_cell", cell: { id } },
+      { kind: "delete_cell", id: blank.id },
+    ]);
+  });
 
-  test.effect(
-    "reserves known identities before matching edited and moved cells on reload",
-    Effect.fn(function* () {
-      const result = yield* planCellEdit(
-        [cell("a", "x = 1"), cell("b", "x = 2"), cell("c", "x = 2")],
-        [local("x = 2"), local("x = 2", a), local("x = 3")],
-        tag,
-      );
-      expect(result.order).toEqual(["b", "a", "c"]);
-      expect(result.changes).toEqual([
-        {
-          kind: "replace_cell",
-          cell: expect.objectContaining({ id: "a" }),
-          base_etag: tag,
-        },
-        {
-          kind: "replace_cell",
-          cell: expect.objectContaining({ id: "c" }),
-          base_etag: tag,
-        },
-        { kind: "set_order", order: result.order, base_etag: tag },
-      ]);
-    }),
-  );
-
-  test.effect(
-    "preserves setup identity, appends new cells and deletes missing cells",
-    Effect.fn(function* () {
-      const previous = [cell("setup", "import os"), cell("a", "1")];
-      expect(
-        yield* planCellEdit(
-          previous,
-          [local("1"), local("import os"), local("2")],
-          tag,
-        ),
-      ).toMatchObject({
-        order: ["a", "new-1", "new-2"],
-        changes: [
-          { kind: "create_cell", cell: { id: "new-1" } },
-          { kind: "create_cell", cell: { id: "new-2" } },
-          { kind: "delete_cell", id: "setup", base_etag: tag },
-        ],
-      });
-    }),
-  );
-
-  test.effect(
-    "includes metadata edits and places inserted cells in document order",
-    Effect.fn(function* () {
-      const result = yield* planCellEdit(
-        [cell("a", "1")],
-        [
-          local("2"),
-          { ...local("1", a), name: "named", config: { hide_code: true } },
-        ],
-        tag,
-      );
-      expect(result.changes).toMatchObject([
-        { kind: "create_cell", cell: { id: "new-1" } },
-        {
-          kind: "replace_cell",
-          cell: { id: "a", name: "named", config: { hide_code: true } },
-        },
-        { kind: "set_order", order: ["new-1", "a"] },
-      ]);
-    }),
-  );
+  it("keeps an undeclared runtime insertion when the editor reorders cells", () => {
+    const [a, runtime, b] = ["a", "runtime", "b"].map((id) => cell(id, id));
+    expect(
+      planCellEdit([a, runtime, b], [b, a], tag, new Set([a.id, b.id])),
+    ).toEqual([
+      { kind: "set_order", order: [runtime.id, b.id, a.id], base_etag: tag },
+    ]);
+  });
 });
 
 describe("matchCells", () => {

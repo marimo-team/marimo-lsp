@@ -2,27 +2,27 @@
  * Live cell records are staged until the document that closes their edit.
  */
 import type * as Notebook from "@marimo-team/host-protocol/Notebook";
-import * as S from "@marimo-team/host-protocol/Schemas";
+import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { HashMap, Option, Schema } from "effect";
 
-export type CellId = typeof S.CellId.Type;
-type ExecutionId = typeof S.ExecutionId.Type;
+export type CellId = typeof Schemas.CellId.Type;
+type ExecutionId = typeof Schemas.ExecutionId.Type;
 
 export const Revision = Schema.Struct({
-  document: S.Document,
-  cells: Schema.HashMap(S.CellId, S.Cell),
+  document: Schemas.Document,
+  cells: Schema.HashMap(Schemas.CellId, Schemas.Cell),
 });
 export type Revision = typeof Revision.Type;
 
 const Items = Schema.Struct({
-  execution: Schema.Option(S.Execution),
-  output: Schema.Option(S.Output),
-  consoles: Schema.HashMap(S.ItemId, S.Console),
+  execution: Schema.Option(Schemas.Execution),
+  output: Schema.Option(Schemas.Output),
+  consoles: Schema.HashMap(Schemas.ItemId, Schemas.Console),
 });
 type Items = typeof Items.Type;
 
 function hasExecution(items: Items): items is Items & {
-  readonly execution: Option.Some<typeof S.Execution.Type>;
+  readonly execution: Option.Some<typeof Schemas.Execution.Type>;
 } {
   return Option.isSome(items.execution);
 }
@@ -32,17 +32,20 @@ export type ExecutionItems = typeof ExecutionItems.Type;
 
 export const Model = Schema.Struct({
   live: Schema.Boolean,
-  notebook: Schema.Option(S.Notebook),
+  notebook: Schema.Option(Schemas.Notebook),
   staged: Schema.Struct({
-    document: Schema.Option(S.Document),
+    document: Schema.Option(Schemas.Document),
     cells: Revision.fields.cells,
   }),
   revision: Schema.Option(Revision),
-  runtime: Schema.Option(S.Runtime),
-  runs: Schema.HashMap(S.RunId, S.Run),
-  results: Schema.HashMap(S.ExecutionId, Items),
-  executionsByCell: Schema.HashMap(S.CellId, Schema.Array(S.ExecutionId)),
-  consoleOwners: Schema.HashMap(S.ItemId, S.ExecutionId),
+  runtime: Schema.Option(Schemas.Runtime),
+  runs: Schema.HashMap(Schemas.RunId, Schemas.Run),
+  results: Schema.HashMap(Schemas.ExecutionId, Items),
+  executionsByCell: Schema.HashMap(
+    Schemas.CellId,
+    Schema.Array(Schemas.ExecutionId),
+  ),
+  consoleOwners: Schema.HashMap(Schemas.ItemId, Schemas.ExecutionId),
 });
 export type Model = typeof Model.Type;
 
