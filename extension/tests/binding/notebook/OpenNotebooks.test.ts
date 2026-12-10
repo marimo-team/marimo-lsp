@@ -333,3 +333,66 @@ it.live(
   }),
   30_000,
 );
+
+it.live(
+  "shares one run and its replay across independent editors of the same URI",
+  Effect.fn(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const path = NodePath.join(directory, "shared.py");
+    yield* fs.writeFileString(path, "import marimo\napp = marimo.App()\n");
+    const source = 'with open("calls", "a") as f:\n    f.write("x")\n12345';
+    const open = (sources: string[]) =>
+      new Fake.NotebookDocument(
+        NOTEBOOK_TYPE,
+        Fake.Uri.file(path),
+        new Fake.NotebookData(sources.map(cell)),
+      );
+    const first = open([source, "42"]);
+    const second = open([source, "42"]);
+    const notebooks = yield* OpenNotebooks.Service;
+    const fake = yield* Fake.Service;
+    const ready = yield* Deferred.make<void>();
+    const completed = (doc: Fake.NotebookDocument, index: number) =>
+      notebooks.observe(doc, target).pipe(
+        Stream.tap(() => Deferred.succeed(ready, undefined)),
+        Stream.filter((state) =>
+          cellResults(state).some(
+            ({ cell, results }) =>
+              cell === doc.cellAt(index) &&
+              results.some(
+                ({ execution, output }) =>
+                  execution.value.state.status === "completed" &&
+                  Option.exists(
+                    output,
+                    (o) => o.media?.data.includes("12345") === true,
+                  ),
+              ),
+          ),
+        ),
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption),
+      );
+    yield* fake.openNotebook(first);
+    const observing = yield* completed(second, 0).pipe(Effect.forkScoped);
+    yield* Deferred.await(ready);
+    const run = yield* notebooks.run([first.cellAt(0)], target);
+    const live = yield* Fiber.join(observing);
+    expect(live.id).toBe(first.uri.toString());
+    expect(live.runtime.pipe(Option.getOrThrow).id).toBe(run?.runtime_id);
+    const late = open(["42", source]);
+    const replay = yield* completed(late, 1);
+    expect(replay.id).toBe(live.id);
+    expect(replay.cells[1].id).toBe(live.cells[0].id);
+    expect(Array.from(HashMap.keys(replay.runs))).toContain(run?.id);
+    expect(yield* fs.readFileString(NodePath.join(directory, "calls"))).toBe(
+      "x",
+    );
+    yield* fake.closeNotebook(first);
+    yield* notebooks.observe(first).pipe(Stream.runDrain, Effect.exit);
+    const next = yield* notebooks.run([second.cellAt(0)], target);
+    expect(next?.runtime_id).toBe(run?.runtime_id);
+    expect(next?.id).not.toBe(run?.id);
+  }),
+  30_000,
+);

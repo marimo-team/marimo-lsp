@@ -58,6 +58,7 @@ const start = Effect.fnUntraced(function* (doc: Fake.NotebookDocument) {
       }),
     );
     return Effect.succeed({
+      initialCells: [],
       run: () => run,
       cancel: () => run,
       interrupt: Effect.void,
@@ -69,7 +70,7 @@ const start = Effect.fnUntraced(function* (doc: Fake.NotebookDocument) {
   });
   const notebook = yield* Notebook.make(doc);
   yield* notebook.run(doc.getCells(), { pythonExecutable: "python" });
-  const current = notebook.changes.pipe(
+  const current = notebook.observe().pipe(
     Stream.runHead,
     Effect.flatMap(Effect.fromOption),
   );

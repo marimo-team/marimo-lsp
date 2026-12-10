@@ -21,12 +21,12 @@ import {
   Schema,
   SubscriptionRef,
 } from "effect";
-import { IdGenerator } from "effect/ai/IdGenerator";
 import type * as vscode from "vscode";
 
 import { VscodeNotebookCellSchema } from "../../commands/Invocation.ts";
+import * as Launcher from "../../host/Launcher.ts";
 import * as Kernel from "../../host/notebook/Kernel.ts";
-import { LocalCell } from "./planCellEdit.ts";
+import { LocalCell, matchCells } from "./planCellEdit.ts";
 
 type CellId = typeof S.CellId.Type;
 type ExecutionId = typeof S.ExecutionId.Type;
@@ -126,9 +126,11 @@ const empty: Omit<Model, "id" | "cells" | "metadata"> = {
 function readCells(
   document: vscode.NotebookDocument,
   previous: readonly Source[],
+  opening = false,
 ) {
   const sources = new Map(previous.map((source) => [source.cell, source]));
-  return document.getCells().map((cell) => {
+  const assigned = new Set<CellId>();
+  return document.getCells().map((cell, index) => {
     const source = sources.get(cell);
     if (
       source &&
@@ -136,12 +138,23 @@ function readCells(
       source.metadata === cell.metadata
     )
       return source;
+    const initial = opening
+      ? typeof cell.metadata.id === "string"
+        ? cell.metadata.id
+        : `editor/${index}`
+      : undefined;
+    const id =
+      source?.id ??
+      S.CellId.make(
+        cell.metadata.id === "setup"
+          ? "setup"
+          : initial && !assigned.has(S.CellId.make(initial))
+            ? initial
+            : crypto.randomUUID(),
+      );
+    assigned.add(id);
     return {
-      id:
-        source?.id ??
-        (cell.metadata.id === "setup"
-          ? S.CellId.make("setup")
-          : S.CellId.make(crypto.randomUUID())),
+      id,
       cell: Equal.byReferenceUnsafe(cell),
       code: cell.document.getText(),
       metadata: cell.metadata,
@@ -334,7 +347,7 @@ const bind = Effect.fnUntraced(function* (
     Model.make({
       ...empty,
       id: notebookId,
-      cells: readCells(document, []),
+      cells: readCells(document, [], true),
       metadata: document.metadata,
     }),
   );
@@ -370,6 +383,35 @@ const bind = Effect.fnUntraced(function* (
         model = update(model, messageFromKernel(event)).model;
       return { model };
     });
+  // The codec assigns IDs in file order. A saved reorder can give a late
+  // editor different IDs from the ones already used by the running host.
+  const rebind = (host: readonly LocalCell[]) =>
+    commit((model) => {
+      if (!host.length) return undefined;
+      const matches = matchCells(
+        host.map((c) => c.code),
+        model.cells.map((c) => c.code.replaceAll("\r\n", "\n")),
+      );
+      const exact = matches.map((index, i) =>
+        index !== undefined &&
+        host[index].code === model.cells[i].code.replaceAll("\r\n", "\n")
+          ? host[index].id
+          : undefined,
+      );
+      const reserved = new Set(exact);
+      const cells = model.cells.map((cell, i) => ({
+        ...cell,
+        id:
+          exact[i] ??
+          (reserved.has(cell.id)
+            ? S.CellId.make(crypto.randomUUID())
+            : cell.id),
+      }));
+      return update(
+        model,
+        Message.ChangedEditorDocument({ cells, metadata: model.metadata }),
+      );
+    });
   const prepareRun = Effect.fnUntraced(function* (
     cells: readonly vscode.NotebookCell[],
   ) {
@@ -400,6 +442,7 @@ const bind = Effect.fnUntraced(function* (
     changes: SubscriptionRef.changes(state),
     readDocument,
     prepareRun,
+    rebind,
     releaseKernel,
     receiveKernelEvents,
   };
@@ -425,8 +468,7 @@ export const make = Effect.fnUntraced(function* (
   const closed = yield* Deferred.make<void>();
   yield* Effect.addFinalizer(() => Deferred.succeed(closed, undefined));
   let current: Connection | undefined;
-  const ids = yield* IdGenerator;
-  const notebookId = S.NotebookId.make(yield* ids.generateId());
+  const notebookId = S.NotebookId.make(document.uri.toString());
   const state = yield* bind(document, notebookId);
   const lock = yield* Semaphore.make(1);
   const whileOpen = <A, E>(effect: Effect.Effect<A, E>) =>
@@ -440,11 +482,16 @@ export const make = Effect.fnUntraced(function* (
     yield* state.releaseKernel;
     yield* Scope.close(connection.scope, Exit.void);
   });
-  const connect = Effect.fnUntraced(function* (target: Target) {
+  let firstAttachment = true;
+  const connect = Effect.fnUntraced(function* (
+    target: Target,
+    attachOnly = false,
+  ) {
     const child = yield* Scope.fork(scope);
     const kernel = yield* Kernel.make({
       notebookId,
       ...target,
+      attachOnly,
       notebookPath: document.uri.fsPath,
     }).pipe(
       Scope.provide(child),
@@ -457,6 +504,11 @@ export const make = Effect.fnUntraced(function* (
       target,
       exited: false,
     };
+    if (current) yield* disconnect(current);
+    if (firstAttachment) {
+      yield* state.rebind(kernel.initialCells);
+      firstAttachment = false;
+    }
     current = connection;
     yield* kernel.events.pipe(
       Stream.runForEach((batch) => {
@@ -517,7 +569,29 @@ export const make = Effect.fnUntraced(function* (
     interrupt: withKernel((kernel) => kernel.interrupt),
     restart: withKernel((kernel) => kernel.restart),
     stop: withKernel((kernel) => kernel.stop),
-    changes,
+    observe: (target?: Target) =>
+      target && !document.isUntitled && document.uri.scheme === "file"
+        ? changes.pipe(
+            Stream.drainFork(
+              Launcher.availability(document.uri.fsPath).pipe(
+                Stream.runForEach(() =>
+                  whileOpen(
+                    Effect.suspend(() =>
+                      current &&
+                      !current.exited &&
+                      current.target.pythonExecutable ===
+                        target.pythonExecutable
+                        ? Effect.void
+                        : connect(target, true).pipe(Effect.ignore),
+                    ),
+                  ),
+                ),
+                Effect.provideContext(context),
+                Stream.fromEffect,
+              ),
+            ),
+          )
+        : changes,
     readDocument: state.readDocument,
   };
 });
