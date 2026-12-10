@@ -15,6 +15,10 @@ Start architectural investigation from the current entry points:
 Use `rg` and the source tree to discover current modules. Do not rely on
 documentation inventories of filenames; this codebase changes frequently.
 
+Begin JSDoc with a one-sentence summary. For a module comment, put `@module`
+on its own line after the summary. Add a separate paragraph only when callers
+need more detail.
+
 ## Tooling
 
 - Never invoke `python`, `python3`, or `pip` directly. Always use `uv`.
