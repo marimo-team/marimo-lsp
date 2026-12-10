@@ -8,6 +8,7 @@
  */
 import * as S from "@marimo-team/host-protocol/Schemas";
 import {
+  Context,
   Data,
   Deferred,
   Exit,
@@ -21,6 +22,7 @@ import {
   Schema,
   SubscriptionRef,
 } from "effect";
+import { SecureRandom } from "effect/crypto";
 import type * as vscode from "vscode";
 
 import { VscodeNotebookCellSchema } from "../../commands/Invocation.ts";
@@ -30,6 +32,16 @@ import { LocalCell, matchExactCells } from "./planCellEdit.ts";
 
 type CellId = typeof S.CellId.Type;
 type ExecutionId = typeof S.ExecutionId.Type;
+
+/** Mints an ID for a new editor cell that other windows can refer to. */
+export const CellIds = Context.Reference<{ readonly create: () => CellId }>(
+  "@marimo/Notebook/CellIds",
+  {
+    defaultValue: () => ({
+      create: () => S.CellId.make(SecureRandom.uuidV4Unsafe()),
+    }),
+  },
+);
 
 class DocumentError extends Data.TaggedError("Notebook.DocumentError")<{
   readonly message: string;
@@ -124,6 +136,7 @@ const empty: Omit<Model, "id" | "cells" | "metadata"> = {
 };
 /** Reuse the source text of unchanged cells on an edit or reorder. */
 function readCells(
+  createId: () => CellId,
   document: vscode.NotebookDocument,
   previous: readonly Source[],
   opening = false,
@@ -145,13 +158,11 @@ function readCells(
       : undefined;
     const id =
       source?.id ??
-      S.CellId.make(
-        cell.metadata.id === "setup"
-          ? "setup"
-          : initial && !assigned.has(S.CellId.make(initial))
-            ? initial
-            : crypto.randomUUID(),
-      );
+      (cell.metadata.id === "setup"
+        ? S.CellId.make("setup")
+        : initial && !assigned.has(S.CellId.make(initial))
+          ? S.CellId.make(initial)
+          : createId());
     assigned.add(id);
     return {
       id,
@@ -343,11 +354,12 @@ const bind = Effect.fnUntraced(function* (
   document: vscode.NotebookDocument,
   notebookId: typeof S.NotebookId.Type,
 ) {
+  const { create } = yield* CellIds;
   const state = yield* SubscriptionRef.make(
     Model.make({
       ...empty,
       id: notebookId,
-      cells: readCells(document, [], true),
+      cells: readCells(create, document, [], true),
       metadata: document.metadata,
     }),
   );
@@ -368,7 +380,7 @@ const bind = Effect.fnUntraced(function* (
   const readDocument = commit((previous) => {
     if (document.version === editorVersion) return undefined;
     editorVersion = document.version;
-    const cells = readCells(document, previous.cells);
+    const cells = readCells(create, document, previous.cells);
     return update(
       previous,
       Message.ChangedEditorDocument({ cells, metadata: document.metadata }),
@@ -398,11 +410,7 @@ const bind = Effect.fnUntraced(function* (
       const reserved = new Set(exact);
       const cells = model.cells.map((cell, i) => ({
         ...cell,
-        id:
-          exact[i] ??
-          (reserved.has(cell.id)
-            ? S.CellId.make(crypto.randomUUID())
-            : cell.id),
+        id: exact[i] ?? (reserved.has(cell.id) ? create() : cell.id),
       }));
       return update(
         model,

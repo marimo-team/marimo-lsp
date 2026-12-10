@@ -20,6 +20,33 @@ import { layer as hostLayer } from "../../lib/hostLayer.ts";
 const document = () =>
   new Fake.NotebookDocument(NOTEBOOK_TYPE, Fake.Uri.file("/notebook.py"));
 
+it.effect("preserves decoded IDs and mints once for each inserted cell", () =>
+  Effect.gen(function* () {
+    const doc = document();
+    const original = new Fake.NotebookCellData(2, "1", "python");
+    original.metadata = { id: "Hbol" };
+    doc.insertCells(0, [original]);
+    let sequence = 0;
+    const notebook = yield* Notebook.make(doc).pipe(
+      Effect.provideService(Notebook.CellIds, {
+        create: () => S.CellId.make(`new-${++sequence}`),
+      }),
+    );
+    for (const source of ["2", "3"]) {
+      doc.insertCells(0, [new Fake.NotebookCellData(2, source, "python")]);
+      yield* notebook.readDocument;
+    }
+    const state = yield* notebook
+      .observe()
+      .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
+    expect(state.cells.map((cell) => [cell.code, cell.id])).toEqual([
+      ["3", "new-2"],
+      ["2", "new-1"],
+      ["1", "Hbol"],
+    ]);
+  }).pipe(Effect.provide([Fake.layer, hostLayer])),
+);
+
 // Finish each delivery after the notebook has processed the stream element.
 const input = <A>() =>
   Effect.gen(function* () {
