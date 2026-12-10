@@ -445,9 +445,7 @@ const bind = Effect.fnUntraced(function* (
   };
 });
 
-export interface Target {
-  readonly pythonExecutable: string;
-}
+export type Target = Launcher.Target;
 
 interface Connection {
   readonly kernel: Kernel.Interface;
@@ -482,13 +480,20 @@ export const make = Effect.fnUntraced(function* (
   let firstAttachment = true;
   const connect = Effect.fnUntraced(function* (
     target: Target,
-    attachOnly = false,
+    mode: Launcher.Mode,
   ) {
+    if (
+      current &&
+      !current.exited &&
+      current.target.pythonExecutable === target.pythonExecutable &&
+      current.target.controllerId === target.controllerId
+    )
+      return current.kernel;
     const child = yield* Scope.fork(scope);
     const kernel = yield* Kernel.make({
       notebookId,
-      ...target,
-      attachOnly,
+      target,
+      mode,
       notebookPath: document.uri.fsPath,
     }).pipe(
       Scope.provide(child),
@@ -501,6 +506,7 @@ export const make = Effect.fnUntraced(function* (
       target,
       exited: false,
     };
+    // Keep the existing attachment until its replacement is ready.
     if (current) yield* disconnect(current);
     if (firstAttachment) {
       yield* state.rebind(kernel.initialCells);
@@ -515,22 +521,13 @@ export const make = Effect.fnUntraced(function* (
       }),
       Effect.forkIn(child),
     );
-    return connection;
+    return kernel;
   });
   const run = Effect.fnUntraced(
     function* (cells: readonly vscode.NotebookCell[], target: Target) {
-      let connection = current;
-      if (
-        connection &&
-        (connection.exited ||
-          connection.target.pythonExecutable !== target.pythonExecutable)
-      ) {
-        yield* disconnect(connection);
-        connection = undefined;
-      }
-      const entry = connection ?? (yield* connect(target));
+      const kernel = yield* connect(target, "start");
       const declaration = yield* state.prepareRun(cells);
-      return yield* entry.kernel.run(declaration.cells, declaration.targets);
+      return yield* kernel.run(declaration.cells, declaration.targets);
     },
     Effect.mapError(Kernel.asError),
     whileOpen,
@@ -563,19 +560,12 @@ export const make = Effect.fnUntraced(function* (
   function observe(target?: Target) {
     if (!target || document.isUntitled || document.uri.scheme !== "file")
       return changes;
-    const attach = Effect.fnUntraced(function* () {
-      if (
-        current &&
-        !current.exited &&
-        current.target.pythonExecutable === target.pythonExecutable
-      )
-        return;
-      yield* connect(target, true).pipe(Effect.ignore);
-    }, whileOpen);
     return changes.pipe(
       Stream.mergeEffect(
         Launcher.availability(notebookId).pipe(
-          Stream.runForEach(attach),
+          Stream.runForEach(() =>
+            whileOpen(connect(target, "attach")).pipe(Effect.ignore),
+          ),
           Effect.provideContext(context),
         ),
       ),

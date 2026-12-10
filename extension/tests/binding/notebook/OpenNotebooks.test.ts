@@ -270,6 +270,16 @@ it.live(
       }),
     );
 
+    const firstCell = document.cellAt(0);
+    const failed = yield* notebook
+      .run([firstCell], {
+        pythonExecutable: NodePath.join(directory, "missing-python"),
+      })
+      .pipe(Effect.result);
+    expect(Result.isFailure(failed)).toBe(true);
+    const resumed = yield* notebook.run([firstCell], target);
+    expect(resumed?.runtime_id).toBe(result.execution.runtime_id);
+
     expect(yield* fs.readFileString(path)).toBe(source);
     yield* fake.closeNotebook(document);
     yield* Fiber.join(reader);
