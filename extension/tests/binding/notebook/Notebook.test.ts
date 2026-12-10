@@ -12,39 +12,41 @@ import { layer as hostLayer } from "../../lib/hostLayer.ts";
 const document = () =>
   new Fake.NotebookDocument(NOTEBOOK_TYPE, Fake.Uri.file("/notebook.py"));
 
-it.effect("preserves decoded IDs and mints once for each inserted cell", () =>
-  Effect.gen(function* () {
-    const doc = document();
-    const original = new Fake.NotebookCellData(2, "1", "python");
-    original.metadata = { id: "Hbol" };
-    const missingId = new Fake.NotebookCellData(2, "0", "python");
-    missingId.metadata = { id: "" };
-    doc.insertCells(0, [original, missingId]);
-    let sequence = 0;
-    const notebook = yield* Notebook.make(doc).pipe(
-      Effect.provideService(Notebook.CellIds, {
-        create: () => S.CellId.make(`new-${++sequence}`),
-      }),
-    );
-    for (const source of ["2", "3"]) {
-      doc.insertCells(0, [new Fake.NotebookCellData(2, source, "python")]);
-      yield* notebook.readDocument;
-    }
-    const state = yield* notebook.changes.pipe(
-      Stream.runHead,
-      Effect.flatMap(Effect.fromOption),
-    );
-    expect(state.cells.map((cell) => [cell.code, cell.id])).toEqual([
-      ["3", "new-3"],
-      ["2", "new-2"],
-      ["1", "Hbol"],
-      ["0", "new-1"],
-    ]);
-  }).pipe(Effect.provide([Fake.layer, hostLayer])),
+it.effect(
+  "preserves IDs from the file and assigns each inserted cell one ID",
+  () =>
+    Effect.gen(function* () {
+      const doc = document();
+      const original = new Fake.NotebookCellData(2, "1", "python");
+      original.metadata = { id: "Hbol" };
+      const missingId = new Fake.NotebookCellData(2, "0", "python");
+      missingId.metadata = { id: "" };
+      doc.insertCells(0, [original, missingId]);
+      let sequence = 0;
+      const notebook = yield* Notebook.make(doc).pipe(
+        Effect.provideService(Notebook.CellIds, {
+          create: () => S.CellId.make(`new-${++sequence}`),
+        }),
+      );
+      for (const source of ["2", "3"]) {
+        doc.insertCells(0, [new Fake.NotebookCellData(2, source, "python")]);
+        yield* notebook.refreshFromEditor;
+      }
+      const state = yield* notebook.changes.pipe(
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption),
+      );
+      expect(state.cells.map((cell) => [cell.code, cell.id])).toEqual([
+        ["3", "new-3"],
+        ["2", "new-2"],
+        ["1", "Hbol"],
+        ["0", "new-1"],
+      ]);
+    }).pipe(Effect.provide([Fake.layer, hostLayer])),
 );
 
-const start = Effect.fnUntraced(function* (doc: Fake.NotebookDocument) {
-  const records = yield* Queue.unbounded<readonly Kernel.Event[]>();
+const startNotebook = Effect.fnUntraced(function* (doc: Fake.NotebookDocument) {
+  const kernelEvents = yield* Queue.unbounded<readonly Kernel.Event[]>();
   using makeKernel = vi.spyOn(Kernel, "make");
   makeKernel.mockImplementationOnce(({ notebookId }) => {
     const run = Effect.succeed(
@@ -63,7 +65,7 @@ const start = Effect.fnUntraced(function* (doc: Fake.NotebookDocument) {
       interrupt: Effect.void,
       restart: Effect.void,
       stop: Effect.void,
-      events: Stream.fromQueue(records),
+      events: Stream.fromQueue(kernelEvents),
       codeModeChanges: Stream.empty,
     });
   });
@@ -72,16 +74,16 @@ const start = Effect.fnUntraced(function* (doc: Fake.NotebookDocument) {
   const states = yield* Stream.toQueue(notebook.changes, {
     capacity: "unbounded",
   });
-  return { states, records };
+  return { states, kernelEvents };
 });
 
 it.effect(
-  "keeps a predecessor's output through a queued rerun, even if its output arrived first",
+  "keeps the previous output during a queued rerun when output arrives before its execution",
   () =>
     Effect.gen(function* () {
       const doc = document();
       doc.insertCells(0, [new Fake.NotebookCellData(2, "1", "python")]);
-      const { states, records } = yield* start(doc);
+      const { states, kernelEvents } = yield* startNotebook(doc);
       const id = (yield* Queue.take(states)).cells[0].id;
       const execution = S.Execution.make({
         id: S.ExecutionId.make("e"),
@@ -105,7 +107,7 @@ it.effect(
         media: { mimetype: "text/plain", data: "1" },
       });
       const receive = Effect.fnUntraced(function* (event: Kernel.Event) {
-        yield* Queue.offer(records, [event]);
+        yield* Queue.offer(kernelEvents, [event]);
         const state = yield* Queue.take(states);
         expect(Schema.is(Notebook.Model)(state)).toBe(true);
         return state;

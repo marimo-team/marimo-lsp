@@ -3,8 +3,9 @@
  *
  * @module
  *
- * VS Code supplies each cell's identity. Kernel records can arrive out of
- * order, so the model holds an output until its execution identifies the cell.
+ * A cell keeps its ID when it moves. Kernel output refers to an execution ID,
+ * so the model can attach the output to the right cell even if the execution
+ * record arrives later.
  */
 import * as S from "@marimo-team/host-protocol/Schemas";
 import {
@@ -33,7 +34,7 @@ type ExecutionId = typeof S.ExecutionId.Type;
 
 const isCellId = Schema.is(S.CellId);
 
-/** Mints the protocol ID used by the editor and its kernel for a new cell. */
+/** Generates a UUID for each new cell unless the caller supplies a different ID generator. */
 export const CellIds = Context.Reference<{ readonly create: () => CellId }>(
   "@marimo/Notebook/CellIds",
   {
@@ -43,62 +44,84 @@ export const CellIds = Context.Reference<{ readonly create: () => CellId }>(
   },
 );
 
-const Items = Schema.Struct({
+const ExecutionRecords = Schema.Struct({
   execution: Schema.Option(S.Execution),
   output: Schema.Option(S.Output),
   consoles: Schema.HashMap(S.ItemId, S.Console),
 });
-type Items = typeof Items.Type;
+type ExecutionRecords = typeof ExecutionRecords.Type;
 
-function hasExecution(items: Items): items is Items & {
+function hasExecution(
+  records: ExecutionRecords,
+): records is ExecutionRecords & {
   readonly execution: Option.Some<typeof S.Execution.Type>;
 } {
-  return Option.isSome(items.execution);
+  return Option.isSome(records.execution);
 }
 
-const ExecutionItems = Items.pipe(Schema.refine(hasExecution));
-export type ExecutionItems = typeof ExecutionItems.Type;
+const CellResult = ExecutionRecords.pipe(Schema.refine(hasExecution));
+/** An execution for a cell, together with any output and console entries received so far. */
+export type CellResult = typeof CellResult.Type;
 
 const decodeCells = Schema.decodeUnknownEffect(Schema.Array(LocalCell));
 const Metadata = Schema.Record(Schema.String, Schema.Unknown);
-const Source = Schema.Struct({
+const CellSnapshot = Schema.Struct({
   id: S.CellId,
+  /** The live VS Code cell. Read `code` for the text captured in this snapshot. */
   cell: VscodeNotebookCellSchema,
   code: Schema.String,
   metadata: Metadata,
+  /** The text document version when the source was read. */
   version: Schema.Number,
 });
-type Source = typeof Source.Type;
+type CellSnapshot = typeof CellSnapshot.Type;
 
-const Results = Schema.HashMap(S.CellId, Schema.Array(ExecutionItems));
+const Results = Schema.HashMap(S.CellId, Schema.Array(CellResult));
 type Results = typeof Results.Type;
 
+/**
+ * A snapshot of one open document and the kernel activity associated with it.
+ *
+ * Use `cells` for the current editor order and look up each cell's ID in
+ * `results`. A cell can move while it runs, so its index is only valid
+ * for this snapshot.
+ */
 export const Model = Schema.Struct({
+  /** The notebook URI as a string. Different windows can have the same notebook ID. */
   id: S.NotebookId,
-  cells: Schema.Array(Source),
+  /** Cells in editor order, including unsaved edits. */
+  cells: Schema.Array(CellSnapshot),
+  /** Notebook-wide metadata from VS Code, including the marimo app configuration. */
   metadata: Metadata,
+  /** The runtime most recently reported by the kernel, if one is available. */
   runtime: Schema.Option(S.Runtime),
+  /** Run receipts and their latest status, keyed by run ID. */
   runs: Schema.HashMap(S.RunId, S.Run),
-  items: Schema.HashMap(S.ExecutionId, Items),
+  /** Execution, output, and console records grouped by execution ID. Output can arrive first. */
+  recordsByExecution: Schema.HashMap(S.ExecutionId, ExecutionRecords),
+  /** Execution IDs in the order their execution records first arrived for each cell. */
   executionsByCell: Schema.HashMap(S.CellId, Schema.Array(S.ExecutionId)),
+  /** Maps a console entry ID to the execution that owns it, so a removal needs only the entry ID. */
   consoleOwners: Schema.HashMap(S.ItemId, S.ExecutionId),
+  /** Results keyed by cell ID. A queued rerun can appear alongside the previous execution's output. */
   results: Results,
 });
 export type Model = typeof Model.Type;
 
-const empty: Omit<Model, "id" | "cells" | "metadata"> = {
+const emptyKernelState: Omit<Model, "id" | "cells" | "metadata"> = {
   runtime: Option.none(),
   runs: HashMap.empty(),
-  items: HashMap.empty(),
+  recordsByExecution: HashMap.empty(),
   executionsByCell: HashMap.empty(),
   consoleOwners: HashMap.empty(),
   results: HashMap.empty(),
 };
-/** Reuse the source text of unchanged cells on an edit or reorder. */
+
+/** Reads the cells in editor order and reuses each unchanged cell's snapshot. */
 function readCells(
   createId: () => CellId,
   document: vscode.NotebookDocument,
-  previous: readonly Source[],
+  previous: readonly CellSnapshot[],
   opening = false,
 ) {
   const sources = new Map(previous.map((source) => [source.cell, source]));
@@ -111,6 +134,7 @@ function readCells(
       source.metadata === cell.metadata
     )
       return source;
+    // On open, reuse IDs from the file. Pasted cells can carry another cell's metadata.
     const initial =
       opening && isCellId(cell.metadata.id) ? cell.metadata.id : undefined;
     const id =
@@ -131,17 +155,17 @@ function readCells(
   });
 }
 
-function executionCell(group: Items) {
+function executionCellId(group: ExecutionRecords) {
   return Option.flatMapNullishOr(group.execution, ({ cell_id }) => cell_id);
 }
 
 function clearKernel(model: Model): Model {
-  return { ...model, ...empty };
+  return { ...model, ...emptyKernelState };
 }
 
 function applyKernelEvent(model: Model, event: Kernel.Event): Model {
-  const itemsFor = (id: ExecutionId): Items =>
-    Option.getOrElse(HashMap.get(model.items, id), () => ({
+  const recordsForExecution = (id: ExecutionId): ExecutionRecords =>
+    Option.getOrElse(HashMap.get(model.recordsByExecution, id), () => ({
       execution: Option.none(),
       output: Option.none(),
       consoles: HashMap.empty(),
@@ -150,7 +174,7 @@ function applyKernelEvent(model: Model, event: Kernel.Event): Model {
   // A queued rerun and its predecessor's output can both belong to the same cell.
   function resultsForCell(
     cell: Option.Option<CellId>,
-    items: Model["items"],
+    recordsByExecution: Model["recordsByExecution"],
     executionsByCell = model.executionsByCell,
   ): Pick<Model, "results"> {
     const { results } = model;
@@ -160,7 +184,7 @@ function applyKernelEvent(model: Model, event: Kernel.Event): Model {
       HashMap.get(executionsByCell, id),
       () => [],
     )
-      .map((execution) => HashMap.getUnsafe(items, execution))
+      .map((execution) => HashMap.getUnsafe(recordsByExecution, execution))
       .filter(hasExecution);
     return {
       results: entries.length
@@ -190,8 +214,8 @@ function applyKernelEvent(model: Model, event: Kernel.Event): Model {
     }),
     Execution: ({ execution }) => {
       const { cell_id, id } = execution;
-      const group = itemsFor(id);
-      const items = HashMap.set(model.items, id, {
+      const group = recordsForExecution(id);
+      const recordsByExecution = HashMap.set(model.recordsByExecution, id, {
         ...group,
         execution: Option.some(execution),
       });
@@ -207,20 +231,20 @@ function applyKernelEvent(model: Model, event: Kernel.Event): Model {
           : model.executionsByCell;
       return {
         ...model,
-        items,
+        recordsByExecution,
         executionsByCell,
         ...resultsForCell(
           Option.fromNullishOr(cell_id),
-          items,
+          recordsByExecution,
           executionsByCell,
         ),
       };
     },
     ExecutionRemoved: ({ id }) => {
-      const previous = HashMap.get(model.items, id);
+      const previous = HashMap.get(model.recordsByExecution, id);
       if (Option.isNone(previous)) return model;
       const group = previous.value;
-      const cell = executionCell(group);
+      const cell = executionCellId(group);
       let executionsByCell = model.executionsByCell;
       if (Option.isSome(cell)) {
         const remaining = HashMap.getUnsafe(
@@ -231,74 +255,86 @@ function applyKernelEvent(model: Model, event: Kernel.Event): Model {
           ? HashMap.set(executionsByCell, cell.value, remaining)
           : HashMap.remove(executionsByCell, cell.value);
       }
-      const items = HashMap.remove(model.items, id);
+      const recordsByExecution = HashMap.remove(model.recordsByExecution, id);
       return {
         ...model,
-        items,
+        recordsByExecution,
         executionsByCell,
         consoleOwners: HashMap.removeMany(
           model.consoleOwners,
           HashMap.keys(group.consoles),
         ),
-        ...resultsForCell(cell, items, executionsByCell),
+        ...resultsForCell(cell, recordsByExecution, executionsByCell),
       };
     },
     Output: ({ output }) => {
-      const group = itemsFor(output.execution_id);
-      const items = HashMap.set(model.items, output.execution_id, {
-        ...group,
-        output: Option.some(output),
-      });
+      const group = recordsForExecution(output.execution_id);
+      const recordsByExecution = HashMap.set(
+        model.recordsByExecution,
+        output.execution_id,
+        {
+          ...group,
+          output: Option.some(output),
+        },
+      );
       return {
         ...model,
-        items,
-        ...resultsForCell(executionCell(group), items),
+        recordsByExecution,
+        ...resultsForCell(executionCellId(group), recordsByExecution),
       };
     },
     Console: ({ console: entry }) => {
-      const group = itemsFor(entry.execution_id);
-      const items = HashMap.set(model.items, entry.execution_id, {
-        ...group,
-        consoles: HashMap.set(group.consoles, entry.id, entry),
-      });
+      const group = recordsForExecution(entry.execution_id);
+      const recordsByExecution = HashMap.set(
+        model.recordsByExecution,
+        entry.execution_id,
+        {
+          ...group,
+          consoles: HashMap.set(group.consoles, entry.id, entry),
+        },
+      );
       return {
         ...model,
-        items,
+        recordsByExecution,
         consoleOwners: HashMap.set(
           model.consoleOwners,
           entry.id,
           entry.execution_id,
         ),
-        ...resultsForCell(executionCell(group), items),
+        ...resultsForCell(executionCellId(group), recordsByExecution),
       };
     },
     ConsoleRemoved: ({ id }) => {
       const owner = HashMap.get(model.consoleOwners, id);
       if (Option.isNone(owner)) return model;
-      const group = itemsFor(owner.value);
-      const items = HashMap.set(model.items, owner.value, {
-        ...group,
-        consoles: HashMap.remove(group.consoles, id),
-      });
+      const group = recordsForExecution(owner.value);
+      const recordsByExecution = HashMap.set(
+        model.recordsByExecution,
+        owner.value,
+        {
+          ...group,
+          consoles: HashMap.remove(group.consoles, id),
+        },
+      );
       return {
         ...model,
-        items,
+        recordsByExecution,
         consoleOwners: HashMap.remove(model.consoleOwners, id),
-        ...resultsForCell(executionCell(group), items),
+        ...resultsForCell(executionCellId(group), recordsByExecution),
       };
     },
   });
 }
 
-/** Bind one editor document to its kernel records and publish confirmed model changes. */
-const bind = Effect.fnUntraced(function* (
+/** Tracks editor changes and kernel events in the same observable model. */
+const makeNotebookState = Effect.fnUntraced(function* (
   document: vscode.NotebookDocument,
   notebookId: typeof S.NotebookId.Type,
 ) {
   const { create } = yield* CellIds;
   const state = yield* SubscriptionRef.make(
     Model.make({
-      ...empty,
+      ...emptyKernelState,
       id: notebookId,
       cells: readCells(create, document, [], true),
       metadata: document.metadata,
@@ -312,7 +348,7 @@ const bind = Effect.fnUntraced(function* (
     });
   }
   let editorVersion = document.version;
-  const readDocument = commit((model) => {
+  const refreshFromEditor = commit((model) => {
     if (document.version === editorVersion) return model;
     editorVersion = document.version;
     const cells = readCells(create, document, model.cells);
@@ -329,13 +365,14 @@ const bind = Effect.fnUntraced(function* (
   });
 
   const releaseKernel = commit(clearKernel);
-  // A replay becomes visible to subscribers as one confirmed model.
+  // Publish the whole batch so a subscriber sees a complete replay.
   const receiveKernelEvents = (batch: readonly Kernel.Event[]) =>
     commit((model) => batch.reduce(applyKernelEvent, model));
+  // Sync the whole document so the kernel sees edits to dependencies outside the selection.
   const prepareRun = Effect.fnUntraced(function* (
     cells: readonly vscode.NotebookCell[],
   ) {
-    yield* readDocument;
+    yield* refreshFromEditor;
     const sources = (yield* SubscriptionRef.get(state)).cells;
     const targets: CellId[] = [];
     for (const cell of cells) {
@@ -360,25 +397,35 @@ const bind = Effect.fnUntraced(function* (
   return {
     current: SubscriptionRef.get(state),
     changes: SubscriptionRef.changes(state),
-    readDocument,
+    refreshFromEditor,
     prepareRun,
     releaseKernel,
     receiveKernelEvents,
   };
 });
 
-export interface Target {
+/** Identifies the Python environment and optional VS Code controller for a run. */
+export interface RunTarget {
   readonly pythonExecutable: string;
+  /** A run from a different controller opens a new connection, even with the same executable. */
   readonly controllerId?: string;
 }
 
 interface Connection {
   readonly kernel: Kernel.Interface;
   readonly scope: Scope.Closeable;
-  readonly target: Target;
+  readonly target: RunTarget;
   exited: boolean;
 }
 
+/**
+ * Creates a notebook session in the caller's scope.
+ *
+ * The session starts with the current editor contents. Call `refreshFromEditor`
+ * after a document change. Each subscriber to `changes` receives the current
+ * model and subsequent updates. The first run opens the kernel connection.
+ * Closing the scope releases the connection and ends the stream.
+ */
 export const make = Effect.fnUntraced(function* (
   document: vscode.NotebookDocument,
 ) {
@@ -389,7 +436,7 @@ export const make = Effect.fnUntraced(function* (
   yield* Effect.addFinalizer(() => Deferred.succeed(closed, undefined));
   let current: Connection | undefined;
   const notebookId = S.NotebookId.make(document.uri.toString());
-  const state = yield* bind(document, notebookId);
+  const state = yield* makeNotebookState(document, notebookId);
   const lock = yield* Semaphore.make(1);
   const whileOpen = <A, E>(effect: Effect.Effect<A, E>) =>
     Effect.raceFirst(
@@ -402,7 +449,7 @@ export const make = Effect.fnUntraced(function* (
     yield* state.releaseKernel;
     yield* Scope.close(connection.scope, Exit.void);
   });
-  const connect = Effect.fnUntraced(function* (target: Target) {
+  const connect = Effect.fnUntraced(function* (target: RunTarget) {
     if (
       current &&
       !current.exited &&
@@ -441,7 +488,7 @@ export const make = Effect.fnUntraced(function* (
   });
   const run = Effect.fnUntraced(function* (
     cells: readonly vscode.NotebookCell[],
-    target: Target,
+    target: RunTarget,
   ) {
     const kernel = yield* connect(target);
     const declaration = yield* state.prepareRun(cells);
@@ -479,6 +526,6 @@ export const make = Effect.fnUntraced(function* (
     restart: withKernel((kernel) => kernel.restart),
     stop: withKernel((kernel) => kernel.stop),
     changes,
-    readDocument: state.readDocument,
+    refreshFromEditor: state.refreshFromEditor,
   };
 });

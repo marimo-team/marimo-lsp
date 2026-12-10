@@ -1,4 +1,3 @@
-/** Exercise the VS Code boundary with a real private host and successive kernels. */
 import * as NodePath from "node:path";
 
 import { expect } from "@effect/vitest";
@@ -41,7 +40,7 @@ it.live(
   "lists open marimo documents and observes unsaved edits before a host exists",
   Effect.fn(function* () {
     const fake = yield* Fake.Service;
-    const host = yield* OpenNotebooks.Service;
+    const notebooks = yield* OpenNotebooks.Service;
     const doc = new Fake.NotebookDocument(
       NOTEBOOK_TYPE,
       Fake.Uri.file("/unopened.py"),
@@ -54,9 +53,9 @@ it.live(
         Fake.Uri.file("/other.ipynb"),
       ),
     );
-    expect(yield* host.list).toEqual([doc]);
-    const observe = host.observe(doc);
-    const first = yield* observe.pipe(
+    expect(yield* notebooks.list).toEqual([doc]);
+    const changes = notebooks.observe(doc);
+    const first = yield* changes.pipe(
       Stream.runHead,
       Effect.flatMap(Effect.fromOption),
     );
@@ -78,7 +77,7 @@ it.live(
         },
       ],
     });
-    const edited = yield* observe.pipe(
+    const edited = yield* changes.pipe(
       Stream.filter((state) => state.cells[0]?.code === "20"),
       Stream.runHead,
       Effect.flatMap(Effect.fromOption),
@@ -87,7 +86,7 @@ it.live(
     expect(edited.cells.map((c) => c.cell)).toEqual(doc.getCells());
     expect(first.cells[0].code).toBe("10");
     yield* fake.closeNotebook(doc);
-    expect(yield* host.list).toEqual([]);
+    expect(yield* notebooks.list).toEqual([]);
   }),
 );
 
@@ -120,15 +119,15 @@ it.live(
     let disconnect: AbortController | undefined;
     const resumed = Promise.withResolvers<void>();
     let changeBeforeRun = false;
-    const observe: typeof fetch = async (input, init) => {
+    const interceptRequest: typeof fetch = async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input);
       const headers = new Headers(init?.headers);
-      const checking =
+      const isEventRequest =
         url.pathname.endsWith("/events") &&
         url.pathname.includes("/notebooks/");
-      const running = url.pathname.endsWith("/runtime/runs");
+      const isRunRequest = url.pathname.endsWith("/runtime/runs");
       if (url.pathname.endsWith("/edits")) edits++;
-      if (checking) {
+      if (isEventRequest) {
         reads.push(headers.has("last-event-id") ? "resume" : "snapshot");
         if (headers.has("last-event-id")) {
           headers.set("last-event-id", "expired");
@@ -144,7 +143,7 @@ it.live(
           });
         }
       }
-      if (running && changeBeforeRun) {
+      if (isRunRequest && changeBeforeRun) {
         changeBeforeRun = false;
         const changed = await fetch(new URL("../edits", url), {
           method: "POST",
@@ -167,12 +166,12 @@ it.live(
         await changed.body?.cancel();
       }
       const response = await fetch(input, { ...init, headers });
-      if (running) submissions.push(response.status);
+      if (isRunRequest) submissions.push(response.status);
       return response;
     };
     const run = notebook
       .run(document.getCells(), target)
-      .pipe(Effect.provideService(FetchHttpClient.Fetch, observe));
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, interceptRequest));
     yield* run;
     expect(edits).toBe(1);
     yield* run;
@@ -313,21 +312,21 @@ it.live(
         ),
       ]),
     );
-    const host = yield* OpenNotebooks.Service;
-    const active = yield* host.run([document.cellAt(0)], target);
-    const queued = yield* host.run([document.cellAt(1)], target);
+    const notebooks = yield* OpenNotebooks.Service;
+    const active = yield* notebooks.run([document.cellAt(0)], target);
+    const queued = yield* notebooks.run([document.cellAt(1)], target);
     if (!active || !queued) throw new Error("Expected two run receipts");
-    expect((yield* host.cancel(document, queued)).id).toBe(queued.id);
+    expect((yield* notebooks.cancel(document, queued)).id).toBe(queued.id);
     yield* fs.writeFileString(release, "");
-    const finished = yield* host.observe(document).pipe(
+    const finished = yield* notebooks.observe(document).pipe(
       Stream.filter((state) => {
-        const a = HashMap.get(state.runs, active.id);
-        const b = HashMap.get(state.runs, queued.id);
+        const activeRun = HashMap.get(state.runs, active.id);
+        const queuedRun = HashMap.get(state.runs, queued.id);
         return (
-          a._tag === "Some" &&
-          a.value.state.status === "completed" &&
-          b._tag === "Some" &&
-          b.value.state.status === "completed"
+          activeRun._tag === "Some" &&
+          activeRun.value.state.status === "completed" &&
+          queuedRun._tag === "Some" &&
+          queuedRun.value.state.status === "completed"
         );
       }),
       Stream.runHead,
@@ -365,12 +364,12 @@ it.live(
     const firstWindow = yield* OpenNotebooks.Service;
     const firstEditor = yield* Fake.Service;
     const run = Effect.fnUntraced(function* (
-      host: OpenNotebooks.Interface,
+      notebooks: OpenNotebooks.Interface,
       doc: Fake.NotebookDocument,
     ) {
-      const receipt = yield* host.run(doc.getCells(), target);
+      const receipt = yield* notebooks.run(doc.getCells(), target);
       if (!receipt) throw new Error("Expected a notebook run");
-      const output = yield* host.observe(doc).pipe(
+      const output = yield* notebooks.observe(doc).pipe(
         Stream.filterMap((state) => {
           const results = HashMap.get(state.results, state.cells[1].id);
           for (const { execution, output } of Option.getOrElse(
@@ -392,28 +391,28 @@ it.live(
       return { runtime: receipt.runtime_id, output };
     });
     yield* firstEditor.openNotebook(first);
-    const a = yield* run(firstWindow, first);
-    expect(a.output).toContain("10");
+    const firstResult = yield* run(firstWindow, first);
+    expect(firstResult.output).toContain("10");
     const firstClosed = yield* firstWindow
       .observe(first)
       .pipe(Stream.runDrain, Effect.forkScoped);
 
     yield* Effect.gen(function* () {
-      const host = yield* OpenNotebooks.Service;
+      const notebooks = yield* OpenNotebooks.Service;
       yield* (yield* Fake.Service).openNotebook(second);
-      const initial = yield* host
+      const initial = yield* notebooks
         .observe(second)
         .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
       expect(initial.id).toBe(uri.toString());
       expect(Option.isNone(initial.runtime)).toBe(true);
       expect(HashMap.size(initial.results)).toBe(0);
-      const b = yield* run(host, second);
-      expect(b.output).toContain("20");
-      expect(b.runtime).not.toBe(a.runtime);
+      const secondResult = yield* run(notebooks, second);
+      expect(secondResult.output).toContain("20");
+      expect(secondResult.runtime).not.toBe(firstResult.runtime);
 
       yield* firstEditor.closeNotebook(first);
       yield* Fiber.join(firstClosed);
-      expect(yield* run(host, second)).toEqual(b);
+      expect(yield* run(notebooks, second)).toEqual(secondResult);
     }).pipe(
       Effect.provide(OpenNotebooks.layer.pipe(Layer.provideMerge(Fake.layer))),
     );

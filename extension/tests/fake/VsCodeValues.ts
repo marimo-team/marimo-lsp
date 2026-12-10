@@ -1119,6 +1119,7 @@ export class NotebookDocument implements vscode.NotebookDocument {
     this.#isClosed = true;
   }
 
+  /** Inserts cells and updates the indices of existing cells that shifted. */
   insertCells(index: number, cells: readonly vscode.NotebookCellData[]) {
     this.#cells.splice(
       index,

@@ -32,10 +32,10 @@ type NotebookLifecycleSource = Pick<
 >;
 
 /**
- * Subscribes before taking the initial snapshot so every open document is observed.
+ * Reports documents that are already open and subsequent open and close events.
  *
- * A document can appear in both the snapshot and a live open event.
- * Consumers must handle a repeated open for the same document.
+ * The listeners are installed before the snapshot is taken. A document opened
+ * during setup can appear twice, so handle repeated opens for the same document.
  */
 export const makeNotebookLifecycle = Effect.fn(
   "Workspace.makeNotebookLifecycle",
@@ -111,6 +111,12 @@ export interface Interface {
     impl: vscode.NotebookSerializer,
     options?: vscode.NotebookDocumentContentOptions,
   ) => Effect.Effect<void, never, Scope.Scope>;
+  /**
+   * Subscribes to notebook changes and buffers events until the stream is read.
+   *
+   * The listener is active when this effect returns. Closing the caller's
+   * scope removes it.
+   */
   readonly subscribeNotebookChanges: Effect.Effect<
     Stream.Stream<vscode.NotebookDocumentChangeEvent>,
     never,
