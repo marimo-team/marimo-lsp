@@ -73,7 +73,7 @@ const startChild = Effect.fnUntraced(function* ({
   yield* Effect.addFinalizer(() =>
     Stream.empty.pipe(
       Stream.run(child.stdin),
-      Effect.andThen(child.exitCode),
+      Effect.andThen(child.exitStatus),
       Effect.timeout("5 seconds"),
       Effect.ignore,
     ),
@@ -107,7 +107,7 @@ const startChild = Effect.fnUntraced(function* ({
   const lifetime = new AbortController();
   // A stopped host's port can be reused. Cancel its streams and prevent later requests
   // from sending its token to the next process to bind that port.
-  yield* child.exitCode.pipe(
+  yield* child.exitStatus.pipe(
     Effect.ensuring(Effect.sync(() => lifetime.abort())),
     Effect.ignore,
     Effect.forkScoped,
@@ -133,7 +133,7 @@ const startChild = Effect.fnUntraced(function* ({
   return {
     client: client.Notebook,
     params: { notebookId: startup.notebook_id },
-    closed: lifetime.signal,
+    exitStatus: child.exitStatus,
   };
 });
 
