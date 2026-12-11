@@ -66,6 +66,79 @@ const decodeNotification = Schema.decodeUnknownOption(
  * `httpClient` must already add the host's access token to each request.
  */
 export function make(httpClient: HttpClient.HttpClient, baseUrl: string) {
+  /** Returns None when the marimo payload has no supported widget notification. */
+  const decodeEvent = (payload: unknown) =>
+    Effect.sync((): Option.Option<RendererProtocol.WidgetEvent> => {
+      const decoded = decodeNotification(payload);
+
+      if (Option.isNone(decoded)) {
+        return Option.none();
+      }
+
+      const event = decoded.value;
+      switch (event.op) {
+        case "model-lifecycle": {
+          if (event.message.method === "close") {
+            return Option.some({
+              _tag: "ModelClosed",
+              modelId: event.model_id,
+            });
+          }
+
+          if (event.message.method === "custom") {
+            return Option.some({
+              _tag: "ModelMessage",
+              modelId: event.model_id,
+              content: event.message.content,
+              buffers: event.message.buffers,
+            });
+          }
+
+          return Option.some({
+            _tag:
+              event.message.method === "open" ? "ModelOpened" : "ModelUpdated",
+            modelId: event.model_id,
+            state: event.message.state,
+            buffers: event.message.buffers,
+            bufferPaths: event.message.buffer_paths,
+            module: event.message.esm_spec,
+          });
+        }
+
+        case "send-ui-element-message": {
+          if (event.message.type === "marimo-ui-value-update") {
+            return Option.some({
+              _tag: "ElementValueChanged",
+              elementId: event.ui_element,
+              value: event.message.value,
+            });
+          }
+
+          return Option.some({
+            _tag: "ElementMessage",
+            elementId: event.ui_element,
+            message: event.message,
+            buffers: event.buffers ?? [],
+          });
+        }
+
+        case "remove-ui-elements": {
+          return Option.some({
+            _tag: "ElementsRemoved",
+            cellId: event.cell_id,
+          });
+        }
+      }
+
+      return Option.some({
+        _tag: "FunctionResult",
+        functionCallId: event.function_call_id,
+        found: event.found,
+        value: event.return_value,
+        status: event.status,
+      });
+    });
+
   const http = HttpClient.filterStatusOk(httpClient);
   const post = (path: string, payload: unknown) =>
     HttpClientRequest.post(baseUrl + "/api/kernel/" + path, {
@@ -77,73 +150,21 @@ export function make(httpClient: HttpClient.HttpClient, baseUrl: string) {
       Effect.flatMap((response) => response.json),
       Effect.asVoid,
     );
-  const client = {
-    setUIElementValues: (
-      request: typeof RendererProtocol.SetUIElementValues.payloadSchema.Type,
-    ) => post("set_ui_element_value", request),
-    sendModelValue: (
-      request: typeof RendererProtocol.SendModelValue.payloadSchema.Type,
-    ) => post("set_model_value", request),
-    invokeFunction: (
-      request: typeof RendererProtocol.InvokeFunction.payloadSchema.Type,
-    ) => post("function_call", request),
-  };
 
-  /** Returns None when the marimo payload has no supported widget notification. */
-  const decodeEvent = (payload: unknown) =>
-    Effect.sync((): Option.Option<RendererProtocol.WidgetEvent> => {
-      const decoded = decodeNotification(payload);
-      if (Option.isNone(decoded)) return Option.none();
-      const event = decoded.value;
-      switch (event.op) {
-        case "model-lifecycle": {
-          const { model_id: modelId, message } = event;
-          if (message.method === "close")
-            return Option.some({ _tag: "ModelClosed", modelId });
-          if (message.method === "custom")
-            return Option.some({
-              _tag: "ModelMessage",
-              modelId,
-              content: message.content,
-              buffers: message.buffers,
-            });
-          return Option.some({
-            _tag: message.method === "open" ? "ModelOpened" : "ModelUpdated",
-            modelId,
-            state: message.state,
-            buffers: message.buffers,
-            bufferPaths: message.buffer_paths,
-            module: message.esm_spec,
-          });
-        }
-        case "send-ui-element-message":
-          if (event.message.type === "marimo-ui-value-update")
-            return Option.some({
-              _tag: "ElementValueChanged",
-              elementId: event.ui_element,
-              value: event.message.value,
-            });
-          return Option.some({
-            _tag: "ElementMessage",
-            elementId: event.ui_element,
-            message: event.message,
-            buffers: event.buffers ?? [],
-          });
-        case "remove-ui-elements":
-          return Option.some({
-            _tag: "ElementsRemoved",
-            cellId: event.cell_id,
-          });
-      }
-      return Option.some({
-        _tag: "FunctionResult",
-        functionCallId: event.function_call_id,
-        found: event.found,
-        value: event.return_value,
-        status: event.status,
-      });
-    });
-  return { client, decodeEvent };
+  return {
+    client: {
+      setUIElementValues: (
+        request: typeof RendererProtocol.SetUIElementValues.payloadSchema.Type,
+      ) => post("set_ui_element_value", request),
+      sendModelValue: (
+        request: typeof RendererProtocol.SendModelValue.payloadSchema.Type,
+      ) => post("set_model_value", request),
+      invokeFunction: (
+        request: typeof RendererProtocol.InvokeFunction.payloadSchema.Type,
+      ) => post("function_call", request),
+    },
+    decodeEvent,
+  };
 }
 
 /** Widget mutations available on the notebook's current Python connection. */

@@ -16,6 +16,10 @@ type Run = typeof Schemas.Run.Type;
 
 /** Lists, observes, and runs marimo notebooks in this VS Code window. */
 export interface Interface {
+  /** Connects an editor to the widget state shared by all editors of its notebook. */
+  readonly widgets: (
+    editor: vscode.NotebookEditor,
+  ) => Effect.Effect<Notebook.Widgets>;
   /** Lists the marimo documents open in this window, including untitled notebooks. */
   readonly list: Effect.Effect<readonly vscode.NotebookDocument[]>;
   /**
@@ -158,6 +162,21 @@ export const layer = Layer.effect(
       Stream.unwrap(
         getSession(document).pipe(Effect.map((notebook) => notebook.changes)),
       );
-    return Service.of({ list, run, interrupt, restart, stop, cancel, observe });
+    const widgets = Effect.fn("OpenNotebooks.widgets")(function* (
+      editor: vscode.NotebookEditor,
+    ) {
+      const notebook = yield* getSession(editor.notebook);
+      return notebook.widgets(editor);
+    });
+    return Service.of({
+      list,
+      run,
+      interrupt,
+      restart,
+      stop,
+      cancel,
+      observe,
+      widgets,
+    });
   }),
 );

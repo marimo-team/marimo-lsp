@@ -47,8 +47,10 @@ it.live(
       Effect.flip,
       Effect.forkScoped,
     );
+
     yield* Effect.promise(() => subscribed.promise);
     yield* Stream.run(Stream.empty, (yield* Deferred.await(child)).stdin);
+
     expect((yield* Fiber.join(opening)).message).toBe(
       "The notebook host stopped.",
     );
@@ -72,20 +74,25 @@ it.live(
     const releaseReady = yield* Deferred.make<void>();
     const sawDocument = yield* Deferred.make<void>();
     const releaseDocument = yield* Deferred.make<void>();
+
     let live = false;
     let submitted = false;
     const observe: typeof fetch = async (input, init) => {
-      const { pathname } = new URL(
-        input instanceof Request ? input.url : input,
-      );
-      if (pathname.endsWith("/runtime/runs")) submitted = true;
+      const url = new URL(input instanceof Request ? input.url : input);
+
+      if (url.pathname.endsWith("/runtime/runs")) {
+        submitted = true;
+      }
+
       const response = await fetch(input, init);
       if (
-        !pathname.includes("/notebooks/") ||
-        !pathname.endsWith("/events") ||
+        !url.pathname.includes("/notebooks/") ||
+        !url.pathname.endsWith("/events") ||
         !response.body
-      )
+      ) {
         return response;
+      }
+
       const body = response.body;
       const frames = Stream.fromReadableStream({
         evaluate: () => body,
@@ -124,8 +131,10 @@ it.live(
       Effect.provideService(FetchHttpClient.Fetch, observe),
       Effect.forkScoped,
     );
+
     yield* Deferred.await(sawReady);
     expect(opening.pollUnsafe()).toBeUndefined();
+
     yield* Deferred.succeed(releaseReady, undefined);
     const kernel = yield* Fiber.join(opening);
 
@@ -133,11 +142,14 @@ it.live(
     const running = yield* kernel
       .run([{ id, code: "1" }], [id])
       .pipe(Effect.forkScoped);
+
     yield* Deferred.await(sawDocument);
     expect(submitted).toBe(false);
+
     yield* Deferred.succeed(releaseDocument, undefined);
     const run = yield* Fiber.join(running);
     expect(run.notebook_id).toBe(notebookId);
+
     const events = yield* kernel.events.pipe(
       Stream.flattenIterable,
       Stream.takeUntil(
@@ -145,6 +157,7 @@ it.live(
       ),
       Stream.runCollect,
     );
+
     expect(events).toContainEqual(
       expect.objectContaining({
         _tag: "Runtime",
@@ -175,11 +188,13 @@ it.live(
       notebookPath,
       "import marimo\napp = marimo.App()\n",
     );
+
     const kernel = yield* Kernel.make({
       notebookPath,
       pythonExecutable,
       notebookId: Schemas.NotebookId.make("widget"),
     });
+
     const id = Schemas.CellId.make("cell");
     const code = [
       "import marimo as mo",
@@ -189,11 +204,13 @@ it.live(
       "comm = MarimoComm('test-model', WIDGET_COMM_MANAGER, 'jupyter.widget', {'method': 'open', 'state': {}})",
       "comm.on_msg(lambda msg: comm.send(msg['content']['data'], buffers=msg['buffers']))",
     ].join("\n");
+
     yield* kernel.restart;
-    const { widgetClient } = kernel;
+
     const opened = yield* Deferred.make<void>();
     const echoed = yield* Deferred.make<unknown>();
     const result = yield* Deferred.make<unknown>();
+
     yield* kernel.events.pipe(
       Stream.flattenIterable,
       Stream.filter(Kernel.Event.$is("Widget")),
@@ -208,9 +225,11 @@ it.live(
       }),
       Effect.forkScoped,
     );
+
     yield* kernel.run([{ id, code }], [id]);
     yield* Deferred.await(opened);
-    yield* widgetClient.sendModelValue({
+
+    yield* kernel.widgetClient.sendModelValue({
       modelId: "test-model",
       message: { method: "custom", content: "hello" },
       buffers: ["AQI="],
@@ -220,7 +239,8 @@ it.live(
       content: "hello",
       buffers: ["AQI="],
     });
-    yield* widgetClient.invokeFunction({
+
+    yield* kernel.widgetClient.invokeFunction({
       functionCallId: "test-call",
       namespace: "cell-0",
       functionName: "get_row_ids",
