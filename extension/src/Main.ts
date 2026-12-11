@@ -1,5 +1,5 @@
 /**
- * Wires the production services and notebook registrations for the extension.
+ * Assembles the services that open, run, and save marimo notebooks in VS Code.
  *
  * @module
  */
@@ -49,6 +49,7 @@ const services = Layer.mergeAll(
   Layer.provideMerge(VsCode.layer),
 );
 
+/** Installs commands, the serializer, and controllers using the context supplied by VS Code at activation. */
 export const layer = Layer.mergeAll(
   commands,
   Serializer.layer,

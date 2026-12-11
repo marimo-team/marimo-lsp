@@ -3,8 +3,9 @@
  *
  * @module
  *
- * Selecting a controller subscribes it to that document's results. The next
- * run starts or reuses the kernel for the selected environment.
+ * Selecting a controller starts displaying its results for that notebook.
+ * The kernel starts on the first run and stays alive when the user changes
+ * the selection. Running with a different controller starts a new kernel.
  */
 import * as NodePath from "node:path";
 
@@ -99,14 +100,14 @@ const registerController = Effect.fnUntraced(function* (env: py.Environment) {
     );
 });
 
-/** Keeps the registered controllers in sync with Python environment discovery for this window. */
+/** Registers controllers for known environments and tracks additions and removals until the scope closes. */
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const python = yield* PythonExtension.Service;
     const scope = yield* Effect.scope;
     const controllerScopes = new Map<string, Scope.Closeable>();
     const changes = yield* python.subscribeEnvironmentChanges;
-    const refresh = Effect.fnUntraced(function* () {
+    const refreshControllers = Effect.fnUntraced(function* () {
       const environments = yield* python.knownEnvironments;
       const paths = new Set(environments.map((env) => env.path));
       for (const [path, controllerScope] of controllerScopes) {
@@ -122,7 +123,10 @@ export const layer = Layer.effectDiscard(
         controllerScopes.set(env.path, controllerScope);
       }
     });
-    yield* refresh();
-    yield* changes.pipe(Stream.runForEach(refresh), Effect.forkScoped);
+    yield* refreshControllers();
+    yield* changes.pipe(
+      Stream.runForEach(refreshControllers),
+      Effect.forkScoped,
+    );
   }),
 );

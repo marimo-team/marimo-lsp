@@ -18,12 +18,12 @@ type Media = typeof Schemas.Media.Type;
 const tracebackMime = "application/vnd.marimo+traceback";
 
 interface CellDisplay {
-  results?: readonly Notebook.CellResult[];
+  lastResults?: readonly Notebook.CellResult[];
   executionId?: string;
   displayedResult?: Notebook.CellResult;
   task?: vscode.NotebookCellExecution;
   started?: boolean;
-  outputs?: readonly vscode.NotebookCellOutput[];
+  renderedOutputs?: readonly vscode.NotebookCellOutput[];
 }
 
 function mediaItem(code: VsCode.Interface, { mimetype, data }: Media) {
@@ -107,7 +107,11 @@ function renderOutputs(
   return outputs;
 }
 
-function finish(display: CellDisplay, success?: boolean, endTime?: number) {
+function endExecution(
+  display: CellDisplay,
+  success?: boolean,
+  endTime?: number,
+) {
   display.task?.end(success, endTime);
   display.task = undefined;
   display.started = false;
@@ -121,13 +125,13 @@ const updateOutputs = Effect.fnUntraced(function* (
 ) {
   const current = task.cell.outputs;
   if (
-    current.length !== display.outputs?.length ||
+    current.length !== display.renderedOutputs?.length ||
     next.length < current.length
   ) {
     yield* Effect.tryPromise(() => task.replaceOutput(next));
   } else {
     for (const [index, slot] of current.entries()) {
-      if (display.outputs[index] !== next[index]) {
+      if (display.renderedOutputs[index] !== next[index]) {
         yield* Effect.tryPromise(() =>
           task.replaceOutputItems(next[index].items, slot),
         );
@@ -138,7 +142,7 @@ const updateOutputs = Effect.fnUntraced(function* (
         task.appendOutput(next.slice(current.length)),
       );
   }
-  display.outputs = next;
+  display.renderedOutputs = next;
 });
 
 const updateCell = Effect.fnUntraced(function* (
@@ -163,26 +167,30 @@ const updateCell = Effect.fnUntraced(function* (
       completed = result;
   }
   const active = pending ?? completed;
-  const switched = display.executionId !== active?.execution.value.id;
-  if (switched) {
-    finish(display);
+  const executionChanged = display.executionId !== active?.execution.value.id;
+  if (executionChanged) {
+    endExecution(display);
     display.executionId = active?.execution.value.id;
   }
   if (!active) return;
   const state = active.execution.value.state;
   const visible = state.status === "queued" ? completed : active;
-  const changed = visible && display.displayedResult !== visible;
-  if (!switched && !changed && !display.task && state.status === "completed")
+  const resultChanged = visible && display.displayedResult !== visible;
+  if (
+    !executionChanged &&
+    !resultChanged &&
+    !display.task &&
+    state.status === "completed"
+  )
     return;
   const task = (display.task ??= controller.createNotebookCellExecution(cell));
   if (state.status !== "queued" && !display.started) {
     task.start(state.started_at ? Date.parse(state.started_at) : undefined);
     display.started = true;
   }
-  const update = Effect.gen(function* () {
-    if (!changed) return;
+  const updateDisplay = Effect.gen(function* () {
+    if (!resultChanged) return;
     const next = renderOutputs(code, visible, cache);
-    // Keep the previous display until the rerun produces, clears, or finishes.
     if (
       next.length ||
       Option.exists(visible.output, ({ media }) => media === null) ||
@@ -195,7 +203,7 @@ const updateCell = Effect.fnUntraced(function* (
     }
   });
   if (state.status !== "completed") {
-    yield* update;
+    yield* updateDisplay;
     return;
   }
   const success =
@@ -204,10 +212,10 @@ const updateCell = Effect.fnUntraced(function* (
       : state.outcome.kind === "failed"
         ? false
         : undefined;
-  yield* update.pipe(
+  yield* updateDisplay.pipe(
     Effect.ensuring(
       Effect.sync(() =>
-        finish(
+        endExecution(
           display,
           success,
           state.completed_at ? Date.parse(state.completed_at) : undefined,
@@ -218,26 +226,26 @@ const updateCell = Effect.fnUntraced(function* (
 });
 
 /**
- * Updates VS Code cell outputs as models arrive for one notebook and controller.
+ * Displays live cell outputs and execution status for one notebook controller.
  *
- * Pass the document's model stream from the open notebooks service. Results
- * from other controllers are ignored. Ending or interrupting the stream ends
- * any VS Code cell executions this subscription still has open.
+ * Pass the selected document's model stream from the open notebooks service.
+ * A dependent cell can receive output even when the user ran only its upstream
+ * cell. Ending or interrupting the stream ends any open VS Code cell executions.
  */
 export const renderChanges = Effect.fn("CellOutputs.renderChanges")(function* (
   code: VsCode.Interface,
   controller: Omit<vscode.NotebookController, "dispose">,
-  states: Stream.Stream<Notebook.Model>,
+  models: Stream.Stream<Notebook.Model>,
 ) {
   const displays = new Map<vscode.NotebookCell, CellDisplay>();
   const cache = new WeakMap<object, vscode.NotebookCellOutput>();
   let previous: Notebook.Model | undefined;
-  yield* states.pipe(
+  yield* models.pipe(
     Stream.runForEach(
-      Effect.fnUntraced(function* (state) {
-        const { cells, results } = state;
+      Effect.fnUntraced(function* (model) {
+        const { cells, results } = model;
         if (previous?.results === results && previous.cells === cells) return;
-        previous = state;
+        previous = model;
         const cellsWithResults = new Set<vscode.NotebookCell>();
         for (const { cell, id } of cells) {
           const result = HashMap.get(results, id);
@@ -246,9 +254,9 @@ export const renderChanges = Effect.fn("CellOutputs.renderChanges")(function* (
           const entries = result.value;
           let display = displays.get(cell);
           // A change to another cell preserves this result array.
-          if (display?.results === entries) continue;
+          if (display?.lastResults === entries) continue;
           if (!display) displays.set(cell, (display = {}));
-          display.results = entries;
+          display.lastResults = entries;
           if (cell.index < 0 || cell.notebook.isClosed) continue;
           yield* updateCell(
             code,
@@ -267,14 +275,14 @@ export const renderChanges = Effect.fn("CellOutputs.renderChanges")(function* (
         }
         for (const [cell, display] of displays) {
           if (cellsWithResults.has(cell)) continue;
-          finish(display);
+          endExecution(display);
           displays.delete(cell);
         }
       }),
     ),
     Effect.ensuring(
       Effect.sync(() => {
-        for (const display of displays.values()) finish(display);
+        for (const display of displays.values()) endExecution(display);
       }),
     ),
   );
