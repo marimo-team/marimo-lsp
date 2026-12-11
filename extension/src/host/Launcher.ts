@@ -12,6 +12,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { MINIMUM_MARIMO_KERNEL_VERSION } from "../constants.ts";
 import * as ExtensionContext from "../platform/ExtensionContext.ts";
 
 /** A failure to launch the child or establish the host connection. */
@@ -26,13 +27,17 @@ interface StartOptions {
   readonly notebookPath: string;
 }
 
-const decodeListener = Schema.decodeUnknownEffect(
+const decodeStartup = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
-    Schema.Struct({
-      port: Schema.Int,
-      token: Schema.String,
-      notebook_id: Schemas.NotebookId,
-      marimo_version: Schema.String,
+    Schema.TaggedUnion({
+      Success: {
+        port: Schema.Int,
+        token: Schema.String,
+        notebook_id: Schemas.NotebookId,
+        version: Schema.String,
+      },
+      Missing: {},
+      Outdated: { version: Schema.String },
     }),
   ),
 );
@@ -43,17 +48,22 @@ const startChild = Effect.fnUntraced(function* ({
 }: StartOptions) {
   const { extensionUri } = yield* ExtensionContext.Service;
   const hostDir = NodePath.join(extensionUri.fsPath, "resources", "host");
+  const minimumVersion = MINIMUM_MARIMO_KERNEL_VERSION.value;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = yield* spawner
     .spawn(
-      ChildProcess.make(pythonExecutable, [hostDir, notebookPath], {
-        cwd: NodePath.dirname(notebookPath),
-        env: { PYTHONDONTWRITEBYTECODE: "1" },
-        extendEnv: true,
-        stdin: "pipe",
-        stderr: "inherit",
-        forceKillAfter: "5 seconds",
-      }),
+      ChildProcess.make(
+        pythonExecutable,
+        [hostDir, notebookPath, minimumVersion],
+        {
+          cwd: NodePath.dirname(notebookPath),
+          env: { PYTHONDONTWRITEBYTECODE: "1" },
+          extendEnv: true,
+          stdin: "pipe",
+          stderr: "inherit",
+          forceKillAfter: "5 seconds",
+        },
+      ),
     )
     .pipe(
       Effect.mapError((cause) => new StartError({ message: cause.message })),
@@ -69,12 +79,12 @@ const startChild = Effect.fnUntraced(function* ({
     ),
   );
 
-  const listener = yield* child.stdout.pipe(
+  const startup = yield* child.stdout.pipe(
     Stream.decodeText(),
     Stream.splitLines,
     Stream.runHead,
     Effect.flatMap(Effect.fromOption),
-    Effect.flatMap(decodeListener),
+    Effect.flatMap(decodeStartup),
     Effect.mapError(
       () =>
         new StartError({
@@ -82,7 +92,16 @@ const startChild = Effect.fnUntraced(function* ({
         }),
     ),
   );
-  yield* Effect.annotateCurrentSpan("marimo.version", listener.marimo_version);
+  if (startup._tag !== "Success") {
+    const installed =
+      startup._tag === "Missing"
+        ? "marimo is not installed"
+        : `marimo ${startup.version} is installed`;
+    return yield* new StartError({
+      message: `${installed} in the selected Python environment (${pythonExecutable}). Install marimo ${minimumVersion} or later there, or select another kernel.`,
+    });
+  }
+  yield* Effect.annotateCurrentSpan("marimo.version", startup.version);
   const httpClient = yield* HttpClient.HttpClient;
   const fetch = yield* FetchHttpClient.Fetch;
   const lifetime = new AbortController();
@@ -95,9 +114,9 @@ const startChild = Effect.fnUntraced(function* ({
   );
 
   const client = yield* HttpApiClient.makeWith(Host.Api, {
-    baseUrl: `http://127.0.0.1:${listener.port}/api/marimo/v1`,
+    baseUrl: `http://127.0.0.1:${startup.port}/api/marimo/v1`,
     httpClient: httpClient.pipe(
-      HttpClient.mapRequest(HttpClientRequest.bearerToken(listener.token)),
+      HttpClient.mapRequest(HttpClientRequest.bearerToken(startup.token)),
       HttpClient.transformResponse(
         Effect.provideService(FetchHttpClient.Fetch, (input, init) =>
           fetch(input, {
@@ -113,7 +132,7 @@ const startChild = Effect.fnUntraced(function* ({
   });
   return {
     client: client.Notebook,
-    params: { notebookId: listener.notebook_id },
+    params: { notebookId: startup.notebook_id },
     closed: lifetime.signal,
   };
 });

@@ -7,7 +7,9 @@ import * as NodePath from "node:path";
 
 import { expect } from "@effect/vitest";
 import { Effect, FileSystem, Option, Result, Stream } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { MINIMUM_MARIMO_KERNEL_VERSION } from "../../src/constants.ts";
 import * as Launcher from "../../src/host/Launcher.ts";
 import * as ExtensionContext from "../../src/platform/ExtensionContext.ts";
 import * as ExtensionContextTest from "../fake/ExtensionContext.ts";
@@ -151,6 +153,66 @@ it.live(
 );
 
 it.live(
+  "identifies the selected environment when marimo is missing",
+  Effect.fn(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const venv = NodePath.join(directory, "empty venv");
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const exitCode = yield* spawner.exitCode(
+      ChildProcess.make("uv", ["venv", "--python", pythonExecutable, venv], {
+        extendEnv: true,
+      }),
+    );
+    expect(exitCode).toBe(0);
+    const interpreter = NodePath.join(
+      venv,
+      process.platform === "win32" ? "Scripts/python.exe" : "bin/python",
+    );
+    const error = yield* Effect.flip(
+      Launcher.start({
+        pythonExecutable: interpreter,
+        notebookPath: NodePath.join(directory, "notebook.py"),
+      }),
+    );
+    expect(error.message).toContain("marimo is not installed");
+    expect(error.message).toContain(interpreter);
+  }),
+);
+
+it.live(
+  "reports an incompatible marimo version before importing the host",
+  Effect.fn(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const host = NodePath.join(directory, "resources", "host");
+    yield* fs.makeDirectory(host, { recursive: true });
+    yield* fs.copyFile(
+      NodePath.join(extensionDir, "resources", "host", "__main__.py"),
+      NodePath.join(host, "__main__.py"),
+    );
+    const minimum = MINIMUM_MARIMO_KERNEL_VERSION.value;
+    const installed = `${minimum}rc1`;
+    yield* fs.writeFileString(
+      NodePath.join(host, "marimo.py"),
+      `__version__ = "${installed}"\n`,
+    );
+    const error = yield* startTestHost(
+      NodePath.join(directory, "notebook.py"),
+    ).pipe(
+      Effect.provideService(ExtensionContext.Service, {
+        ...ExtensionContextTest.make(),
+        extensionUri: Uri.file(directory),
+      }),
+      Effect.flip,
+    );
+    expect(error.message).toContain(`marimo ${installed} is installed`);
+    expect(error.message).toContain(pythonExecutable);
+    expect(error.message).toContain(`Install marimo ${minimum} or later`);
+  }),
+);
+
+it.live(
   "fails startup if the interpreter exits before reporting the listener",
   Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -169,6 +231,7 @@ it.live(
       Effect.flip,
     );
     expect(error._tag).toBe("Launcher.StartError");
+    expect(error.message).toBe("The child did not report its HTTP listener");
   }),
   5_000,
 );
