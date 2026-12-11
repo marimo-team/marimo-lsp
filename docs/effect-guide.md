@@ -57,8 +57,7 @@ Rules:
 
 ## Layer composition
 
-- Export an open `layer`; compose production dependencies in
-  `Main.ts` and `extension.ts`.
+- Export an open `layer` and compose production dependencies in `Main.ts`.
 - Use `Layer.mergeAll(...)` for peers and `Layer.provide([...])` for dependency
   levels.
 - Use `Layer.provideMerge(...)` only when the provided output must remain
@@ -83,8 +82,9 @@ Import these modules as ESM namespaces and compose `Module.layer`.
 
 ## Runtime boundaries
 
-Most code runs through the application `ManagedRuntime` created in
-`Main.ts`. Avoid service-local runtimes.
+`extension.ts` supplies the VS Code extension context to `Main.layer` and
+owns its `ManagedRuntime` from activation through deactivation. Avoid
+service-local runtimes.
 
 At VS Code callback boundaries, capture the current context
 with `Effect.runPromiseWith` or `Effect.runForkWith`. Domain code returns
