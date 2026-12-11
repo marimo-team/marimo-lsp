@@ -5,7 +5,10 @@
  */
 import * as NodePath from "node:path";
 
-import * as Host from "@marimo-team/host-protocol/Host";
+import {
+  defineFeature,
+  makeHostContract,
+} from "@marimo-team/host-protocol/experimental";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Data, Effect, Exit, Schema, Scope, Stream } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
@@ -14,6 +17,23 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { MINIMUM_MARIMO_KERNEL_VERSION } from "../constants.ts";
 import * as ExtensionContext from "../platform/ExtensionContext.ts";
+import * as WidgetHost from "../widgets/Host.ts";
+
+// The notebook stream also carries marimo's own notifications, such as widget updates.
+const contract = makeHostContract([
+  defineFeature({
+    objects: [
+      {
+        kind: "marimo",
+        streams: ["notebook"],
+        removable: false,
+        schema: Schema.Unknown,
+      },
+    ],
+  }),
+]);
+/** One record from the host's notebook stream, including marimo notifications. */
+export type StreamEvent = typeof contract.events.NotebookStreamEvent.Type;
 
 /** A failure to launch the child or establish the host connection. */
 export class StartError extends Data.TaggedError("Launcher.StartError")<{
@@ -113,25 +133,28 @@ const startChild = Effect.fnUntraced(function* ({
     Effect.forkScoped,
   );
 
-  const client = yield* HttpApiClient.makeWith(Host.Api, {
-    baseUrl: `http://127.0.0.1:${startup.port}/api/marimo/v1`,
-    httpClient: httpClient.pipe(
-      HttpClient.mapRequest(HttpClientRequest.bearerToken(startup.token)),
-      HttpClient.transformResponse(
-        Effect.provideService(FetchHttpClient.Fetch, (input, init) =>
-          fetch(input, {
-            ...init,
-            redirect: "error",
-            signal: init?.signal
-              ? AbortSignal.any([init.signal, lifetime.signal])
-              : lifetime.signal,
-          }),
-        ),
+  const baseUrl = `http://127.0.0.1:${startup.port}`;
+  const authenticatedClient = httpClient.pipe(
+    HttpClient.mapRequest(HttpClientRequest.bearerToken(startup.token)),
+    HttpClient.transformResponse(
+      Effect.provideService(FetchHttpClient.Fetch, (input, init) =>
+        fetch(input, {
+          ...init,
+          redirect: "error",
+          signal: init?.signal
+            ? AbortSignal.any([init.signal, lifetime.signal])
+            : lifetime.signal,
+        }),
       ),
     ),
+  );
+  const client = yield* HttpApiClient.makeWith(contract.Api, {
+    baseUrl: baseUrl + "/api/marimo/v1",
+    httpClient: authenticatedClient,
   });
   return {
     client: client.Notebook,
+    widgets: WidgetHost.make(authenticatedClient, baseUrl),
     params: { notebookId: startup.notebook_id },
     exitStatus: child.exitStatus,
   };

@@ -71,6 +71,11 @@ const startNotebook = Effect.fnUntraced(function* (
       }),
     );
     return Effect.succeed({
+      widgetClient: {
+        setUIElementValues: () => Effect.void,
+        sendModelValue: () => Effect.void,
+        invokeFunction: () => Effect.void,
+      },
       run: () => run,
       cancel: () => run,
       interrupt: Effect.void,

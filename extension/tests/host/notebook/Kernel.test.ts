@@ -164,3 +164,74 @@ it.live(
   }, Effect.scoped),
   30_000,
 );
+
+it.live(
+  "delivers widget messages and function results after a kernel restart",
+  Effect.fn(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const notebookPath = NodePath.join(dir, "widget.py");
+    yield* fs.writeFileString(
+      notebookPath,
+      "import marimo\napp = marimo.App()\n",
+    );
+    const kernel = yield* Kernel.make({
+      notebookPath,
+      pythonExecutable,
+      notebookId: Schemas.NotebookId.make("widget"),
+    });
+    const id = Schemas.CellId.make("cell");
+    const code = [
+      "import marimo as mo",
+      "table = mo.ui.table([1, 2])",
+      "from marimo._plugins.ui._impl.comm import MarimoComm",
+      "from marimo._plugins.ui._impl.anywidget.init import WIDGET_COMM_MANAGER",
+      "comm = MarimoComm('test-model', WIDGET_COMM_MANAGER, 'jupyter.widget', {'method': 'open', 'state': {}})",
+      "comm.on_msg(lambda msg: comm.send(msg['content']['data'], buffers=msg['buffers']))",
+    ].join("\n");
+    yield* kernel.restart;
+    const { widgetClient } = kernel;
+    const opened = yield* Deferred.make<void>();
+    const echoed = yield* Deferred.make<unknown>();
+    const result = yield* Deferred.make<unknown>();
+    yield* kernel.events.pipe(
+      Stream.flattenIterable,
+      Stream.filter(Kernel.Event.$is("Widget")),
+      Stream.map((e) => e.widget),
+      Stream.runForEach((msg) => {
+        if (msg._tag === "FunctionResult") return Deferred.succeed(result, msg);
+        if (msg._tag === "ModelOpened" && msg.modelId === "test-model")
+          return Deferred.succeed(opened, undefined);
+        if (msg._tag === "ModelMessage" && msg.modelId === "test-model")
+          return Deferred.succeed(echoed, msg);
+        return Effect.void;
+      }),
+      Effect.forkScoped,
+    );
+    yield* kernel.run([{ id, code }], [id]);
+    yield* Deferred.await(opened);
+    yield* widgetClient.sendModelValue({
+      modelId: "test-model",
+      message: { method: "custom", content: "hello" },
+      buffers: ["AQI="],
+    });
+    expect(yield* Deferred.await(echoed)).toMatchObject({
+      _tag: "ModelMessage",
+      content: "hello",
+      buffers: ["AQI="],
+    });
+    yield* widgetClient.invokeFunction({
+      functionCallId: "test-call",
+      namespace: "cell-0",
+      functionName: "get_row_ids",
+      args: {},
+    });
+    expect(yield* Deferred.await(result)).toMatchObject({
+      functionCallId: "test-call",
+      found: true,
+      status: { code: "ok" },
+      value: { all_rows: true },
+    });
+  }, Effect.scoped),
+  30_000,
+);

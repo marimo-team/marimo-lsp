@@ -278,6 +278,7 @@ function applyKernelEvent(
   }
 
   return Kernel.Event.$match(event, {
+    Widget: () => model,
     Exited: () => releaseKernel(model),
     Reset: () => ({
       ...model,
