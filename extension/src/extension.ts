@@ -1,29 +1,27 @@
-import { NodeServices } from "@effect/platform-node";
-import { Layer } from "effect";
-import { FetchHttpClient } from "effect/http";
+import { Layer, ManagedRuntime } from "effect";
 
-import * as OpenNotebooks from "./binding/notebook/OpenNotebooks.ts";
-import { makeExtension } from "./Main.ts";
-import * as Logger from "./platform/Logger.ts";
-import * as OutputChannel from "./platform/OutputChannel.ts";
-import * as VsCode from "./platform/VsCode.ts";
-import * as PythonExtension from "./python/PythonExtension.ts";
-import * as Telemetry from "./telemetry/Telemetry.ts";
-import * as MarimoLibrary from "./wasm/MarimoLibrary.ts";
+import * as Main from "./Main.ts";
+import * as ExtensionContext from "./platform/ExtensionContext.ts";
 
-export const { activate, deactivate } = makeExtension(
-  Layer.mergeAll(
-    PythonExtension.layer,
-    MarimoLibrary.layer,
-    OpenNotebooks.layer.pipe(
-      Layer.provide([NodeServices.layer, FetchHttpClient.layer]),
+let disposeRuntime: (() => Promise<void>) | undefined;
+
+export async function activate(context: ExtensionContext.Interface) {
+  const runtime = ManagedRuntime.make(
+    Main.layer.pipe(
+      Layer.provide(Layer.succeed(ExtensionContext.Service, context)),
     ),
-  ).pipe(
-    Layer.provide(Logger.layer),
-    Layer.provide(OutputChannel.layer),
-    // Initialize telemetry before the logger so it can receive error reports.
-    Layer.provideMerge(Telemetry.layer),
-    Layer.provideMerge(VsCode.layer),
-  ),
-  "All",
-);
+  );
+  try {
+    await runtime.context();
+    disposeRuntime = runtime.dispose;
+  } catch (error) {
+    await runtime.dispose();
+    throw error;
+  }
+}
+
+export async function deactivate() {
+  const dispose = disposeRuntime;
+  disposeRuntime = undefined;
+  await dispose?.();
+}

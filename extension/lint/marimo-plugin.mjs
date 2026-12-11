@@ -200,7 +200,7 @@ const effectArchitecture = defineRule({
       identity: "Prefix production Context.Service identities with @marimo/.",
       layer: "Export layer from the module instead of a static class field.",
       runtime:
-        "Create ManagedRuntime only at the application root (src/Main.ts) or in tests.",
+        "Create ManagedRuntime only at the extension entry point (src/extension.ts) or in tests.",
     },
   },
   create(context) {
@@ -256,7 +256,7 @@ const effectArchitecture = defineRule({
       CallExpression(node) {
         if (
           isMember(node.callee, "ManagedRuntime", "make") &&
-          !filename.endsWith("/src/Main.ts")
+          !filename.endsWith("/src/extension.ts")
         ) {
           context.report({ node, messageId: "runtime" });
         }
