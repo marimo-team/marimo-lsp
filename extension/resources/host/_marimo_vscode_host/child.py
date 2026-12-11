@@ -36,10 +36,11 @@ def main() -> None:
                 await super().startup(sockets=sockets)
                 if self.started:
                     record = {
+                        "_tag": "Success",
                         "port": port,
                         "token": token,
                         "notebook_id": app.state.notebook_id,
-                        "marimo_version": marimo.__version__,
+                        "version": marimo.__version__,
                     }
                     print(json.dumps(record), file=ready, flush=True)
 
