@@ -1,3 +1,8 @@
+/**
+ * Reads workspace state and tracks VS Code document changes.
+ *
+ * @module
+ */
 import {
   Context,
   Data,
@@ -139,7 +144,7 @@ export interface Interface {
   readonly fileRenames: Stream.Stream<vscode.FileRenameEvent>;
   readonly fileDeletes: Stream.Stream<vscode.FileDeleteEvent>;
   readonly configurationChanges: Stream.Stream<vscode.ConfigurationChangeEvent>;
-  /** Returns whether VS Code applied the edit. If the API throws, the effect fails with `EditError`. */
+  /** Returns `false` if VS Code declines the edit. An exception fails the effect with `EditError`. */
   readonly applyEdit: (
     edit: vscode.WorkspaceEdit,
   ) => Effect.Effect<boolean, EditError>;

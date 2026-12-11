@@ -47,7 +47,7 @@ export const CellIds = Context.Reference<{ readonly create: () => CellId }>(
 );
 
 const ExecutionRecords = Schema.Struct({
-  /** The controller whose kernel reported the execution, even if the user later switches controllers. */
+  /** The controller that owns this execution, when the run supplied a controller ID. */
   controllerId: Schema.optional(Schema.String),
   execution: Schema.Option(S.Execution),
   output: Schema.Option(S.Output),
@@ -112,9 +112,9 @@ export const Model = Schema.Struct({
   /**
    * Completed results kept when the kernel exits or is replaced.
    *
-   * The same entries appear in `results` alongside any queued or running
-   * execution from the new kernel. They expire when the cell is removed or
-   * a new execution completes, unless that execution was skipped as superseded.
+   * These entries remain visible in `results` until the cell is removed or a
+   * new execution finishes. A rerun skipped because another run superseded it
+   * leaves the previous result in place.
    */
   retained: Results,
 });
@@ -205,7 +205,11 @@ function matchReloadedCells(
   return replacements;
 }
 
-/** Returns whether a completed result can be kept when its kernel exits. */
+/**
+ * Returns whether a result can remain on screen after the kernel exits.
+ *
+ * A completed execution can supply the result unless another run superseded it.
+ */
 export function canRetainResult({ execution }: CellResult) {
   const { state } = execution.value;
   return (
@@ -573,10 +577,11 @@ const makeNotebookState = Effect.fnUntraced(function* (
   };
 });
 
-/** Identifies the Python environment and optional VS Code controller for a run. */
+/** Selects the Python executable and controller to use when starting or reusing a kernel. */
 export interface RunTarget {
+  /** Path to the Python interpreter that launches the kernel. */
   readonly pythonExecutable: string;
-  /** A run from a different controller opens a new connection, even with the same executable. */
+  /** Identifies the VS Code controller that displays the results. Omit for runs without a controller. */
   readonly controllerId?: string;
 }
 
