@@ -16,6 +16,7 @@ import {
   Queue,
   Option,
   Result,
+  Schedule,
   Schema,
   type Scope,
   Stream,
@@ -220,9 +221,9 @@ export const make: (
   | ChildProcessSpawner.ChildProcessSpawner
 > = Effect.fn("Kernel.make")(function* (options: Options) {
   const { notebookId } = options;
-  const { client, params, closed } = yield* Launcher.start(options);
+  const host = yield* Launcher.start(options);
   const mutation = () => ({
-    params,
+    params: host.params,
     headers: { idempotencyKey: crypto.randomUUID() },
   });
   let kernelDocument = emptyDocument;
@@ -236,8 +237,8 @@ export const make: (
   // A snapshot or cursor replay becomes visible as one update at ready.
   let replay: Event[] = [];
   const read = Effect.gen(function* () {
-    const hostEvents = yield* client.events({
-      params,
+    const hostEvents = yield* host.client.events({
+      params: host.params,
       headers: cursor === undefined ? {} : { cursor },
       query: {
         kinds: "notebook,document,cell,runtime,run,execution,output,console",
@@ -284,30 +285,32 @@ export const make: (
       }),
     );
   });
+  const hostExit = host.exitStatus.pipe(Effect.ignore({ log: true }));
   yield* Effect.gen(function* () {
-    while (!closed.aborted) {
-      yield* read.pipe(
-        Effect.catch((error) =>
-          Effect.logDebug("Notebook stream disconnected", error),
-        ),
-      );
-      if (closed.aborted) break;
-      // Snapshot records have no cursor. A partial snapshot cannot be resumed.
-      kernelDocument =
-        cursor === undefined
-          ? emptyDocument
-          : { ...kernelDocument, live: false };
-      if (cursor === undefined) replay = [Event.Reset()];
-      yield* SubscriptionRef.set(frames, kernelDocument);
-      yield* Effect.sleep("250 millis");
-    }
-    yield* Queue.offer(events, [Event.Exited()]);
-    yield* SubscriptionRef.set(frames, { ...kernelDocument, live: false });
-  }).pipe(Effect.forkScoped);
+    yield* read.pipe(
+      Effect.catch((error) =>
+        Effect.logDebug("Notebook stream disconnected", error),
+      ),
+    );
+    // Snapshot records do not have a cursor, so a partial snapshot cannot be resumed.
+    kernelDocument =
+      cursor === undefined ? emptyDocument : { ...kernelDocument, live: false };
+    if (cursor === undefined) replay = [Event.Reset()];
+    yield* SubscriptionRef.set(frames, kernelDocument);
+  }).pipe(
+    // Space out reconnect attempts in case the stream keeps closing immediately.
+    Effect.repeat(Schedule.spaced("250 millis")),
+    Effect.raceFirst(hostExit),
+    Effect.andThen(() =>
+      SubscriptionRef.set(frames, { ...kernelDocument, live: false }),
+    ),
+    Effect.andThen(Queue.offer(events, [Event.Exited()])),
+    Effect.forkScoped,
+  );
 
   const waitFor = <A>(select: (model: KernelDocument) => Option.Option<A>) =>
     SubscriptionRef.changes(frames).pipe(
-      Stream.takeWhile(() => !closed.aborted),
+      Stream.interruptWhen(hostExit),
       Stream.filterMap((model) =>
         model.live
           ? Result.fromOption(select(model), () => undefined)
@@ -317,11 +320,12 @@ export const make: (
       Effect.flatMap(Effect.fromOption),
       Effect.timeout("60 seconds"),
       Effect.mapError(
-        () =>
+        (cause) =>
           new Error({
-            message: closed.aborted
-              ? "The notebook host stopped."
-              : "The host did not report the requested notebook state.",
+            message:
+              cause._tag === "TimeoutError"
+                ? "The host did not report the requested notebook state."
+                : "The notebook host stopped.",
           }),
       ),
     );
@@ -361,22 +365,22 @@ export const make: (
     );
   });
   const interrupt = Effect.gen(function* () {
-    yield* client.interrupt(mutation());
+    yield* host.client.interrupt(mutation());
   }).pipe(Effect.mapError(asError), Effect.withSpan("Kernel.interrupt"));
   const restart = Effect.gen(function* () {
-    const runtime = yield* client.restart(mutation());
+    const runtime = yield* host.client.restart(mutation());
     yield* waitForRuntime(runtime, "ready");
   }).pipe(Effect.mapError(asError), Effect.withSpan("Kernel.restart"));
   const stop = Effect.gen(function* () {
-    const runtime = yield* client.stop(mutation());
+    const runtime = yield* host.client.stop(mutation());
     yield* waitForRuntime(runtime, "ended");
   }).pipe(Effect.mapError(asError), Effect.withSpan("Kernel.stop"));
   const cancel = Effect.fn("Kernel.cancel")(function* (
     runId: typeof Schemas.RunId.Type,
   ) {
-    const run = yield* client.cancel({
+    const run = yield* host.client.cancel({
       ...mutation(),
-      params: { ...params, runId },
+      params: { ...host.params, runId },
     });
     return { ...run, notebook_id: notebookId };
   }, Effect.mapError(asError));
@@ -407,7 +411,7 @@ export const make: (
               message: "The notebook changed again while preparing the run.",
             }),
           );
-        const receipt = yield* client.edit({
+        const receipt = yield* host.client.edit({
           ...mutation(),
           payload: { changes },
         });
@@ -415,7 +419,7 @@ export const make: (
       }
       declared.clear();
       for (const cell of cells) declared.add(cell.id);
-      const runtime = yield* client.start({
+      const runtime = yield* host.client.start({
         ...mutation(),
         payload: {},
       });
@@ -425,7 +429,7 @@ export const make: (
         id,
         etag: HashMap.getUnsafe(confirmed.cells, id).etag,
       }));
-      const run = yield* client.run({
+      const run = yield* host.client.run({
         ...mutation(),
         payload: { cells: requested },
       });
