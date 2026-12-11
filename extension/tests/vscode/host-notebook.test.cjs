@@ -104,23 +104,15 @@ async function waitUntil(check) {
   }
 }
 suite("host notebook controller", () => {
-  test("split editors share outputs and keep the kernel after closing the first view", async function () {
+  test("preserves the kernel after closing a split editor and switching the picker away and back", async function () {
     this.timeout(90_000);
     await using ctx = createTestContext();
     const uri = await ctx.writeTempFile();
+    const pidCell =
+      "\n@app.cell\ndef _():\n    import os as _os\n    print(_os.getpid())\n    return\n";
     await fs.writeFile(
       uri.fsPath,
-      [
-        "import marimo",
-        "app = marimo.App()",
-        "",
-        "@app.cell",
-        "def _():",
-        "    import os as _os",
-        "    print(_os.getpid())",
-        "    return",
-        "",
-      ].join("\n"),
+      "import marimo\napp = marimo.App()\n" + pidCell + pidCell,
     );
     const doc = await vscode.workspace.openNotebookDocument(uri);
     await selectKernel(doc);
@@ -144,6 +136,12 @@ suite("host notebook controller", () => {
     });
     assert.equal(await runCell(second.notebook.cellAt(0)), true);
     assert.equal(outputText(second.notebook.cellAt(0)).trim(), pid);
+
+    await selectKernel(doc, "other");
+    await selectKernel(doc);
+    const freshCell = doc.cellAt(1);
+    assert.equal(await runCell(freshCell), true);
+    assert.equal(outputText(freshCell).trim(), pid);
   });
 
   test("displays a dependent cell's output when only its upstream cell is run", async function () {
@@ -248,28 +246,6 @@ suite("host notebook controller", () => {
         cell.executionSummary?.success === true &&
         outputText(cell).includes("finished in A"),
     );
-  });
-
-  test("changing the picker away and back without running preserves the Python process", async function () {
-    this.timeout(90_000);
-    await using ctx = createTestContext();
-    const uri = await ctx.writeTempFile();
-    const pidCell =
-      "\n@app.cell\ndef _():\n    import os as _os\n    print(_os.getpid())\n    return\n";
-    await fs.writeFile(
-      uri.fsPath,
-      "import marimo\napp = marimo.App()\n" + pidCell + pidCell,
-    );
-    const notebook = await vscode.workspace.openNotebookDocument(uri);
-    const [before, after] = notebook.getCells();
-    await selectKernel(notebook);
-    assert.equal(await runCell(before), true);
-    const pid = outputText(before).trim();
-    assert.match(pid, /^\d+$/);
-    await selectKernel(notebook, "other");
-    await selectKernel(notebook);
-    assert.equal(await runCell(after), true);
-    assert.equal(outputText(after).trim(), pid);
   });
 
   test("runs unsaved code, ends failed executions, and keeps previews on unexecuted cells", async function () {
