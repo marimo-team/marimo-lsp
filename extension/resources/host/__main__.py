@@ -24,13 +24,13 @@ if __name__ == "__main__":
     except ModuleNotFoundError as exc:
         if exc.name != "marimo":
             raise
-        _fail(error="missing_marimo")
+        _fail(_tag="Missing")
 
     from packaging.version import Version
 
     # Older releases may lack modules imported by the host itself.
     if Version(marimo.__version__) < Version(sys.argv[2]):
-        _fail(error="outdated_marimo", marimo_version=marimo.__version__)
+        _fail(_tag="Outdated", version=marimo.__version__)
 
     from _marimo_vscode_host.child import main
 

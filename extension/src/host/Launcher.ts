@@ -29,19 +29,16 @@ interface StartOptions {
 
 const decodeStartup = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
-    Schema.Union([
-      Schema.Struct({
+    Schema.TaggedUnion({
+      Success: {
         port: Schema.Int,
         token: Schema.String,
         notebook_id: Schemas.NotebookId,
-        marimo_version: Schema.String,
-      }),
-      Schema.Struct({ error: Schema.Literal("missing_marimo") }),
-      Schema.Struct({
-        error: Schema.Literal("outdated_marimo"),
-        marimo_version: Schema.String,
-      }),
-    ]),
+        version: Schema.String,
+      },
+      Missing: {},
+      Outdated: { version: Schema.String },
+    }),
   ),
 );
 
@@ -82,7 +79,7 @@ const startChild = Effect.fnUntraced(function* ({
     ),
   );
 
-  const listener = yield* child.stdout.pipe(
+  const startup = yield* child.stdout.pipe(
     Stream.decodeText(),
     Stream.splitLines,
     Stream.runHead,
@@ -95,16 +92,16 @@ const startChild = Effect.fnUntraced(function* ({
         }),
     ),
   );
-  if ("error" in listener) {
+  if (startup._tag !== "Success") {
     const installed =
-      listener.error === "missing_marimo"
+      startup._tag === "Missing"
         ? "marimo is not installed"
-        : `marimo ${listener.marimo_version} is installed`;
+        : `marimo ${startup.version} is installed`;
     return yield* new StartError({
       message: `${installed} in the selected Python environment (${pythonExecutable}). Install marimo ${minimumVersion} or later there, or select another kernel.`,
     });
   }
-  yield* Effect.annotateCurrentSpan("marimo.version", listener.marimo_version);
+  yield* Effect.annotateCurrentSpan("marimo.version", startup.version);
   const httpClient = yield* HttpClient.HttpClient;
   const fetch = yield* FetchHttpClient.Fetch;
   const lifetime = new AbortController();
@@ -117,9 +114,9 @@ const startChild = Effect.fnUntraced(function* ({
   );
 
   const client = yield* HttpApiClient.makeWith(Host.Api, {
-    baseUrl: `http://127.0.0.1:${listener.port}/api/marimo/v1`,
+    baseUrl: `http://127.0.0.1:${startup.port}/api/marimo/v1`,
     httpClient: httpClient.pipe(
-      HttpClient.mapRequest(HttpClientRequest.bearerToken(listener.token)),
+      HttpClient.mapRequest(HttpClientRequest.bearerToken(startup.token)),
       HttpClient.transformResponse(
         Effect.provideService(FetchHttpClient.Fetch, (input, init) =>
           fetch(input, {
@@ -135,7 +132,7 @@ const startChild = Effect.fnUntraced(function* ({
   });
   return {
     client: client.Notebook,
-    params: { notebookId: listener.notebook_id },
+    params: { notebookId: startup.notebook_id },
     closed: lifetime.signal,
   };
 });
