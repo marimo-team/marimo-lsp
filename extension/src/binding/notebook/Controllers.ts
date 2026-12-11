@@ -45,18 +45,6 @@ const registerController = Effect.fnUntraced(function* (env: py.Environment) {
   );
   controller.description = env.path;
   controller.supportedLanguages = [LanguageId.Python];
-  const resolveTarget = Effect.gen(function* () {
-    const executable =
-      env.executable.uri ??
-      Option.getOrUndefined(yield* python.resolveEnvironment(env))?.executable
-        .uri;
-    return (
-      executable && {
-        pythonExecutable: executable.fsPath,
-        controllerId: controller.id,
-      }
-    );
-  });
   const outputSubscriptions = yield* FiberMap.make<
     vscode.NotebookDocument,
     void,
@@ -87,15 +75,21 @@ const registerController = Effect.fnUntraced(function* (env: py.Environment) {
   controller.executeHandler = (cells) =>
     runPromise(
       Effect.gen(function* () {
-        const target = yield* resolveTarget;
-        if (!target) {
+        const executable =
+          env.executable.uri ??
+          Option.getOrUndefined(yield* python.resolveEnvironment(env))
+            ?.executable.uri;
+        if (!executable) {
           yield* code.window.showErrorMessage(
             `No Python executable was found for ${env.path}.`,
           );
           return;
         }
         yield* notebooks
-          .run(cells, target)
+          .run(cells, {
+            pythonExecutable: executable.fsPath,
+            controllerId: controller.id,
+          })
           .pipe(
             Effect.catch((error) =>
               code.window.showErrorMessage(error.message),
