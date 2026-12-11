@@ -1,3 +1,8 @@
+/**
+ * Starts and stops the marimo runtime for one VS Code extension host.
+ *
+ * @module
+ */
 import { Layer, ManagedRuntime } from "effect";
 
 import * as Main from "./Main.ts";
@@ -5,6 +10,7 @@ import * as ExtensionContext from "./platform/ExtensionContext.ts";
 
 let disposeRuntime: (() => Promise<void>) | undefined;
 
+/** Resolves when the commands, notebook serializer, and available controllers are registered. */
 export async function activate(context: ExtensionContext.Interface) {
   const runtime = ManagedRuntime.make(
     Main.layer.pipe(
@@ -20,6 +26,7 @@ export async function activate(context: ExtensionContext.Interface) {
   }
 }
 
+/** Waits for notebook sessions and extension registrations to close. */
 export async function deactivate() {
   const dispose = disposeRuntime;
   disposeRuntime = undefined;

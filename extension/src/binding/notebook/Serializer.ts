@@ -3,9 +3,10 @@
  *
  * @module
  *
- * Cell metadata carries the marimo ID, name, and configuration. Document
- * metadata carries the app configuration and file header. Outputs and the
- * load ID exist only in the editor.
+ * Opening a file gives each cell the ID that marimo assigns when it reads
+ * that source. Saving preserves cell names and configuration, the app
+ * configuration, and the file header. Outputs and reload markers stay in
+ * the editor.
  */
 import { Effect, Layer, Schema } from "effect";
 import type * as vscode from "vscode";
