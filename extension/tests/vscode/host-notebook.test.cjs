@@ -15,25 +15,25 @@ const { PythonExtension } = require("@vscode/python-extension");
 const { createTestContext } = require("./helpers.cjs");
 
 /**
- * Runs one cell and waits for its own or a dependent cell's next execution summary.
+ * Runs a cell and returns whether the observed cell's next execution succeeded.
  *
  * @param {vscode.NotebookCell} cell
  * @param {vscode.NotebookCell} observedCell Cell whose completion to await.
  */
 async function runCell(cell, observedCell = cell) {
-  const previous = observedCell.executionSummary?.timing?.endTime;
+  const previousEndTime = observedCell.executionSummary?.timing?.endTime;
   using listeners = new DisposableStack();
   const ended = new Promise((resolve) => {
-    const sub = vscode.workspace.onDidChangeNotebookDocument((e) => {
-      const change = e.cellChanges.find(
+    const listener = vscode.workspace.onDidChangeNotebookDocument((event) => {
+      const change = event.cellChanges.find(
         (change) =>
           change.cell === observedCell &&
           change.executionSummary?.success !== undefined &&
-          change.executionSummary.timing?.endTime !== previous,
+          change.executionSummary.timing?.endTime !== previousEndTime,
       );
       if (change) resolve(change.executionSummary?.success);
     });
-    listeners.defer(() => sub.dispose());
+    listeners.defer(() => listener.dispose());
   });
   await vscode.commands.executeCommand("notebook.cell.execute", {
     ranges: [{ start: cell.index, end: cell.index + 1 }],
