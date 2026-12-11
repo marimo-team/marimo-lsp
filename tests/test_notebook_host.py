@@ -10,6 +10,7 @@ from contextlib import closing
 from http.client import HTTPConnection
 from pathlib import Path
 
+import marimo
 from marimo._server.host import HOST_API_PATH
 
 HOST = Path(__file__).resolve().parents[1] / "extension" / "resources" / "host"
@@ -24,6 +25,7 @@ def test_private_host_requires_authentication(tmp_path: Path) -> None:
             sys.executable,
             str(HOST),
             str(notebook),
+            marimo.__version__,
             cwd=tmp_path,
             env={
                 **os.environ,
