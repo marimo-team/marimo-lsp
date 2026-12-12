@@ -12,6 +12,7 @@ import * as OpenNotebooks from "./binding/notebook/OpenNotebooks.ts";
 import * as Renderer from "./binding/notebook/Renderer.ts";
 import * as Serializer from "./binding/notebook/Serializer.ts";
 import openAsMarimoNotebook from "./commands/openAsMarimoNotebook.ts";
+import * as Kernel from "./host/notebook/Kernel.ts";
 import * as Logger from "./platform/Logger.ts";
 import * as OutputChannel from "./platform/OutputChannel.ts";
 import * as VsCode from "./platform/VsCode.ts";
@@ -43,10 +44,8 @@ export const bindings = Layer.mergeAll(
   Controllers.layer,
   Renderer.layer,
 ).pipe(
-  Layer.provide([
-    MarimoLibrary.layer,
-    OpenNotebooks.layer.pipe(Layer.provide(NodeServices.layer)),
-  ]),
+  Layer.provide([MarimoLibrary.layer, OpenNotebooks.layer]),
+  Layer.provide(Kernel.layer.pipe(Layer.provide(NodeServices.layer))),
   Layer.provide(FetchHttpClient.layer),
   Layer.provide(Logger.layer),
   Layer.provide(OutputChannel.layer),

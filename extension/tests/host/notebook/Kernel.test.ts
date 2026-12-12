@@ -8,9 +8,14 @@ import { ChildProcessSpawner } from "effect/process";
 
 import * as Kernel from "../../../src/host/notebook/Kernel.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
-import { layer, pythonExecutable } from "../../lib/hostLayer.ts";
+import { dependencies, pythonExecutable } from "../../lib/hostLayer.ts";
 
-const it = EffectTest.make(layer);
+const it = EffectTest.make(dependencies);
+
+const open = (options: Kernel.Options) =>
+  Kernel.Service.use((kernels) => kernels.open(options)).pipe(
+    Effect.provide(Kernel.layer),
+  );
 
 it.live(
   "fails a pending snapshot wait when the host exits with the event stream still open",
@@ -26,7 +31,7 @@ it.live(
     const child =
       yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
     const subscribed = Promise.withResolvers<void>();
-    const opening = yield* Kernel.make({
+    const opening = yield* open({
       notebookPath,
       pythonExecutable,
       notebookId: Schemas.NotebookId.make("pending"),
@@ -123,7 +128,7 @@ it.live(
     };
 
     const notebookId = Schemas.NotebookId.make("file:///notebooks/revision.py");
-    const opening = yield* Kernel.make({
+    const opening = yield* open({
       notebookPath,
       pythonExecutable,
       notebookId,
@@ -189,7 +194,7 @@ it.live(
       "import marimo\napp = marimo.App()\n",
     );
 
-    const kernel = yield* Kernel.make({
+    const kernel = yield* open({
       notebookPath,
       pythonExecutable,
       notebookId: Schemas.NotebookId.make("widget"),
