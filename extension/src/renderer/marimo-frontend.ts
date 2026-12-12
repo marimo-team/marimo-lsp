@@ -28,7 +28,8 @@ import "@marimo-team/frontend/unstable_internal/css/table.css";
 // @ts-expect-error - untyped JS bridge to avoid type-checking marimo internals (see marimo-frontend-untyped.js)
 import * as untyped from "./marimo-frontend-untyped.js";
 
-export { useTheme } from "@marimo-team/frontend/unstable_internal/theme/useTheme.ts";
+/** Returns the light or dark theme marimo resolved for this webview. */
+export const useTheme: () => { theme: "light" | "dark" } = untyped.useTheme;
 
 export type RequestClient = EditRequests & RunRequests;
 export type { CellId, DownloadSizeLimit };
