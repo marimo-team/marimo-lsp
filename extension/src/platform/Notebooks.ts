@@ -13,6 +13,7 @@ import {
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
+import * as CellExecution from "./CellExecution.ts";
 import * as VsCodeInterop from "./VsCodeInterop.ts";
 
 /**
@@ -80,10 +81,11 @@ export function makeRendererMessaging(
   };
 }
 
-export type Controller = Pick<
-  vscode.NotebookController,
-  "id" | "createNotebookCellExecution"
->;
+export interface Controller {
+  readonly id: string;
+  readonly outputs: CellExecution.Outputs;
+  readonly execution: (cell: vscode.NotebookCell) => CellExecution.Execution;
+}
 
 export interface ControllerOptions {
   readonly id: string;
@@ -106,6 +108,7 @@ export interface ControllerOptions {
 
 /** Adapts scoped controller acquisition to the same callbacks in VS Code and tests. */
 export const makeRegisterController = (
+  outputs: CellExecution.Outputs,
   create: (
     options: ControllerOptions,
   ) => Effect.Effect<vscode.NotebookController, never, Scope.Scope>,
@@ -133,6 +136,12 @@ export const makeRegisterController = (
     controller.interruptHandler = (document) =>
       runHandler(Effect.suspend(() => options.interrupt(document)));
 
+    const selectedController: Controller = {
+      id: controller.id,
+      outputs,
+      execution: (cell) =>
+        CellExecution.make(() => controller.createNotebookCellExecution(cell)),
+    };
     const selections = yield* FiberMap.make<
       vscode.NotebookDocument,
       void,
@@ -148,7 +157,9 @@ export const makeRegisterController = (
         return FiberMap.run(
           selections,
           key,
-          Effect.suspend(() => options.onSelected(notebook, controller)),
+          Effect.suspend(() =>
+            options.onSelected(notebook, selectedController),
+          ),
           { onlyIfMissing: true },
         ).pipe(Effect.asVoid);
       }),
@@ -185,6 +196,7 @@ export const layer = Layer.effect(
     );
 
     const registerController = makeRegisterController(
+      CellExecution.makeOutputs(vscode),
       ({ id, notebookType, label }) =>
         VsCodeInterop.acquireDisposable(() =>
           api.createNotebookController(id, notebookType, label),

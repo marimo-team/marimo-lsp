@@ -14,6 +14,7 @@ import {
 import type * as vscode from "vscode";
 
 import { commandId } from "../../src/commands.ts";
+import * as CellExecution from "../../src/platform/CellExecution.ts";
 import * as Commands from "../../src/platform/Commands.ts";
 import * as Env from "../../src/platform/Env.ts";
 import * as Notebooks from "../../src/platform/Notebooks.ts";
@@ -454,6 +455,10 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     },
     notebooks: {
       registerController: Notebooks.makeRegisterController(
+        CellExecution.makeOutputs({
+          NotebookCellOutput,
+          NotebookCellOutputItem,
+        }),
         ({ id, notebookType, label }) => {
           return Effect.acquireRelease(
             Effect.gen(function* () {
@@ -464,7 +469,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
                 label,
                 onDidChangeSelectedNotebooks: emitter.event,
                 dispose: () => emitter.dispose(),
-                createNotebookCellExecution() {
+                createNotebookCellExecution(cell) {
                   return {
                     start() {},
                     end() {},
@@ -480,11 +485,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
                     },
                     async replaceOutput() {},
                     async replaceOutputItems() {},
-                    get cell(): vscode.NotebookCell {
-                      throw new Error(
-                        "CellExecution.cell not implemented in VsCodeTest.",
-                      );
-                    },
+                    cell,
                   };
                 },
                 executeHandler() {},
@@ -543,8 +544,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       Markup: 1,
       Code: 2,
     },
-    NotebookCellOutput,
-    NotebookCellOutputItem,
     NotebookRange,
     NotebookEditorRevealType: {
       Default: 0,

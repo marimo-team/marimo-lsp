@@ -32,7 +32,7 @@ const registerController = Effect.fnUntraced(function* (env: py.Environment) {
     description: env.path,
     supportedLanguages: [LanguageId.Python],
     onSelected: (document, controller) =>
-      CellOutputs.renderChanges(code, controller, notebooks.observe(document)),
+      CellOutputs.renderChanges(controller, notebooks.observe(document)),
     interrupt: notebooks.interrupt,
     execute: (cells) =>
       Effect.gen(function* () {

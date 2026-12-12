@@ -34,8 +34,6 @@ export interface Interface {
   readonly NotebookData: typeof vscode.NotebookData;
   readonly NotebookCellData: typeof vscode.NotebookCellData;
   readonly NotebookCellKind: typeof vscode.NotebookCellKind;
-  readonly NotebookCellOutput: typeof vscode.NotebookCellOutput;
-  readonly NotebookCellOutputItem: typeof vscode.NotebookCellOutputItem;
   readonly NotebookEditorRevealType: typeof vscode.NotebookEditorRevealType;
   readonly NotebookRange: typeof vscode.NotebookRange;
   readonly Uri: typeof vscode.Uri;
@@ -77,8 +75,6 @@ export const layer = Layer.effect(
       NotebookData: vscode.NotebookData,
       NotebookCellData: vscode.NotebookCellData,
       NotebookCellKind: vscode.NotebookCellKind,
-      NotebookCellOutput: vscode.NotebookCellOutput,
-      NotebookCellOutputItem: vscode.NotebookCellOutputItem,
       NotebookEditorRevealType: vscode.NotebookEditorRevealType,
       NotebookRange: vscode.NotebookRange,
       Uri: vscode.Uri,
