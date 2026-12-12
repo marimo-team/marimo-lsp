@@ -15,7 +15,7 @@ export default vite.defineConfig({
     minify: process.env.NODE_ENV === "production",
     sourcemap: process.env.NODE_ENV === "development" ? "inline" : false,
     lib: {
-      entry: { renderer: "./src/renderer/renderer.tsx" },
+      entry: { renderer: "./src/renderer/renderer.ts" },
       formats: ["es"],
     },
   },

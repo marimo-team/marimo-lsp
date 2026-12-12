@@ -9,6 +9,7 @@ import { FetchHttpClient } from "effect/http";
 
 import * as Controllers from "./binding/notebook/Controllers.ts";
 import * as OpenNotebooks from "./binding/notebook/OpenNotebooks.ts";
+import * as Renderer from "./binding/notebook/Renderer.ts";
 import * as Serializer from "./binding/notebook/Serializer.ts";
 import openAsMarimoNotebook from "./commands/openAsMarimoNotebook.ts";
 import * as Logger from "./platform/Logger.ts";
@@ -38,9 +39,7 @@ const commands = Layer.effectDiscard(
 const services = Layer.mergeAll(
   PythonExtension.layer,
   MarimoLibrary.layer,
-  OpenNotebooks.layer.pipe(
-    Layer.provide([NodeServices.layer, FetchHttpClient.layer]),
-  ),
+  OpenNotebooks.layer.pipe(Layer.provide(NodeServices.layer)),
 ).pipe(
   Layer.provide(Logger.layer),
   Layer.provide(OutputChannel.layer),
@@ -49,12 +48,14 @@ const services = Layer.mergeAll(
   Layer.provideMerge(VsCode.layer),
 );
 
-/** Installs commands, the serializer, and controllers using the context supplied by VS Code at activation. */
+/** Registers commands, notebook serialization, controllers, and renderer messaging for one VS Code window. */
 export const layer = Layer.mergeAll(
   commands,
   Serializer.layer,
   Controllers.layer,
+  Renderer.layer,
 ).pipe(
   Layer.provide(services),
+  Layer.provide(FetchHttpClient.layer),
   Layer.provide(Layer.succeed(References.MinimumLogLevel, "All")),
 );

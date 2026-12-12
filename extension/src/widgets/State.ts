@@ -9,7 +9,7 @@
  */
 import { HashMap, Option, Schema } from "effect";
 
-import { WidgetEvent } from "../RendererProtocol.ts";
+import { WidgetEvent } from "../renderer/Protocol.ts";
 
 /** The widgets a newly opened editor needs, keyed by model or element ID. */
 export const State = Schema.Struct({
@@ -47,7 +47,10 @@ export function apply(state: State, event: WidgetEvent): State {
       return { ...state, models: HashMap.remove(state.models, event.modelId) };
     case "ModelUpdated": {
       const previous = HashMap.get(state.models, event.modelId);
-      if (Option.isNone(previous)) return state;
+      if (Option.isNone(previous)) {
+        return state;
+      }
+
       const model = previous.value;
       // A changed root trait replaces every binary buffer nested under it.
       const buffers = new Map<
@@ -58,14 +61,18 @@ export function apply(state: State, event: WidgetEvent): State {
         if (
           !Object.hasOwn(event.state, path[0]) &&
           !event.bufferPaths.some((changed) => changed[0] === path[0])
-        )
+        ) {
           buffers.set(JSON.stringify(path), {
             path,
             buffer: model.buffers[i],
           });
+        }
       }
-      for (const [i, path] of event.bufferPaths.entries())
+
+      for (const [i, path] of event.bufferPaths.entries()) {
         buffers.set(JSON.stringify(path), { path, buffer: event.buffers[i] });
+      }
+
       const entries = Array.from(buffers.values());
       return {
         ...state,

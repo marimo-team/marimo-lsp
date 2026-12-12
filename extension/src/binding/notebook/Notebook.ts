@@ -37,7 +37,7 @@ import type {
   SetUIElementValues,
   SendModelValue,
   InvokeFunction,
-} from "../../RendererProtocol.ts";
+} from "../../renderer/Protocol.ts";
 import * as WidgetState from "../../widgets/State.ts";
 import { LocalCell, matchCells } from "./planCellEdit.ts";
 
@@ -46,8 +46,12 @@ type ExecutionId = typeof S.ExecutionId.Type;
 
 /** Connects one caller to the widgets in a notebook session. */
 export interface Widgets {
-  /** Replays current widget state, then streams live events without a gap until the notebook closes. */
-  readonly events: Stream.Stream<WidgetEvent>;
+  /** Captures the current state and buffers live events until the caller's scope closes. */
+  readonly subscribe: Effect.Effect<
+    Stream.Stream<WidgetEvent>,
+    never,
+    Scope.Scope
+  >;
   /** Changes UI element values and shares the edit with the other callers. */
   readonly setUIElementValues: (
     payload: typeof SetUIElementValues.payloadSchema.Type,
@@ -56,7 +60,7 @@ export interface Widgets {
   readonly sendModelValue: (
     payload: typeof SendModelValue.payloadSchema.Type,
   ) => Effect.Effect<void, Kernel.Error>;
-  /** Acknowledges submission of a function call whose result arrives on the stream with the same functionCallId. */
+  /** Submits a call whose result arrives on the widget stream with the same `functionCallId`. */
   readonly invokeFunction: (
     payload: typeof InvokeFunction.payloadSchema.Type,
   ) => Effect.Effect<void, Kernel.Error>;
@@ -179,8 +183,10 @@ function readCells(
       source &&
       source.version === cell.document.version &&
       source.metadata === cell.metadata
-    )
+    ) {
       return source;
+    }
+
     // Reuse file IDs on open. A pasted cell can carry another cell's ID.
     const candidate = cell.metadata.id;
     let id: CellId;
@@ -202,7 +208,10 @@ function readCells(
       version: cell.document.version,
     };
   });
-  if (reload === undefined) return cells;
+  if (reload === undefined) {
+    return cells;
+  }
+
   const handles = new Set(cells.map((source) => source.cell));
   const removed = previous.filter((source) => !handles.has(source.cell));
   const added = cells.filter(
@@ -224,7 +233,9 @@ function matchReloadedCells(
   const replacements = new Map<vscode.NotebookCell, CellId>();
   const oldSetup = removed.find((s) => s.metadata.id === "setup");
   const newSetup = added.find((s) => s.metadata.id === "setup");
-  if (oldSetup && newSetup) replacements.set(newSetup.cell, oldSetup.id);
+  if (oldSetup && newSetup) {
+    replacements.set(newSetup.cell, oldSetup.id);
+  }
 
   const before = removed.filter((s) => s.metadata.id !== "setup");
   const after = added.filter((s) => s.metadata.id !== "setup");
@@ -233,7 +244,9 @@ function matchReloadedCells(
     after.map((s) => s.code),
   );
   matches.forEach((old, i) => {
-    if (old !== undefined) replacements.set(after[i].cell, before[old].id);
+    if (old !== undefined) {
+      replacements.set(after[i].cell, before[old].id);
+    }
   });
   return replacements;
 }
@@ -257,7 +270,9 @@ function collectRetainedResults(results: Results) {
     const completed = entries.every(canRetainResult)
       ? entries
       : entries.filter(canRetainResult);
-    if (completed.length) kept = HashMap.set(kept, cell, completed);
+    if (completed.length) {
+      kept = HashMap.set(kept, cell, completed);
+    }
   }
   return kept;
 }
@@ -273,7 +288,9 @@ function applyKernelEvent(
   publish: (event: WidgetEvent) => void,
 ): Model {
   function clearWidgets() {
-    for (const removal of WidgetState.clear(model.widgets)) publish(removal);
+    for (const removal of WidgetState.clear(model.widgets)) {
+      publish(removal);
+    }
     return WidgetState.empty;
   }
 
@@ -291,7 +308,10 @@ function applyKernelEvent(
     executionsByCell = model.executionsByCell,
   ): Pick<Model, "results" | "retained"> {
     const { results, retained } = model;
-    if (Option.isNone(cell)) return { results, retained };
+    if (Option.isNone(cell)) {
+      return { results, retained };
+    }
+
     const id = cell.value;
     const active = Option.getOrElse(HashMap.get(executionsByCell, id), () => [])
       .map((execution) => HashMap.getUnsafe(recordsByExecution, execution))
@@ -387,7 +407,10 @@ function applyKernelEvent(
     },
     ExecutionRemoved: ({ id }) => {
       const previous = HashMap.get(model.recordsByExecution, id);
-      if (Option.isNone(previous)) return model;
+      if (Option.isNone(previous)) {
+        return model;
+      }
+
       const group = previous.value;
       const cell = executionCellId(group);
       let executionsByCell = model.executionsByCell;
@@ -451,7 +474,10 @@ function applyKernelEvent(
     },
     ConsoleRemoved: ({ id }) => {
       const owner = HashMap.get(model.consoleOwners, id);
-      if (Option.isNone(owner)) return model;
+      if (Option.isNone(owner)) {
+        return model;
+      }
+
       const group = recordsForExecution(owner.value);
       const recordsByExecution = HashMap.set(
         model.recordsByExecution,
@@ -505,7 +531,10 @@ const makeNotebookState = Effect.fnUntraced(function* (
       typeof nextLoad === "number" && nextLoad !== loadId
         ? nextLoad
         : undefined;
-    if (doc.version === editorVersion && reload === undefined) return model;
+    if (doc.version === editorVersion && reload === undefined) {
+      return model;
+    }
+
     editorVersion = doc.version;
     loadId = nextLoad;
     const cells = readCells(
@@ -554,7 +583,9 @@ const makeNotebookState = Effect.fnUntraced(function* (
         groups.set(index, group);
         added.add(id);
       }
-      if (!groups.size) return;
+      if (!groups.size) {
+        return;
+      }
 
       const edit = new code.WorkspaceEdit();
       edit.set(
@@ -563,8 +594,12 @@ const makeNotebookState = Effect.fnUntraced(function* (
           code.NotebookEdit.insertCells(index, cells.reverse()),
         ),
       );
+
       // Accept these kernel IDs when VS Code reports the insertion, even during applyEdit.
-      for (const id of added) pendingCellIds.add(id);
+      for (const id of added) {
+        pendingCellIds.add(id);
+      }
+
       yield* code.workspace.applyEdit(edit).pipe(
         Effect.flatMap((applied) =>
           applied
@@ -575,7 +610,9 @@ const makeNotebookState = Effect.fnUntraced(function* (
         ),
         Effect.ensuring(
           Effect.sync(() => {
-            for (const id of added) pendingCellIds.delete(id);
+            for (const id of added) {
+              pendingCellIds.delete(id);
+            }
           }),
         ),
       );
@@ -597,20 +634,18 @@ const makeNotebookState = Effect.fnUntraced(function* (
   }
 
   const watchWidgets = (editor: vscode.NotebookEditor) =>
-    Stream.unwrap(
-      state.semaphore.withPermit(
-        Effect.gen(function* () {
-          const live = yield* PubSub.subscribe(widgetEvents);
-          const { widgets } = SubscriptionRef.getUnsafe(state);
-          return Stream.concat(
-            Stream.fromIterable(WidgetState.snapshot(widgets)),
-            Stream.fromSubscription(live).pipe(
-              Stream.filter(({ sender }) => sender !== editor),
-              Stream.map(({ event }) => event),
-            ),
-          );
-        }),
-      ),
+    state.semaphore.withPermit(
+      Effect.gen(function* () {
+        const live = yield* PubSub.subscribe(widgetEvents);
+        const { widgets } = SubscriptionRef.getUnsafe(state);
+        return Stream.concat(
+          Stream.fromIterable(WidgetState.snapshot(widgets)),
+          Stream.fromSubscription(live).pipe(
+            Stream.filter(({ sender }) => sender !== editor),
+            Stream.map(({ event }) => event),
+          ),
+        );
+      }),
     );
 
   // The kernel does not echo an edit back to the editor that made it, so the
@@ -647,14 +682,16 @@ const makeNotebookState = Effect.fnUntraced(function* (
     const targets: CellId[] = [];
     for (const cell of cells) {
       const source = sources[cell.index];
-      if (source?.cell !== cell)
+      if (source?.cell !== cell) {
         return yield* Effect.fail(
           new Kernel.Error({
             message: "A requested cell is no longer in this notebook.",
           }),
         );
+      }
       targets.push(source.id);
     }
+
     const declaration = yield* decodeCells(
       sources.map(({ id, code, metadata }) => ({
         ...metadata,
@@ -838,13 +875,14 @@ export const make = Effect.fnUntraced(function* (
         (yield* state.current).runtime,
         ({ id }) => id === run.runtime_id,
       )
-    )
+    ) {
       return yield* Effect.fail(
         new Kernel.Error({
           message:
             "This run does not belong to the notebook's current runtime.",
         }),
       );
+    }
 
     return yield* current.connection.kernel.cancel(run.id);
   }, whileOpen);
@@ -918,9 +956,9 @@ export const make = Effect.fnUntraced(function* (
         const client = yield* widgetClient;
         yield* client.invokeFunction(payload);
       }, Effect.mapError(Kernel.asError)),
-      events: state
+      subscribe: state
         .watchWidgets(editor)
-        .pipe(Stream.interruptWhen(Deferred.await(closed))),
+        .pipe(Effect.map(Stream.interruptWhen(Deferred.await(closed)))),
     }),
     changes,
     refreshFromEditor: state.refreshFromEditor,

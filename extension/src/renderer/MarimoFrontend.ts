@@ -1,0 +1,179 @@
+/**
+ * Adapts marimo's frontend widgets, registries, and output components for a notebook webview.
+ *
+ * @module
+ */
+import { downloadSizeLimitAtom } from "@marimo-team/frontend/unstable_internal/components/data-table/download-policy/atoms.ts";
+import { FUNCTIONS_REGISTRY } from "@marimo-team/frontend/unstable_internal/core/functions/FunctionRegistry.ts";
+import { initialModeAtom } from "@marimo-team/frontend/unstable_internal/core/mode.ts";
+import type { RequestId } from "@marimo-team/frontend/unstable_internal/core/network/DeferredRequestRegistry.ts";
+import { requestClientAtom } from "@marimo-team/frontend/unstable_internal/core/network/requests.ts";
+import type {
+  EditRequests,
+  RunRequests,
+} from "@marimo-team/frontend/unstable_internal/core/network/types.ts";
+import { store } from "@marimo-team/frontend/unstable_internal/core/state/jotai.ts";
+import type * as Schemas from "@marimo-team/host-protocol/Schemas";
+import { Effect, FiberSet } from "effect";
+
+import "@marimo-team/frontend/unstable_internal/css/common.css";
+import "@marimo-team/frontend/unstable_internal/css/globals.css";
+import "@marimo-team/frontend/unstable_internal/css/codehilite.css";
+import "@marimo-team/frontend/unstable_internal/css/katex.min.css";
+import "@marimo-team/frontend/unstable_internal/css/md.css";
+import "@marimo-team/frontend/unstable_internal/css/admonition.css";
+import "@marimo-team/frontend/unstable_internal/css/md-tooltip.css";
+import "@marimo-team/frontend/unstable_internal/css/table.css";
+import type * as Client from "./Client.ts";
+// @ts-expect-error The JavaScript module provides runtime imports without declarations.
+import * as untyped from "./marimo-frontend-untyped.js";
+import type { WidgetEvent } from "./Protocol.ts";
+
+/** Returns the light or dark theme marimo resolved for this webview. */
+export const useTheme: () => { theme: "light" | "dark" } = untyped.useTheme;
+
+const tableExportLimitMiB = 50;
+
+/**
+ * Connects marimo's UI elements and widget models to the renderer client.
+ *
+ * Call once per webview before subscribing to widget events. Run the returned
+ * handler in stream order so each model is ready before its first update.
+ * Closing the scope stops input, restores the previous request client, and
+ * interrupts pending requests.
+ */
+export const connectWidgets = Effect.fn("MarimoFrontend.connectWidgets")(
+  function* (rpc: Client.Interface) {
+    // marimo's callbacks return promises that resolve to null on submission.
+    const runPromise = yield* FiberSet.makeRuntimePromise();
+    const client: RunRequests = {
+      sendFunctionRequest: (request) =>
+        runPromise(rpc.InvokeFunction(request).pipe(Effect.as(null))),
+      sendComponentValues: (request) =>
+        runPromise(rpc.SetUIElementValues(request).pipe(Effect.as(null))),
+      sendModelValue: (request) =>
+        runPromise(rpc.SendModelValue(request).pipe(Effect.as(null))),
+    };
+
+    const previousClient = store.get(requestClientAtom);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        untyped.RuntimeState.INSTANCE.stop();
+        store.set(requestClientAtom, previousClient);
+      }),
+    );
+
+    store.set(initialModeAtom, "edit");
+    // The shared frontend atom expects all editor methods. Notebook outputs use these three.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    store.set(requestClientAtom, client as EditRequests & RunRequests);
+
+    // VS Code renders outputs outside marimo's editor. Enable plugin data URLs
+    // here because marimo's usual run handler never sets this flag.
+    store.set(untyped.hasRunAnyCellAtom, true);
+
+    store.set(downloadSizeLimitAtom, {
+      limitBytes: tableExportLimitMiB * 1024 * 1024,
+      unavailableMessage: `This table is too large to download from a VS Code notebook output (limit: ${tableExportLimitMiB} MiB). Open the notebook in a browser to export it, or filter the data first.`,
+    });
+
+    untyped.initializePlugins();
+    untyped.RuntimeState.INSTANCE.start(client.sendComponentValues);
+
+    return (event: WidgetEvent) =>
+      Effect.tryPromise(() => applyWidgetEvent(event));
+  },
+);
+
+/** Converts a model event into the message marimo's widget registry expects. */
+function modelMessage(event: Extract<WidgetEvent, { modelId: string }>) {
+  if (event._tag === "ModelClosed") {
+    return { method: "close" };
+  }
+  if (event._tag === "ModelMessage") {
+    return {
+      method: "custom",
+      content: event.content,
+      buffers: event.buffers,
+    };
+  }
+
+  return {
+    method: event._tag === "ModelOpened" ? "open" : "update",
+    state: event.state,
+    buffer_paths: event.bufferPaths,
+    buffers: event.buffers,
+    esm_spec: event.module,
+  };
+}
+
+async function applyWidgetEvent(event: WidgetEvent): Promise<void> {
+  switch (event._tag) {
+    case "ElementValueChanged": {
+      const { elementId, value } = event;
+      const registry = untyped.UI_ELEMENT_REGISTRY;
+
+      // A split editor can receive a replayed value before its element mounts.
+      if (registry.has(elementId)) {
+        registry.broadcastMessage(
+          elementId,
+          { type: "marimo-ui-value-update", value },
+          [],
+        );
+      } else {
+        registry.set(elementId, value);
+      }
+      return;
+    }
+
+    case "ElementMessage": {
+      untyped.UI_ELEMENT_REGISTRY.broadcastMessage(
+        event.elementId,
+        event.message,
+        event.buffers.map(
+          (buffer) => new DataView(Uint8Array.fromBase64(buffer).buffer),
+        ),
+      );
+      return;
+    }
+
+    case "ModelOpened":
+    case "ModelUpdated":
+    case "ModelClosed":
+    case "ModelMessage": {
+      await untyped.handleWidgetMessage(untyped.WIDGET_REGISTRY, {
+        op: "model-lifecycle",
+        model_id: event.modelId,
+        message: modelMessage(event),
+      });
+      return;
+    }
+
+    case "FunctionResult": {
+      // The kernel echoes the request ID that marimo's frontend generated.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      const id = event.functionCallId as RequestId;
+      FUNCTIONS_REGISTRY.resolve(id, {
+        function_call_id: id,
+        found: event.found,
+        return_value: event.value,
+        status: event.status,
+      });
+      return;
+    }
+
+    case "ElementsRemoved":
+      untyped.UI_ELEMENT_REGISTRY.removeElementsByCell(event.cellId);
+      return;
+  }
+}
+
+/** Renders host media in the context of its originating cell. */
+export const OutputRenderer: React.FC<{
+  cellId: typeof Schemas.CellId.Type;
+  message: typeof Schemas.Media.Type & { channel: "output" };
+}> = untyped.OutputRenderer;
+
+/** Applies marimo's tooltip timing to interactive outputs. */
+export const TooltipProvider: React.FC<React.PropsWithChildren> =
+  untyped.TooltipProvider;
