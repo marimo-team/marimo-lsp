@@ -12,6 +12,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+  "anywidget>=0.11.0",
   "dirty-equals>=0.11.0",
   "inline-snapshot>=0.35.0",
   "pytest-cov>=7.1.0",
