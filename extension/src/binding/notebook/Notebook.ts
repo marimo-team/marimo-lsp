@@ -33,11 +33,9 @@ import { LanguageId } from "../../constants.ts";
 import * as Kernel from "../../host/notebook/Kernel.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 import type {
+  Client as WidgetClient,
   WidgetEvent,
-  SetUIElementValues,
-  SendModelValue,
-  InvokeFunction,
-} from "../../renderer/Protocol.ts";
+} from "../../widgets/Messages.ts";
 import * as WidgetState from "../../widgets/State.ts";
 import { LocalCell, matchCells } from "./planCellEdit.ts";
 
@@ -45,25 +43,13 @@ type CellId = typeof S.CellId.Type;
 type ExecutionId = typeof S.ExecutionId.Type;
 
 /** Connects one caller to the widgets in a notebook session. */
-export interface Widgets {
+export interface Widgets extends WidgetClient<Kernel.Error> {
   /** Captures the current state and buffers live events until the caller's scope closes. */
   readonly subscribe: Effect.Effect<
     Stream.Stream<WidgetEvent>,
     never,
     Scope.Scope
   >;
-  /** Changes UI element values and shares the edit with the other callers. */
-  readonly setUIElementValues: (
-    payload: typeof SetUIElementValues.payloadSchema.Type,
-  ) => Effect.Effect<void, Kernel.Error>;
-  /** Sends a model update or custom message to the kernel. */
-  readonly sendModelValue: (
-    payload: typeof SendModelValue.payloadSchema.Type,
-  ) => Effect.Effect<void, Kernel.Error>;
-  /** Submits a call whose result arrives on the widget stream with the same `functionCallId`. */
-  readonly invokeFunction: (
-    payload: typeof InvokeFunction.payloadSchema.Type,
-  ) => Effect.Effect<void, Kernel.Error>;
 }
 
 const isCellId = Schema.is(S.CellId);

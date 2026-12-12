@@ -13,7 +13,7 @@ import {
 import * as Notebook from "../../../src/binding/notebook/Notebook.ts";
 import { NOTEBOOK_TYPE } from "../../../src/constants.ts";
 import * as Kernel from "../../../src/host/notebook/Kernel.ts";
-import type { WidgetEvent } from "../../../src/renderer/Protocol.ts";
+import type { WidgetEvent } from "../../../src/widgets/Messages.ts";
 import * as Fake from "../../fake/VsCode.ts";
 
 const makeDoc = () =>
