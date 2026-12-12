@@ -36,26 +36,25 @@ const commands = Layer.effectDiscard(
   }),
 );
 
-const services = Layer.mergeAll(
-  PythonExtension.layer,
-  MarimoLibrary.layer,
-  OpenNotebooks.layer.pipe(Layer.provide(NodeServices.layer)),
-).pipe(
-  Layer.provide(Logger.layer),
-  Layer.provide(OutputChannel.layer),
-  // Initialize telemetry before the logger so it can receive error reports.
-  Layer.provideMerge(Telemetry.layer),
-  Layer.provideMerge(VsCode.layer),
-);
-
 /** Registers commands, notebook serialization, controllers, and renderer messaging for one VS Code window. */
-export const layer = Layer.mergeAll(
+export const bindings = Layer.mergeAll(
   commands,
   Serializer.layer,
   Controllers.layer,
   Renderer.layer,
 ).pipe(
-  Layer.provide(services),
+  Layer.provide([
+    MarimoLibrary.layer,
+    OpenNotebooks.layer.pipe(Layer.provide(NodeServices.layer)),
+  ]),
   Layer.provide(FetchHttpClient.layer),
+  Layer.provide(Logger.layer),
+  Layer.provide(OutputChannel.layer),
+);
+
+/** Supplies the extension host integrations for one activation. */
+export const layer = bindings.pipe(
+  Layer.provide([PythonExtension.layer, Telemetry.layer]),
+  Layer.provide(VsCode.layer),
   Layer.provide(Layer.succeed(References.MinimumLogLevel, "All")),
 );
