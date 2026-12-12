@@ -13,7 +13,7 @@ import {
   type VscodeCommandArgs,
   type VscodeCommandResult,
 } from "../commands.ts";
-import * as VsCodeInterop from "./VsCodeInterop.ts";
+import * as Lifecycle from "./Lifecycle.ts";
 import * as Window from "./Window.ts";
 
 export const withCommandContext = (command: MarimoCommand) => {
@@ -21,7 +21,7 @@ export const withCommandContext = (command: MarimoCommand) => {
   return <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.tapCause((cause) =>
-        VsCodeInterop.isExpectedCancellation(cause)
+        Lifecycle.isExpectedCancellation(cause)
           ? Effect.void
           : Effect.logError(cause),
       ),
@@ -95,7 +95,7 @@ export const layer = Layer.effect(
             ),
             Effect.catchCause(
               Effect.fn(function* (cause) {
-                if (VsCodeInterop.isExpectedCancellation(cause)) {
+                if (Lifecycle.isExpectedCancellation(cause)) {
                   yield* PubSub.publish(commandPubSub, Result.fail(wireId));
                   return;
                 }
@@ -108,7 +108,7 @@ export const layer = Layer.effect(
             runPromise,
           );
 
-        yield* VsCodeInterop.acquireDisposable(() =>
+        yield* Lifecycle.acquireDisposable(() =>
           api.registerCommand(wireId, callback),
         );
       });

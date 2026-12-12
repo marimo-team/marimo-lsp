@@ -13,9 +13,9 @@ import {
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
+import * as Lifecycle from "./Lifecycle.ts";
 import * as CellExecution from "./Notebooks/CellExecution.ts";
 import * as CellOutput from "./Notebooks/CellOutput.ts";
-import * as VsCodeInterop from "./VsCodeInterop.ts";
 
 export type {
   Interface as CellExecution,
@@ -82,9 +82,7 @@ export function makeRendererMessaging(
 
   return {
     postMessage,
-    subscribeMessages: VsCodeInterop.subscribeEvent(
-      channel.onDidReceiveMessage,
-    ),
+    subscribeMessages: Lifecycle.subscribeEvent(channel.onDidReceiveMessage),
   };
 }
 
@@ -128,7 +126,7 @@ export const makeRegisterController = (
   Effect.fn("Notebooks.registerController")(function* (
     options: ControllerOptions,
   ) {
-    const controller = yield* VsCodeInterop.acquireDisposable(() =>
+    const controller = yield* Lifecycle.acquireDisposable(() =>
       create(options),
     );
     controller.description = options.description;
@@ -150,7 +148,7 @@ export const makeRegisterController = (
     controller.interruptHandler = (document) =>
       runHandler(Effect.suspend(() => options.interrupt(document)));
 
-    const changes = yield* VsCodeInterop.subscribeEvent(
+    const changes = yield* Lifecycle.subscribeEvent(
       controller.onDidChangeSelectedNotebooks,
     );
     const whileSelected = Effect.fn("Notebooks.whileSelected")(

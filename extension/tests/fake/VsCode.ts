@@ -16,12 +16,13 @@ import type * as vscode from "vscode";
 import { commandId } from "../../src/commands.ts";
 import * as Commands from "../../src/platform/Commands.ts";
 import * as Env from "../../src/platform/Env.ts";
+import * as Lifecycle from "../../src/platform/Lifecycle.ts";
 import * as Notebooks from "../../src/platform/Notebooks.ts";
 import * as CellOutput from "../../src/platform/Notebooks/CellOutput.ts";
 import * as VsCode from "../../src/platform/VsCode.ts";
-import * as VsCodeInterop from "../../src/platform/VsCodeInterop.ts";
 import * as Window from "../../src/platform/Window.ts";
 import * as Workspace from "../../src/platform/Workspace.ts";
+import { EventEmitter } from "./VsCode/EventEmitter.ts";
 import {
   NotebookDocument,
   NotebookCellData,
@@ -29,12 +30,18 @@ import {
   NotebookCellOutput,
   NotebookCellOutputItem,
   NotebookRange,
-  Uri,
-  EventEmitter,
   closeNotebookDocument,
-} from "./VsCodeValues.ts";
+} from "./VsCode/Notebooks.ts";
+import { Uri } from "./VsCode/Uri.ts";
 
-export * from "./VsCodeValues.ts";
+export { EventEmitter, Uri };
+export * from "./VsCode/Notebooks.ts";
+export {
+  TextDocument,
+  TextEditor,
+  createTestTextDocument,
+  createTestTextEditor,
+} from "./VsCode/Text.ts";
 
 /** Applies the same insertion groups that the binding sends to VS Code. */
 export const insertNotebookCells: Workspace.Interface["insertNotebookCells"] = (
@@ -271,7 +278,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
             ),
           )),
       createLogOutputChannel(name) {
-        return VsCodeInterop.acquireDisposable(() => {
+        return Lifecycle.acquireDisposable(() => {
           const emitter = new EventEmitter<vscode.LogLevel>();
           return {
             name,
@@ -391,7 +398,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
         onDidCloseNotebookDocument: closes.event,
       }),
       subscribeNotebookCloses:
-        VsCodeInterop.subscribeEvent<vscode.NotebookDocument>(closes.event),
+        Lifecycle.subscribeEvent<vscode.NotebookDocument>(closes.event),
       insertNotebookCells,
       ...behavior.workspace,
     },
@@ -404,7 +411,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           ...data,
           ...loggerOptions?.additionalCommonProperties,
         });
-        return VsCodeInterop.acquireDisposable(() => ({
+        return Lifecycle.acquireDisposable(() => ({
           isUsageEnabled: true,
           isErrorsEnabled: true,
           onDidChangeEnableStates: () => ({ dispose() {} }),

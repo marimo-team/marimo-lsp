@@ -35,7 +35,9 @@ export const subscribeEvent = Effect.fnUntraced(function* <A>(
   yield* acquireDisposable(() =>
     event((value) => Queue.offerUnsafe(queue, value)),
   );
-  if (snapshot) Queue.offerUnsafe(queue, snapshot());
+  if (snapshot) {
+    Queue.offerUnsafe(queue, snapshot());
+  }
   return Stream.fromQueue(queue);
 });
 
@@ -50,9 +52,15 @@ export function isExpectedCancellation(cause: Cause.Cause<unknown>): boolean {
   return (
     cause.reasons.length > 0 &&
     cause.reasons.every((reason) => {
-      if (Cause.isInterruptReason(reason)) return true;
-      if (Cause.isFailReason(reason)) return isCanceledError(reason.error);
-      if (Cause.isDieReason(reason)) return isCanceledError(reason.defect);
+      if (Cause.isInterruptReason(reason)) {
+        return true;
+      }
+      if (Cause.isFailReason(reason)) {
+        return isCanceledError(reason.error);
+      }
+      if (Cause.isDieReason(reason)) {
+        return isCanceledError(reason.defect);
+      }
       return false;
     })
   );

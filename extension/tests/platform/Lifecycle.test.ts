@@ -1,7 +1,7 @@
 import * as Vitest from "@effect/vitest";
 import { Cause, Effect, Stream } from "effect";
 
-import * as VsCodeInterop from "../../src/platform/VsCodeInterop.ts";
+import * as Lifecycle from "../../src/platform/Lifecycle.ts";
 
 const canceled = () => {
   const error = new Error("Canceled");
@@ -11,26 +11,24 @@ const canceled = () => {
 
 Vitest.describe("isExpectedCancellation", () => {
   Vitest.it("accepts interruptions and canceled failures or defects", () => {
-    Vitest.expect(VsCodeInterop.isExpectedCancellation(Cause.interrupt())).toBe(
+    Vitest.expect(Lifecycle.isExpectedCancellation(Cause.interrupt())).toBe(
       true,
     );
     Vitest.expect(
-      VsCodeInterop.isExpectedCancellation(Cause.fail(canceled())),
+      Lifecycle.isExpectedCancellation(Cause.fail(canceled())),
     ).toBe(true);
-    Vitest.expect(
-      VsCodeInterop.isExpectedCancellation(Cause.die(canceled())),
-    ).toBe(true);
+    Vitest.expect(Lifecycle.isExpectedCancellation(Cause.die(canceled()))).toBe(
+      true,
+    );
   });
 
   Vitest.it("rejects empty causes and ordinary failures", () => {
-    Vitest.expect(VsCodeInterop.isExpectedCancellation(Cause.empty)).toBe(
-      false,
-    );
+    Vitest.expect(Lifecycle.isExpectedCancellation(Cause.empty)).toBe(false);
     Vitest.expect(
-      VsCodeInterop.isExpectedCancellation(Cause.fail(new Error("boom"))),
+      Lifecycle.isExpectedCancellation(Cause.fail(new Error("boom"))),
     ).toBe(false);
     Vitest.expect(
-      VsCodeInterop.isExpectedCancellation(Cause.die(new Error("boom"))),
+      Lifecycle.isExpectedCancellation(Cause.die(new Error("boom"))),
     ).toBe(false);
   });
 
@@ -41,7 +39,7 @@ Vitest.describe("isExpectedCancellation", () => {
       Cause.makeFailReason(new Error("boom")),
     ]);
 
-    Vitest.expect(VsCodeInterop.isExpectedCancellation(cause)).toBe(false);
+    Vitest.expect(Lifecycle.isExpectedCancellation(cause)).toBe(false);
   });
 });
 
@@ -52,7 +50,7 @@ Vitest.it.effect(
       const dispose = Vitest.vi.fn();
       yield* Effect.scoped(
         Effect.gen(function* () {
-          const events = yield* VsCodeInterop.subscribeEvent<number>((emit) => {
+          const events = yield* Lifecycle.subscribeEvent<number>((emit) => {
             emit(1);
             emit(2);
             return { dispose };
@@ -73,7 +71,7 @@ Vitest.it.effect("waits for asynchronous disposal on scope exit", () =>
   Effect.gen(function* () {
     let released = false;
     yield* Effect.scoped(
-      VsCodeInterop.acquireDisposable(() => ({
+      Lifecycle.acquireDisposable(() => ({
         async dispose() {
           await Promise.resolve();
           released = true;
@@ -87,7 +85,7 @@ Vitest.it.effect("waits for asynchronous disposal on scope exit", () =>
 Vitest.it.effect("keeps changes emitted while reading the snapshot", () =>
   Effect.gen(function* () {
     let notify: (value: number) => void = () => {};
-    const events = yield* VsCodeInterop.subscribeEvent<number>(
+    const events = yield* Lifecycle.subscribeEvent<number>(
       (emit) => {
         notify = emit;
         return { dispose() {} };

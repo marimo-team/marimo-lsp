@@ -1,7 +1,7 @@
 import { Context, Effect, Layer, Queue } from "effect";
 
 import * as Client from "../../src/renderer/Client.ts";
-import { EventEmitter } from "./VsCodeValues.ts";
+import { EventEmitter } from "./VsCode/EventEmitter.ts";
 
 /** A webview client with the extension side of its messaging channel exposed to tests. */
 export class Service extends Context.Service<

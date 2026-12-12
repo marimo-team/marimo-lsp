@@ -6,7 +6,7 @@
 import * as py from "@vscode/python-extension";
 import { Context, Effect, Layer, Option, Scope, Stream } from "effect";
 
-import * as VsCodeInterop from "../platform/VsCodeInterop.ts";
+import * as Lifecycle from "../platform/Lifecycle.ts";
 
 /** Discovers and resolves Python environments for notebook controllers. */
 export interface Interface {
@@ -42,7 +42,7 @@ export const layer = Layer.effect(
 
     const knownEnvironments = Effect.sync(() => api.environments.known);
 
-    const subscribeEnvironmentChanges = VsCodeInterop.subscribeEvent(
+    const subscribeEnvironmentChanges = Lifecycle.subscribeEvent(
       api.environments.onDidChangeEnvironments,
     );
 

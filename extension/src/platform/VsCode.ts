@@ -21,6 +21,8 @@ import * as Notebooks from "./Notebooks.ts";
 import * as Window from "./Window.ts";
 import * as Workspace from "./Workspace.ts";
 
+export * as Schema from "./VsCode/Schema.ts";
+
 export class ParseUriError extends Data.TaggedError("VsCode.ParseUriError")<{
   readonly cause: unknown;
 }> {}

@@ -3,8 +3,7 @@ import { Deferred, Effect } from "effect";
 import type * as vscode from "vscode";
 
 import * as Workspace from "../../src/platform/Workspace.ts";
-import { makeNotebookEditor } from "../fake/VsCode.ts";
-import { EventEmitter } from "../fake/VsCodeValues.ts";
+import { EventEmitter, makeNotebookEditor } from "../fake/VsCode.ts";
 
 it.effect(
   "buffers edits during setup, skips output changes and opens each document once",
