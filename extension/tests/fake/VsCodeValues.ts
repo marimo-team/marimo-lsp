@@ -116,20 +116,6 @@ export class NotebookRange implements vscode.NotebookRange {
   }
 }
 
-export class LanguageModelTextPart implements vscode.LanguageModelTextPart {
-  value: string;
-  constructor(value: string) {
-    this.value = value;
-  }
-}
-
-export class LanguageModelToolResult implements vscode.LanguageModelToolResult {
-  content: unknown[];
-  constructor(content: unknown[]) {
-    this.content = content;
-  }
-}
-
 export class NotebookEdit implements vscode.NotebookEdit {
   static replaceCells(
     range: NotebookRange,
@@ -1443,71 +1429,6 @@ export class Diagnostic implements vscode.Diagnostic {
     this.range = range;
     this.message = message;
     this.severity = severity ?? 0; // Error
-  }
-}
-
-export class DiagnosticCollection implements vscode.DiagnosticCollection {
-  readonly name: string;
-  private store = new Map<string, vscode.Diagnostic[]>();
-
-  constructor(name: string) {
-    this.name = name;
-  }
-
-  set(uri: vscode.Uri, diagnostics: readonly vscode.Diagnostic[]): void;
-  set(entries: ReadonlyArray<[vscode.Uri, readonly vscode.Diagnostic[]]>): void;
-  set(
-    uriOrEntries:
-      | vscode.Uri
-      | ReadonlyArray<[vscode.Uri, readonly vscode.Diagnostic[]]>,
-    diagnostics?: readonly vscode.Diagnostic[],
-  ): void {
-    if ("path" in uriOrEntries) {
-      const key = uriOrEntries.toString();
-      this.store.set(key, diagnostics ? [...diagnostics] : []);
-    } else {
-      for (const [uri, diags] of uriOrEntries) {
-        this.store.set(uri.toString(), [...diags]);
-      }
-    }
-  }
-
-  delete(uri: vscode.Uri): void {
-    this.store.delete(uri.toString());
-  }
-
-  clear(): void {
-    this.store.clear();
-  }
-
-  get(uri: vscode.Uri): readonly vscode.Diagnostic[] {
-    return this.store.get(uri.toString()) ?? [];
-  }
-
-  has(uri: vscode.Uri): boolean {
-    return this.store.has(uri.toString());
-  }
-
-  forEach(
-    callback: (
-      uri: vscode.Uri,
-      diagnostics: readonly vscode.Diagnostic[],
-      collection: vscode.DiagnosticCollection,
-    ) => void,
-  ): void {
-    for (const [uriStr, diags] of this.store) {
-      callback(Uri.parse(uriStr), diags, this);
-    }
-  }
-
-  *[Symbol.iterator](): Iterator<[vscode.Uri, readonly vscode.Diagnostic[]]> {
-    for (const [uriStr, diags] of this.store) {
-      yield [Uri.parse(uriStr), diags];
-    }
-  }
-
-  dispose(): void {
-    this.store.clear();
   }
 }
 

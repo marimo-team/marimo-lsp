@@ -28,8 +28,6 @@ import {
   NotebookCellOutput,
   NotebookCellOutputItem,
   NotebookRange,
-  LanguageModelTextPart,
-  LanguageModelToolResult,
   NotebookEdit,
   NotebookCellStatusBarItem,
   Uri,
@@ -66,7 +64,6 @@ import {
   SignatureInformation,
   ParameterInformation,
   Diagnostic,
-  DiagnosticCollection,
 } from "./VsCodeValues.ts";
 
 export * from "./VsCodeValues.ts";
@@ -907,23 +904,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       },
       ...behavior.env,
     },
-    debug: {
-      registerDebugConfigurationProvider() {
-        return Effect.acquireRelease(Effect.void, () => Effect.void);
-      },
-      registerDebugAdapterDescriptorFactory() {
-        return Effect.acquireRelease(Effect.void, () => Effect.void);
-      },
-      startDebugging() {
-        return Effect.succeed(true);
-      },
-      stopDebugging(_sessionId?: string) {
-        return Effect.void;
-      },
-      onDidTerminateDebugSession() {
-        return Effect.acquireRelease(Effect.void, () => Effect.void);
-      },
-    },
     notebooks: {
       createNotebookController(id, notebookType, label) {
         return Effect.acquireRelease(
@@ -1030,11 +1010,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
         });
       },
     },
-    auth: {
-      getSession() {
-        return Effect.succeed(Option.none());
-      },
-    },
     NotebookData,
     NotebookCellData,
     NotebookCellKind: {
@@ -1062,8 +1037,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     },
     WorkspaceEdit,
     EventEmitter,
-    // oxlint-disable-next-line no-extraneous-class
-    DebugAdapterInlineImplementation: class {},
     ProgressLocation: {
       SourceControl: 1,
       Window: 10,
@@ -1152,34 +1125,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
               extensionPath: options.extensionPaths?.[extensionId] ?? "",
             } as vscode.Extension<T>)
           : Option.none<vscode.Extension<T>>(),
-    },
-    lm: {
-      registerTool: () => Effect.succeed({ dispose: () => {} }),
-    },
-    LanguageModelToolResult,
-    LanguageModelTextPart,
-    languages: {
-      registerCodeLensProvider: () => Effect.void,
-      createDiagnosticCollection: (name: string) =>
-        new DiagnosticCollection(name),
-      registerHoverProvider: () => Effect.void,
-      registerDefinitionProvider: () => Effect.void,
-      registerDeclarationProvider: () => Effect.void,
-      registerTypeDefinitionProvider: () => Effect.void,
-      registerReferenceProvider: () => Effect.void,
-      registerDocumentHighlightProvider: () => Effect.void,
-      registerDocumentSymbolProvider: () => Effect.void,
-      registerFoldingRangeProvider: () => Effect.void,
-      registerSelectionRangeProvider: () => Effect.void,
-      registerDocumentFormattingEditProvider: () => Effect.void,
-      registerDocumentRangeFormattingEditProvider: () => Effect.void,
-      registerSignatureHelpProvider: () => Effect.void,
-      registerInlayHintsProvider: () => Effect.void,
-      registerCompletionItemProvider: () => Effect.void,
-      registerCodeActionsProvider: () => Effect.void,
-      registerRenameProvider: () => Effect.void,
-      registerDocumentSemanticTokensProvider: () => Effect.void,
-      registerDocumentRangeSemanticTokensProvider: () => Effect.void,
     },
     Diagnostic,
     DiagnosticSeverity: {
