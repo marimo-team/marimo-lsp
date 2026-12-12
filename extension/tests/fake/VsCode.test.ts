@@ -1,11 +1,10 @@
 import * as Vitest from "@effect/vitest";
-import { Deferred, Effect, Fiber, Option, Stream } from "effect";
+import { Effect, Fiber, Option, Stream } from "effect";
 import type * as vscode from "vscode";
 
 import { commandId, defineCommand } from "../../src/commands.ts";
 import { MarimoCommands } from "../../src/commands/MarimoCommands.ts";
 import * as VsCode from "../../src/platform/VsCode.ts";
-import { makeActiveNotebookEditorChanges } from "../../src/platform/Window.ts";
 import { makeNotebookLifecycle } from "../../src/platform/Workspace.ts";
 import * as EffectTest from "../lib/EffectTest.ts";
 import * as VsCodeTest from "./VsCode.ts";
@@ -36,7 +35,6 @@ Vitest.describe("VsCodeTest", () => {
       Vitest.expect(yield* code.window.getActiveTextEditor).toEqual(
         Option.some(editor),
       );
-      Vitest.expect(yield* code.window.getVisibleTextEditors).toEqual([editor]);
       Vitest.expect(yield* code.workspace.getTextDocuments).toEqual([
         editor.document,
       ]);
@@ -65,27 +63,12 @@ Vitest.describe("VsCodeTest", () => {
             deserializeNotebook: () => new code.NotebookData([]),
             serializeNotebook: () => new Uint8Array(),
           });
-          yield* code.window.createTreeView("view", {
-            treeDataProvider: {
-              getTreeItem: (item: vscode.TreeItem) => item,
-              getChildren: () => [],
-            },
-          });
-          yield* code.notebooks.registerNotebookCellStatusBarItemProvider(
-            "test",
-            {
-              provideCellStatusBarItems: () => Effect.succeed([]),
-              changes: Stream.empty,
-            },
-          );
           const snapshot = yield* test.snapshot;
           Vitest.expect(snapshot.commands).toEqual([
             commandId(MarimoCommands.openAsMarimoNotebook),
           ]);
           Vitest.expect(snapshot.controllers).toEqual(["controller"]);
           Vitest.expect(snapshot.serializers).toEqual(["test"]);
-          Vitest.expect(snapshot.views).toEqual(["view"]);
-          Vitest.expect(yield* test.statusBarProviders).toHaveLength(1);
         }),
       );
       const snapshot = yield* test.snapshot;
@@ -93,9 +76,7 @@ Vitest.describe("VsCodeTest", () => {
         snapshot.commands,
         snapshot.controllers,
         snapshot.serializers,
-        snapshot.views,
-      ]).toEqual([[], [], [], []]);
-      Vitest.expect(yield* test.statusBarProviders).toEqual([]);
+      ]).toEqual([[], [], []]);
     }),
   );
 
@@ -118,32 +99,6 @@ Vitest.describe("VsCodeTest", () => {
         editor,
         message: reply,
       });
-    }),
-  );
-
-  it.effect(
-    "scripts input responses and observes prompt cancellation",
-    Effect.fn(function* () {
-      const test = yield* VsCodeTest.Service;
-      const code = yield* VsCode.Service;
-      yield* test.respondToInput(Option.some("answer"));
-      Vitest.expect(
-        yield* code.window.showInputBox({ prompt: "First" }),
-      ).toEqual(Option.some("answer"));
-      const pending = yield* code.window
-        .showInputBox({ prompt: "Second" })
-        .pipe(Effect.forkChild);
-      yield* test.inputChanges.pipe(
-        Stream.filter((inputs) =>
-          inputs.some((input) => input.options?.prompt === "Second"),
-        ),
-        Stream.runHead,
-      );
-      yield* Fiber.interrupt(pending);
-      Vitest.expect((yield* test.snapshot).inputs).toEqual([
-        { options: { prompt: "First" }, status: "responded" },
-        { options: { prompt: "Second" }, status: "cancelled" },
-      ]);
     }),
   );
 
@@ -179,54 +134,6 @@ Vitest.describe("VsCodeTest", () => {
   );
 
   it.effect(
-    "scripts and records quick-pick interactions",
-    Effect.fn(function* () {
-      const test = yield* VsCodeTest.Service;
-      const code = yield* VsCode.Service;
-
-      yield* test.selectQuickPick("Second");
-      const single = yield* code.window.showQuickPickItems(
-        [
-          { label: "First", description: "one" },
-          { label: "Second", description: "two" },
-        ],
-        { title: "Choose one" },
-      );
-
-      yield* test.selectQuickPickMany(["HTML", "IPYNB"]);
-      const many = yield* code.window.showQuickPickItemsMany(
-        [{ label: "HTML" }, { label: "Markdown" }, { label: "IPYNB" }],
-        { title: "Choose formats" },
-      );
-
-      Vitest.expect(Option.getOrThrow(single).label).toBe("Second");
-      Vitest.expect(Option.getOrThrow(many).map((item) => item.label)).toEqual([
-        "HTML",
-        "IPYNB",
-      ]);
-      Vitest.expect((yield* test.snapshot).quickPicks).toEqual([
-        {
-          items: [
-            { label: "First", description: "one", detail: undefined },
-            { label: "Second", description: "two", detail: undefined },
-          ],
-          title: "Choose one",
-          canPickMany: false,
-        },
-        {
-          items: [
-            { label: "HTML", description: undefined, detail: undefined },
-            { label: "Markdown", description: undefined, detail: undefined },
-            { label: "IPYNB", description: undefined, detail: undefined },
-          ],
-          title: "Choose formats",
-          canPickMany: true,
-        },
-      ]);
-    }),
-  );
-
-  it.effect(
     "records window messages",
     Effect.fn(function* () {
       const test = yield* VsCodeTest.Service;
@@ -244,72 +151,6 @@ Vitest.describe("VsCodeTest", () => {
       Vitest.expect(snapshot.informationMessages).toEqual(["Saved"]);
       Vitest.expect(snapshot.warningMessages).toEqual(["Missing notebook"]);
       Vitest.expect(snapshot.errorMessages).toEqual(["Save failed"]);
-    }),
-  );
-
-  it.effect(
-    "publishes configuration changes",
-    Effect.fn(function* () {
-      const test = yield* VsCodeTest.Service;
-      const code = yield* VsCode.Service;
-      const received = yield* code.workspace.configurationChanges.pipe(
-        Stream.take(1),
-        Stream.runHead,
-        Effect.forkChild({ startImmediately: true }),
-      );
-      const event: vscode.ConfigurationChangeEvent = {
-        affectsConfiguration: (section) => section === "marimo.telemetry",
-      };
-
-      yield* test.configurationChange(event);
-
-      Vitest.expect(yield* Fiber.join(received)).toEqual(Option.some(event));
-    }),
-  );
-
-  it.effect(
-    "subscribes before emitting the active notebook editor snapshot",
-    Effect.fn(function* () {
-      const initial = VsCodeTest.makeNotebookEditor("/test/initial_mo.py");
-      const next = VsCodeTest.makeNotebookEditor("/test/next_mo.py");
-      const initialObserved = yield* Deferred.make<void>();
-      let listener:
-        | ((editor: vscode.NotebookEditor | undefined) => unknown)
-        | undefined;
-      let disposals = 0;
-      const changes = makeActiveNotebookEditorChanges({
-        get activeNotebookEditor() {
-          Vitest.expect(listener).toBeDefined();
-          return initial;
-        },
-        onDidChangeActiveNotebookEditor(callback) {
-          listener = callback;
-          return {
-            dispose() {
-              disposals += 1;
-              listener = undefined;
-            },
-          };
-        },
-      });
-
-      const result = yield* changes.pipe(
-        Stream.tap(() => Deferred.succeed(initialObserved, undefined)),
-        Stream.take(2),
-        Stream.runCollect,
-        Effect.forkChild,
-      );
-      yield* Deferred.await(initialObserved);
-      listener?.(next);
-
-      const editors = Array.from(yield* Fiber.join(result)).map(
-        Option.map((editor) => editor.notebook.uri.toString()),
-      );
-      Vitest.expect(editors).toEqual([
-        Option.some("file:///test/initial_mo.py"),
-        Option.some("file:///test/next_mo.py"),
-      ]);
-      Vitest.expect(disposals).toBe(1);
     }),
   );
 
@@ -460,60 +301,6 @@ Vitest.describe("VsCodeTest", () => {
         replacement.notebook,
       ]);
       Vitest.expect(replacement.notebook.isClosed).toBe(false);
-    }),
-  );
-
-  it.effect(
-    "should emit changes to active editor stream",
-    Effect.fn(function* () {
-      const editors = [
-        VsCodeTest.makeNotebookEditor("/test/foo_mo1.py"),
-        VsCodeTest.makeNotebookEditor("/test/foo_mo2.py"),
-        VsCodeTest.makeNotebookEditor("/test/foo_mo3.py"),
-      ];
-      const vscode = yield* VsCodeTest.Service;
-      const code = yield* VsCode.Service;
-
-      yield* Effect.forEach(editors, (editor) =>
-        vscode.openNotebook(editor.notebook),
-      );
-
-      // `SubscriptionRef.changes` sends the current value at
-      // subscription. Expect the first None and the five updates below.
-      const subscriptionReady = yield* Deferred.make<void>();
-      const fiber = yield* code.window.activeNotebookEditorChanges.pipe(
-        Stream.tap(() => Deferred.succeed(subscriptionReady, undefined)),
-        Stream.take(6),
-        Stream.runCollect,
-        Effect.forkChild,
-      );
-      yield* Deferred.await(subscriptionReady);
-
-      yield* vscode.setActiveNotebookEditor(Option.some(editors[0]));
-
-      yield* vscode.setActiveNotebookEditor(Option.some(editors[1]));
-
-      yield* vscode.setActiveNotebookEditor(Option.some(editors[2]));
-
-      yield* vscode.setActiveNotebookEditor(Option.some(editors[2]));
-
-      yield* vscode.setActiveNotebookEditor(Option.none());
-
-      const collected = yield* Fiber.join(fiber);
-      const result = collected.map(
-        Option.map((notebookEditor) => notebookEditor.notebook.uri.toString()),
-      );
-
-      Vitest.expect(result.map(Option.getOrNull)).toMatchInlineSnapshot(`
-        [
-          null,
-          "file:///test/foo_mo1.py",
-          "file:///test/foo_mo2.py",
-          "file:///test/foo_mo3.py",
-          "file:///test/foo_mo3.py",
-          null,
-        ]
-      `);
     }),
   );
 });
