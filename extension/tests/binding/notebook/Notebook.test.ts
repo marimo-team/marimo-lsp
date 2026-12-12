@@ -15,7 +15,7 @@ import { vi } from "vitest";
 import * as Notebook from "../../../src/binding/notebook/Notebook.ts";
 import { NOTEBOOK_TYPE } from "../../../src/constants.ts";
 import * as Kernel from "../../../src/host/notebook/Kernel.ts";
-import type { WidgetEvent } from "../../../src/RendererProtocol.ts";
+import type { WidgetEvent } from "../../../src/renderer/Protocol.ts";
 import * as Fake from "../../fake/VsCode.ts";
 import { layer as hostLayer } from "../../lib/hostLayer.ts";
 
@@ -253,9 +253,13 @@ it.effect("applies a code-mode batch once the editor accepts it", () =>
         workspace: {
           applyEdit: (edit) =>
             Effect.sync(() => {
-              if (++attempts === 1) return false;
-              for (const insertion of Fake.getNotebookEdits(edit, doc.uri))
+              if (++attempts === 1) {
+                return false;
+              }
+
+              for (const insertion of Fake.getNotebookEdits(edit, doc.uri)) {
                 doc.insertCells(insertion.range.start, insertion.newCells);
+              }
               return true;
             }),
         },
