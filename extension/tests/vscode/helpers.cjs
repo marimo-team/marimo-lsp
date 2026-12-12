@@ -9,12 +9,12 @@ const vscode = require("vscode");
 function createTestContext() {
   const stack = new AsyncDisposableStack();
 
-  async function writeTempFile() {
+  async function writeTempFile(fixture = "canonical.txt") {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "marimo-it-"));
     stack.defer(() => fs.rm(dir, { recursive: true, force: true }));
     const file = path.join(dir, "notebook.py");
     await fs.copyFile(
-      path.join(__dirname, "../fixtures/notebooks/canonical.txt"),
+      path.join(__dirname, "../fixtures/notebooks", fixture),
       file,
     );
     return vscode.Uri.file(file);
