@@ -24,10 +24,10 @@ import "@marimo-team/frontend/unstable_internal/css/md.css";
 import "@marimo-team/frontend/unstable_internal/css/admonition.css";
 import "@marimo-team/frontend/unstable_internal/css/md-tooltip.css";
 import "@marimo-team/frontend/unstable_internal/css/table.css";
+import type { WidgetEvent } from "../widgets/Messages.ts";
 import type * as Client from "./Client.ts";
 // @ts-expect-error The JavaScript module provides runtime imports without declarations.
 import * as untyped from "./marimo-frontend-untyped.js";
-import type { WidgetEvent } from "./Protocol.ts";
 
 /** Returns the light or dark theme marimo resolved for this webview. */
 export const useTheme: () => { theme: "light" | "dark" } = untyped.useTheme;
