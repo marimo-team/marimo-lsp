@@ -46,8 +46,12 @@ type ExecutionId = typeof S.ExecutionId.Type;
 
 /** Connects one caller to the widgets in a notebook session. */
 export interface Widgets {
-  /** Replays current widget state, then streams live events without a gap until the notebook closes. */
-  readonly events: Stream.Stream<WidgetEvent>;
+  /** Captures the current state and buffers live events until the caller's scope closes. */
+  readonly subscribe: Effect.Effect<
+    Stream.Stream<WidgetEvent>,
+    never,
+    Scope.Scope
+  >;
   /** Changes UI element values and shares the edit with the other callers. */
   readonly setUIElementValues: (
     payload: typeof SetUIElementValues.payloadSchema.Type,
@@ -56,7 +60,7 @@ export interface Widgets {
   readonly sendModelValue: (
     payload: typeof SendModelValue.payloadSchema.Type,
   ) => Effect.Effect<void, Kernel.Error>;
-  /** Submits a call whose result arrives on `events` with the same `functionCallId`. */
+  /** Submits a call whose result arrives on the widget stream with the same `functionCallId`. */
   readonly invokeFunction: (
     payload: typeof InvokeFunction.payloadSchema.Type,
   ) => Effect.Effect<void, Kernel.Error>;
@@ -630,20 +634,18 @@ const makeNotebookState = Effect.fnUntraced(function* (
   }
 
   const watchWidgets = (editor: vscode.NotebookEditor) =>
-    Stream.unwrap(
-      state.semaphore.withPermit(
-        Effect.gen(function* () {
-          const live = yield* PubSub.subscribe(widgetEvents);
-          const { widgets } = SubscriptionRef.getUnsafe(state);
-          return Stream.concat(
-            Stream.fromIterable(WidgetState.snapshot(widgets)),
-            Stream.fromSubscription(live).pipe(
-              Stream.filter(({ sender }) => sender !== editor),
-              Stream.map(({ event }) => event),
-            ),
-          );
-        }),
-      ),
+    state.semaphore.withPermit(
+      Effect.gen(function* () {
+        const live = yield* PubSub.subscribe(widgetEvents);
+        const { widgets } = SubscriptionRef.getUnsafe(state);
+        return Stream.concat(
+          Stream.fromIterable(WidgetState.snapshot(widgets)),
+          Stream.fromSubscription(live).pipe(
+            Stream.filter(({ sender }) => sender !== editor),
+            Stream.map(({ event }) => event),
+          ),
+        );
+      }),
     );
 
   // The kernel does not echo an edit back to the editor that made it, so the
@@ -954,9 +956,9 @@ export const make = Effect.fnUntraced(function* (
         const client = yield* widgetClient;
         yield* client.invokeFunction(payload);
       }, Effect.mapError(Kernel.asError)),
-      events: state
+      subscribe: state
         .watchWidgets(editor)
-        .pipe(Stream.interruptWhen(Deferred.await(closed))),
+        .pipe(Effect.map(Stream.interruptWhen(Deferred.await(closed)))),
     }),
     changes,
     refreshFromEditor: state.refreshFromEditor,

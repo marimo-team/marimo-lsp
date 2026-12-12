@@ -2,32 +2,24 @@
  * @vitest-environment happy-dom
  */
 import * as Vitest from "@effect/vitest";
-import { Effect, Queue, Schema } from "effect";
-import { act, createElement, type PropsWithChildren } from "react";
+import { Effect, Schema } from "effect";
+import { act } from "react";
 import { vi } from "vite-plus/test";
 
-import * as Client from "../../src/renderer/Client.ts";
 import * as Protocol from "../../src/renderer/Protocol.ts";
 import * as View from "../../src/renderer/View.tsx";
-import { EventEmitter } from "../fake/VsCodeValues.ts";
+import * as Renderer from "../fake/Renderer.ts";
+import * as EffectTest from "../lib/EffectTest.ts";
 
-vi.mock("../../src/renderer/MarimoFrontend.ts", () => ({
-  useTheme: () => ({ theme: "light" }),
-  TooltipProvider: ({ children }: PropsWithChildren) => children,
-  OutputRenderer: () =>
-    createElement("img", { src: "data:image/png;base64,AQID" }),
-}));
+vi.mock(
+  "../../src/renderer/marimo-frontend-untyped.js",
+  () => import("../fake/MarimoFrontend.ts"),
+);
 
-Vitest.it.effect(
+EffectTest.make(Renderer.layer).effect(
   "dispatches related-cell and image clicks and unmounts outputs on close",
   Effect.fn(function* () {
-    const outgoing = yield* Queue.unbounded<unknown>();
-    const client = Client.layer({
-      onDidReceiveMessage: new EventEmitter<unknown>().event,
-      postMessage(frame) {
-        Queue.offerUnsafe(outgoing, frame);
-      },
-    });
+    const { client, receive } = yield* Renderer.Service;
     const element = document.createElement("div");
     yield* Effect.gen(function* () {
       const view = yield* View.make;
@@ -59,7 +51,7 @@ Vitest.it.effect(
       const link = element.querySelector("button");
       Vitest.expect(link?.textContent).toBe("See definition");
       link?.click();
-      Vitest.expect(yield* Queue.take(outgoing)).toMatchObject({
+      Vitest.expect(yield* receive).toMatchObject({
         tag: "NavigateToCell",
         payload: { cellId: "two" },
       });
@@ -69,7 +61,10 @@ Vitest.it.effect(
           ...data,
           json: () => ({
             cell_id: "one",
-            media: { mimetype: "text/html", data: "<marimo-input />" },
+            media: {
+              mimetype: "text/html",
+              data: '<marimo-input /><img src="data:image/png;base64,AQID">',
+            },
           }),
         },
         element,
@@ -100,7 +95,7 @@ Vitest.it.effect(
       );
       Vitest.expect(save).not.toBeNull();
       save?.click();
-      Vitest.expect(yield* Queue.take(outgoing)).toMatchObject({
+      Vitest.expect(yield* receive).toMatchObject({
         tag: "SaveImage",
         payload: { src: image?.src },
       });

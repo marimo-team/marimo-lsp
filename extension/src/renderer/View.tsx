@@ -36,7 +36,9 @@ export const make = Effect.gen(function* () {
     runFork(
       action.pipe(
         Effect.catch((error) =>
-          Effect.logError("Renderer action failed", error),
+          Effect.logError("Renderer action failed").pipe(
+            Effect.annotateLogs({ error }),
+          ),
         ),
       ),
     );

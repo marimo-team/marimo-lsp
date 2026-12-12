@@ -89,7 +89,7 @@ export const SendModelValue = Rpc.make("SendModelValue", {
 /**
  * Calls a Python function registered by a UI element, such as a table's data loader.
  *
- * Subscribe to {@link WatchWidgets} before making the call. A successful
+ * Read the result through {@link WatchWidgets}. A successful
  * reply confirms submission. Match the later `FunctionResult` event to
  * the call by its `functionCallId`.
  */
@@ -161,8 +161,9 @@ export type WidgetEvent = typeof WidgetEvent.Type;
  * Replays the notebook's current widget state, then streams live events.
  *
  * Open one subscription per webview after initializing its widget registries.
- * When a hidden editor becomes visible, it receives a fresh snapshot.
- * Function results and custom model messages are only delivered live.
+ * A hidden editor resumes its existing stream when it becomes visible.
+ * A new webview only receives function results and custom messages sent
+ * after it connects.
  */
 export const WatchWidgets = Rpc.make("WatchWidgets", {
   success: WidgetEvent,

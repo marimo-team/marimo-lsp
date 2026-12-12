@@ -2,45 +2,23 @@
  * @vitest-environment happy-dom
  */
 import * as Vitest from "@effect/vitest";
-import { Effect, Layer, Queue, Schema } from "effect";
+import { FUNCTIONS_REGISTRY } from "@marimo-team/frontend/unstable_internal/core/functions/FunctionRegistry.ts";
+import { Effect, Layer, Schema } from "effect";
 import { vi } from "vite-plus/test";
 
-import * as Client from "../../src/renderer/Client.ts";
 import * as Widgets from "../../src/renderer/Widgets.ts";
-import { EventEmitter } from "../fake/VsCodeValues.ts";
+import * as Renderer from "../fake/Renderer.ts";
+import * as EffectTest from "../lib/EffectTest.ts";
 
-const stop = vi.hoisted(() => vi.fn());
-const removeElementsByCell = vi.hoisted(() =>
-  vi.fn<(cellId: string) => void>(),
+vi.mock(
+  "../../src/renderer/marimo-frontend-untyped.js",
+  () => import("../fake/MarimoFrontend.ts"),
 );
-vi.mock("../../src/renderer/marimo-frontend-untyped.js", async () => {
-  const { atom } = await import("jotai");
-  return {
-    hasRunAnyCellAtom: atom(false),
-    initializePlugins: vi.fn(),
-    RuntimeState: { INSTANCE: { start: vi.fn(), stop } },
-    UI_ELEMENT_REGISTRY: { removeElementsByCell },
-    useTheme: vi.fn(),
-    TooltipProvider: vi.fn(),
-    OutputRenderer: vi.fn(),
-  };
-});
 
-Vitest.it.effect(
-  "applies widget events and cancels the subscription when the webview closes",
+EffectTest.make(Renderer.layer).effect(
+  "resolves an early function result and unsubscribes on close",
   Effect.fn(function* () {
-    const outgoing = yield* Queue.unbounded<unknown>();
-    const removed = yield* Queue.unbounded<string>();
-    removeElementsByCell.mockImplementation((cellId) => {
-      Queue.offerUnsafe(removed, cellId);
-    });
-    const replies = new EventEmitter<unknown>();
-    const client = Client.layer({
-      onDidReceiveMessage: replies.event,
-      postMessage(frame) {
-        Queue.offerUnsafe(outgoing, frame);
-      },
-    });
+    const { client, receive, reply } = yield* Renderer.Service;
 
     const watchId = yield* Effect.scoped(
       Effect.gen(function* () {
@@ -50,15 +28,44 @@ Vitest.it.effect(
             tag: Schema.Literal("WatchWidgets"),
             id: Schema.String,
           }),
-        )(yield* Queue.take(outgoing));
-        const event = { _tag: "ElementsRemoved", cellId: "old" };
-        replies.fire({ _tag: "Chunk", requestId: id, values: [event] });
-        Vitest.expect(yield* Queue.take(removed)).toBe(event.cellId);
+        )(yield* receive);
+        const result = FUNCTIONS_REGISTRY.request({
+          namespace: "table",
+          functionName: "rows",
+          args: {},
+        });
+        const call = yield* Schema.decodeUnknownEffect(
+          Schema.Struct({
+            tag: Schema.Literal("InvokeFunction"),
+            id: Schema.String,
+            payload: Schema.Struct({ functionCallId: Schema.String }),
+          }),
+        )(yield* receive);
+        reply({
+          _tag: "Chunk",
+          requestId: id,
+          values: [
+            {
+              _tag: "FunctionResult",
+              functionCallId: call.payload.functionCallId,
+              found: true,
+              value: [1],
+              status: { code: "ok" },
+            },
+          ],
+        });
+        reply({
+          _tag: "Exit",
+          requestId: call.id,
+          exit: { _tag: "Success", value: null },
+        });
+        Vitest.expect(
+          (yield* Effect.promise(() => result)).return_value,
+        ).toEqual([1]);
         return id;
       }),
     );
-    Vitest.expect(stop).toHaveBeenCalledOnce();
-    Vitest.expect(yield* Queue.take(outgoing)).toMatchObject({
+    Vitest.expect(yield* receive).toMatchObject({
       _tag: "Interrupt",
       requestId: watchId,
     });

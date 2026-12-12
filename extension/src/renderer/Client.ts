@@ -51,7 +51,7 @@ export const layer = (
 
       const replies =
         yield* subscribeEvent<RpcMessage.FromServerEncoded>(listen);
-      return yield* RpcClient.make(Protocol.Rpcs, {
+      const client = yield* RpcClient.make(Protocol.Rpcs, {
         // A reloaded webview can receive replies addressed to its predecessor.
         generateRequestId: () => RpcMessage.RequestId(crypto.randomUUID()),
       }).pipe(
@@ -67,5 +67,6 @@ export const layer = (
             ),
         }),
       );
+      return Service.of(client);
     }),
   );

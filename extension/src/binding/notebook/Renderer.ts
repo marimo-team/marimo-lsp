@@ -10,6 +10,7 @@
 import {
   Effect,
   Equal,
+  Latch,
   Layer,
   Option,
   Queue,
@@ -65,6 +66,17 @@ const connect = Effect.fn("Renderer.connect")(function* (
   const widgets = yield* notebooks.widgets(editor);
   const images = yield* RendererImages.make(editor.notebook);
 
+  // A function can return before the webview's first WatchWidgets request.
+  // Subscribe before accepting requests so that its result is never lost.
+  const events = yield* widgets.subscribe;
+  const visible = yield* Latch.make();
+  yield* code.window.visibleNotebookEditorsChanges.pipe(
+    Stream.runForEach((editors) =>
+      editors.includes(editor) ? visible.open : visible.close,
+    ),
+    Effect.forkScoped,
+  );
+
   const handlers = yield* RendererProtocol.Rpcs.toHandlers({
     NavigateToCell: Effect.fn("Renderer.navigateToCell")(function* ({
       cellId,
@@ -87,15 +99,9 @@ const connect = Effect.fn("Renderer.connect")(function* (
     SaveImage: images.saveImage,
     GetImageData: images.getImageData,
 
-    // A retained webview gets a fresh snapshot whenever it becomes visible again.
-    WatchWidgets: () =>
-      code.window.visibleNotebookEditorsChanges.pipe(
-        Stream.map((visible) => visible.includes(editor)),
-        Stream.changes,
-        Stream.switchMap((visible) =>
-          visible ? widgets.events : Stream.empty,
-        ),
-      ),
+    // Pause delivery while covered. A fresh snapshot would omit removals and
+    // function results that arrived while this webview was hidden.
+    WatchWidgets: () => events.pipe(Stream.tap(() => visible.await)),
 
     SetUIElementValues: (payload) =>
       widgets.setUIElementValues(payload).pipe(mapKernelError),
@@ -120,7 +126,9 @@ const connect = Effect.fn("Renderer.connect")(function* (
         Effect.catchReasons("Notebooks.RendererMessagingError", {
           NotDelivered: () => Effect.void,
           Rejected: ({ cause }) =>
-            Effect.logWarning("VS Code rejected a renderer message", cause),
+            Effect.logWarning("VS Code rejected a renderer message").pipe(
+              Effect.annotateLogs({ cause }),
+            ),
         }),
       ),
     end: () => Effect.void,

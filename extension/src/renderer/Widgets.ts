@@ -20,12 +20,16 @@ export const layer = Layer.effectDiscard(
       Stream.runForEach((event) =>
         applyEvent(event).pipe(
           Effect.catch((error) =>
-            Effect.logError("Could not apply widget event", error),
+            Effect.logError("Could not apply widget event").pipe(
+              Effect.annotateLogs({ error }),
+            ),
           ),
         ),
       ),
       Effect.tapError((error) =>
-        Effect.logError("Widget subscription failed", error),
+        Effect.logError("Widget subscription failed").pipe(
+          Effect.annotateLogs({ error }),
+        ),
       ),
       Effect.forkScoped,
     );

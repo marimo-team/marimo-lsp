@@ -234,7 +234,21 @@ if __name__ == "__main__":
         return checked.filter(Boolean).length === 2;
       });
 
-      // A rerun replaces the widget in both editors and clears the old selection.
+      // Rerun in the other split while this webview still holds the old selection.
+      const column = vscode.window.activeNotebookEditor?.viewColumn;
+      assert.ok(column);
+      await vscode.window.showTextDocument(
+        await vscode.workspace.openTextDocument({ language: "plaintext" }),
+        { viewColumn: column },
+      );
+      const sibling = vscode.window.visibleNotebookEditors.find(
+        (editor) => editor.notebook === doc && editor.viewColumn !== column,
+      );
+      assert.ok(sibling);
+      await vscode.window.showNotebookDocument(doc, {
+        viewColumn: sibling.viewColumn,
+      });
+
       const [tableCell, dependent] = doc.getCells();
       const sourceText = tableCell.document;
       const start = sourceText.getText().indexOf("Charlie");
@@ -255,6 +269,7 @@ if __name__ == "__main__":
         outputText(dependent),
       );
       assert.match(outputText(dependent), /selected rows: 0/);
+      await vscode.window.showNotebookDocument(doc, { viewColumn: column });
       await waitUntil(async () => {
         const replaced = await Promise.all(
           renderedTables().map(
