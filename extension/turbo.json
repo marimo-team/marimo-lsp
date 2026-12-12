@@ -5,7 +5,7 @@
       "outputs": ["dist/**/*.mjs", "dist/**/*.mjs.map"],
       "inputs": [
         "src/renderer/**",
-        "src/platform/Lifecycle.ts",
+        "src/widgets/Messages.ts",
         "scripts/run-turbo.mjs",
         "scripts/vite-plugin-virtual-stylesheet.mts",
         "vite.config.mts",

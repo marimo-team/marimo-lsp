@@ -3,7 +3,7 @@
  *
  * @module
  */
-import { Context, Effect, Layer, Stream } from "effect";
+import { Context, Effect, Layer, Queue } from "effect";
 import {
   RpcClient,
   type RpcClientError,
@@ -12,7 +12,6 @@ import {
 } from "effect/rpc";
 import type * as vscode from "vscode-notebook-renderer";
 
-import * as Lifecycle from "../platform/Lifecycle.ts";
 import * as Protocol from "./Protocol.ts";
 
 /** The renderer RPC methods available to a webview. */
@@ -49,8 +48,15 @@ export const layer = (
         );
       }
 
-      const replies =
-        yield* Lifecycle.subscribeEvent<RpcMessage.FromServerEncoded>(listen);
+      const replies = yield* Effect.acquireRelease(
+        Queue.unbounded<RpcMessage.FromServerEncoded>(),
+        Queue.shutdown,
+      );
+      yield* Effect.acquireRelease(
+        Effect.sync(() => listen((frame) => Queue.offerUnsafe(replies, frame))),
+        (listener) => Effect.sync(() => listener.dispose()),
+      );
+
       const client = yield* RpcClient.make(Protocol.Rpcs, {
         // A reloaded webview can receive replies addressed to its predecessor.
         generateRequestId: () => RpcMessage.RequestId(crypto.randomUUID()),
@@ -61,10 +67,7 @@ export const layer = (
           supportsTransferables: false,
           send: (_, frame) => Effect.sync(() => post(frame)),
           run: (_, receive) =>
-            replies.pipe(
-              Stream.runForEach(receive),
-              Effect.andThen(Effect.never),
-            ),
+            Queue.take(replies).pipe(Effect.flatMap(receive), Effect.forever),
         }),
       );
       return Service.of(client);
