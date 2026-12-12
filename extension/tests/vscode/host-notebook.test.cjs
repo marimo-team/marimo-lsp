@@ -121,7 +121,141 @@ async function connectToVSCode() {
   return chromium.connectOverCDP("ws://127.0.0.1:" + port + endpoint);
 }
 
+/**
+ * Find frames on each poll because VS Code creates new webviews when splitting an editor.
+ * @param {import("playwright-core").Browser} browser
+ */
+function webviewFrames(browser) {
+  return browser
+    .contexts()
+    .flatMap((context) => context.pages())
+    .flatMap((page) => page.frames());
+}
+
+/**
+ * Cover the active split, focus its sibling and return the column to restore.
+ * @param {vscode.NotebookDocument} doc
+ */
+async function coverSplit(doc) {
+  const column = vscode.window.activeNotebookEditor?.viewColumn;
+  assert.ok(column);
+  await vscode.window.showTextDocument(
+    await vscode.workspace.openTextDocument({ language: "plaintext" }),
+    { viewColumn: column },
+  );
+  const visibleEditors = () =>
+    vscode.window.visibleNotebookEditors.filter(
+      (editor) => editor.notebook === doc,
+    );
+  await waitUntil(() => visibleEditors().length === 1);
+  const [sibling] = visibleEditors();
+  await vscode.window.showNotebookDocument(doc, {
+    viewColumn: sibling.viewColumn,
+  });
+  return column;
+}
+
 suite("host notebook controller", () => {
+  test("renders an inline anywidget after reruns and in a new split", async function () {
+    this.timeout(90_000);
+    const browser = await connectToVSCode();
+
+    /** @type {string[]} */
+    const rendererErrors = [];
+    for (const page of browser
+      .contexts()
+      .flatMap((context) => context.pages())) {
+      page.on("pageerror", (error) => rendererErrors.push(error.message));
+    }
+
+    try {
+      await using ctx = createTestContext();
+      const uri = await ctx.writeTempFile("anywidget.txt");
+      const doc = await vscode.workspace.openNotebookDocument(uri);
+      await selectKernel(doc);
+      const cell = doc.cellAt(0);
+
+      // Keep the counter in view when the editor is too short to show its source.
+      const collapseInput = () =>
+        vscode.commands.executeCommand("notebook.cell.collapseCellInput", {
+          ranges: [{ start: 0, end: 1 }],
+          document: doc.uri,
+        });
+      await collapseInput();
+
+      /** @param {number} [count] */
+      const buttons = async (count) => {
+        const candidates = webviewFrames(browser).map((frame) =>
+          frame.getByRole("button", {
+            name:
+              count === undefined ? /^Python count / : `Python count ${count}`,
+            exact: true,
+          }),
+        );
+        const visible = await Promise.all(
+          candidates.map((button) => button.isVisible()),
+        );
+        return candidates.filter((_, index) => visible[index]);
+      };
+
+      /* oxlint-disable no-await-in-loop -- Each action observes the previous kernel update. */
+      for (let run = 0; run < 3; run++) {
+        assert.equal(await runCell(cell), true, outputText(cell));
+        await waitUntil(
+          async () => (await buttons(0)).length === (run === 0 ? 1 : 2),
+        );
+
+        if (run === 0) {
+          await vscode.window.showNotebookDocument(doc, {
+            viewColumn: vscode.ViewColumn.Beside,
+          });
+          await collapseInput();
+          await waitUntil(async () => (await buttons(0)).length === 2);
+        }
+
+        for (let count = 0; count < 4; count++) {
+          await (await buttons(count))[count % 2].click();
+          await waitUntil(async () => (await buttons(count + 1)).length === 2);
+        }
+
+        for (const button of await buttons()) {
+          // Verify that the widget's stylesheet reached this view's shadow root.
+          assert.equal(
+            await button.evaluate(
+              (element) => getComputedStyle(element).borderRadius,
+            ),
+            "13px",
+          );
+          await button.dblclick();
+        }
+        await waitUntil(async () => (await buttons(8)).length === 2);
+
+        if (run === 0) {
+          // Cover one split while its sibling changes the widget, then reveal it again.
+          const column = await coverSplit(doc);
+          assert.equal(await runCell(cell), true, outputText(cell));
+          await waitUntil(async () => (await buttons(0)).length >= 1);
+
+          await vscode.window.showNotebookDocument(doc, { viewColumn: column });
+          await waitUntil(async () => (await buttons(0)).length === 2);
+        }
+      }
+      /* oxlint-enable no-await-in-loop */
+
+      assert.deepEqual(rendererErrors, []);
+    } catch (error) {
+      const views = await Promise.all(
+        webviewFrames(browser).map((frame) =>
+          frame.locator("marimo-anywidget .line-clamp-4").allTextContents(),
+        ),
+      );
+      console.error("Anywidget renderer errors", rendererErrors, views.flat());
+      throw error;
+    } finally {
+      await browser.close();
+    }
+  });
+
   test("shares table selection across a split and clears it when the table reruns", async function () {
     this.timeout(90_000);
     const browser = await connectToVSCode();
@@ -191,11 +325,7 @@ if __name__ == "__main__":
 
       // Splitting the editor creates a new webview. Find its frames on each poll.
       const renderedTables = () =>
-        browser
-          .contexts()
-          .flatMap((context) => context.pages())
-          .flatMap((page) => page.frames())
-          .map((frame) => frame.locator("marimo-table"));
+        webviewFrames(browser).map((frame) => frame.locator("marimo-table"));
       await waitUntil(async () => {
         const candidates = renderedTables();
         const visible = await Promise.all(
@@ -235,19 +365,7 @@ if __name__ == "__main__":
       });
 
       // Rerun in the other split while this webview still holds the old selection.
-      const column = vscode.window.activeNotebookEditor?.viewColumn;
-      assert.ok(column);
-      await vscode.window.showTextDocument(
-        await vscode.workspace.openTextDocument({ language: "plaintext" }),
-        { viewColumn: column },
-      );
-      const sibling = vscode.window.visibleNotebookEditors.find(
-        (editor) => editor.notebook === doc && editor.viewColumn !== column,
-      );
-      assert.ok(sibling);
-      await vscode.window.showNotebookDocument(doc, {
-        viewColumn: sibling.viewColumn,
-      });
+      const column = await coverSplit(doc);
 
       const [tableCell, dependent] = doc.getCells();
       const sourceText = tableCell.document;
