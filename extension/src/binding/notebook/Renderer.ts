@@ -26,6 +26,7 @@ import type * as Notebooks from "../../platform/Notebooks.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 import * as RendererProtocol from "../../renderer/Protocol.ts";
 import * as OpenNotebooks from "./OpenNotebooks.ts";
+import * as RendererImages from "./RendererImages.ts";
 
 // VS Code accepts arbitrary messages. Check the RPC envelope here and let
 // the server validate each method's payload.
@@ -49,6 +50,12 @@ const mapKernelError = Effect.mapError(
     new RendererProtocol.RequestError({ message: error.message }),
 );
 
+interface Connection {
+  readonly frames: Queue.Enqueue<RpcMessage.FromClientEncoded>;
+  /** A request can open the connection before the webview subscribes to WatchWidgets. */
+  watchId: Option.Option<RpcMessage.RequestEncoded["id"]>;
+}
+
 const connect = Effect.fn("Renderer.connect")(function* (
   editor: vscode.NotebookEditor,
   messaging: Notebooks.RendererMessaging,
@@ -56,6 +63,8 @@ const connect = Effect.fn("Renderer.connect")(function* (
   const code = yield* VsCode.Service;
   const notebooks = yield* OpenNotebooks.Service;
   const widgets = yield* notebooks.widgets(editor);
+  const images = yield* RendererImages.make(editor.notebook);
+
   const handlers = yield* RendererProtocol.Rpcs.toHandlers({
     NavigateToCell: Effect.fn("Renderer.navigateToCell")(function* ({
       cellId,
@@ -65,12 +74,19 @@ const connect = Effect.fn("Renderer.connect")(function* (
       const cell = Option.getOrUndefined(model)?.cells.find(
         (entry) => entry.id === cellId,
       )?.cell;
-      if (!cell || cell.index < 0) return;
+      if (!cell || cell.index < 0) {
+        return;
+      }
+
       editor.revealRange(
         new code.NotebookRange(cell.index, cell.index + 1),
         code.NotebookEditorRevealType.InCenter,
       );
     }),
+
+    SaveImage: images.saveImage,
+    GetImageData: images.getImageData,
+
     // A retained webview gets a fresh snapshot whenever it becomes visible again.
     WatchWidgets: () =>
       code.window.visibleNotebookEditorsChanges.pipe(
@@ -80,6 +96,7 @@ const connect = Effect.fn("Renderer.connect")(function* (
           visible ? widgets.events : Stream.empty,
         ),
       ),
+
     SetUIElementValues: (payload) =>
       widgets.setUIElementValues(payload).pipe(mapKernelError),
     SendModelValue: (payload) =>
@@ -115,16 +132,14 @@ const connect = Effect.fn("Renderer.connect")(function* (
     supportsNotifications: false,
     codecFor: RpcSerialization.json.codecFor,
   });
+
   yield* RpcServer.make(RendererProtocol.Rpcs).pipe(
     Effect.provideContext(handlers),
     Effect.provideService(RpcServer.Protocol, protocol),
     Effect.forkScoped,
   );
 
-  const connection: {
-    watchId?: RpcMessage.RequestEncoded["id"];
-    readonly frames: Queue.Enqueue<RpcMessage.FromClientEncoded>;
-  } = { frames };
+  const connection: Connection = { frames, watchId: Option.none() };
   return connection;
 });
 
@@ -137,6 +152,7 @@ export const layer = Layer.effectDiscard(
     );
     const messages = yield* messaging.subscribeMessages;
     const notebookEvents = yield* code.workspace.subscribeNotebookLifecycle;
+
     const connections = yield* ScopedCache.make({
       capacity: Infinity,
       lookup: (editor: vscode.NotebookEditor) => connect(editor, messaging),
@@ -145,47 +161,66 @@ export const layer = Layer.effectDiscard(
     yield* notebookEvents.pipe(
       Stream.runForEach(
         Effect.fnUntraced(function* (event) {
-          if (event.type !== "closed") return;
-          for (const editor of yield* ScopedCache.keys(connections))
-            if (editor.notebook === event.document)
+          if (event.type !== "closed") {
+            return;
+          }
+
+          for (const editor of yield* ScopedCache.keys(connections)) {
+            if (editor.notebook === event.document) {
               yield* ScopedCache.invalidate(connections, editor);
+            }
+          }
         }),
       ),
       Effect.forkScoped,
     );
+
     yield* messages.pipe(
       Stream.runForEach(
         Effect.fnUntraced(function* ({ editor, message }) {
           if (
             editor.notebook.notebookType !== NOTEBOOK_TYPE ||
             editor.notebook.isClosed
-          )
+          ) {
             return;
+          }
+
           const decoded = decodeClientFrame(message);
-          if (Option.isNone(decoded)) return;
+          if (Option.isNone(decoded)) {
+            return;
+          }
+
           const frame = decoded.value;
           const key = Equal.byReferenceUnsafe(editor);
           if (frame._tag === "Interrupt") {
             // Only the active watch can close this connection. An old webview
             // may still send its final interrupt after a reload.
             const current = yield* ScopedCache.getOption(connections, key);
-            if (Option.isNone(current)) return;
-            if (current.value.watchId === frame.requestId)
+            if (Option.isNone(current)) {
+              return;
+            }
+
+            if (Option.contains(current.value.watchId, frame.requestId)) {
               yield* ScopedCache.invalidate(connections, key);
-            else yield* Queue.offer(current.value.frames, frame);
+            } else {
+              yield* Queue.offer(current.value.frames, frame);
+            }
             return;
           }
+
           const startsWatch = frame.tag === RendererProtocol.WatchWidgets._tag;
           if (startsWatch) {
             // Keep any requests that arrived before the first watch.
-            yield* ScopedCache.invalidateWhen(
-              connections,
-              key,
-              (connection) => connection.watchId !== undefined,
+            yield* ScopedCache.invalidateWhen(connections, key, (connection) =>
+              Option.isSome(connection.watchId),
             );
           }
+
           const connection = yield* ScopedCache.get(connections, key);
-          if (startsWatch) connection.watchId = frame.id;
+          if (startsWatch) {
+            connection.watchId = Option.some(frame.id);
+          }
+
           yield* Queue.offer(connection.frames, frame);
         }),
       ),

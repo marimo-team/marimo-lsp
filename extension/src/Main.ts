@@ -39,9 +39,7 @@ const commands = Layer.effectDiscard(
 const services = Layer.mergeAll(
   PythonExtension.layer,
   MarimoLibrary.layer,
-  OpenNotebooks.layer.pipe(
-    Layer.provide([NodeServices.layer, FetchHttpClient.layer]),
-  ),
+  OpenNotebooks.layer.pipe(Layer.provide(NodeServices.layer)),
 ).pipe(
   Layer.provide(Logger.layer),
   Layer.provide(OutputChannel.layer),
@@ -58,5 +56,6 @@ export const layer = Layer.mergeAll(
   Renderer.layer,
 ).pipe(
   Layer.provide(services),
+  Layer.provide(FetchHttpClient.layer),
   Layer.provide(Layer.succeed(References.MinimumLogLevel, "All")),
 );

@@ -130,3 +130,96 @@ it.effect(
     Vitest.expect(reveal).toHaveBeenCalledOnce();
   }),
 );
+
+const saveTests = rendererTests(
+  Fake.layerWith(
+    {},
+    {
+      window: {
+        showSaveDialog: (options) =>
+          Effect.succeed(Option.fromNullishOr(options?.defaultUri)),
+      },
+    },
+  ),
+);
+
+saveTests.effect(
+  "writes the decoded image to the chosen location beside the notebook",
+  Effect.fn(function* () {
+    const fake = yield* Fake.Service;
+    const editor = Fake.makeNotebookEditor("/test/notebook.py");
+    Vitest.expect(
+      yield* call(editor, "SaveImage", {
+        src: "data:image/svg+xml,%3Csvg%2F%3E",
+      }),
+    ).toMatchObject({ exit: { _tag: "Success" } });
+    Vitest.expect(
+      (yield* fake.snapshot).files.get(
+        Fake.Uri.file("/test/image.svg").toString(),
+      ),
+    ).toBe("<svg/>");
+  }),
+);
+
+it.effect(
+  "treats a canceled Save As as success without reading or writing the image",
+  Effect.fn(function* () {
+    const fake = yield* Fake.Service;
+    const editor = Fake.makeNotebookEditor("/test/notebook.py");
+    Vitest.expect(
+      yield* call(editor, "SaveImage", {
+        src: "data:image/png;base64,invalid!",
+      }),
+    ).toMatchObject({ exit: { _tag: "Success" } });
+    Vitest.expect((yield* fake.snapshot).files.size).toBe(0);
+  }),
+);
+
+const remoteTests = rendererTests(
+  Fake.layer,
+  FetchHttpClient.layer.pipe(
+    Layer.provide(
+      Layer.succeed(FetchHttpClient.Fetch, async (input, init) => {
+        const image =
+          input instanceof URL &&
+          input.href === "https://example.com/plot.png" &&
+          init?.redirect === "error" &&
+          init.credentials === "omit";
+        return new Response(new Uint8Array([1, 2, 3]), {
+          headers: { "content-type": image ? "image/png" : "text/html" },
+        });
+      }),
+    ),
+  ),
+);
+
+remoteTests.effect(
+  "returns a data URI only for an approved remote image",
+  Effect.fn(function* () {
+    const fake = yield* Fake.Service;
+    const editor = Fake.makeNotebookEditor("/test/notebook.py");
+    const get = (src: string) => call(editor, "GetImageData", { src });
+    const failure = { exit: { _tag: "Failure" } };
+    Vitest.expect(yield* get("file:///test/notebook.py")).toMatchObject(
+      failure,
+    );
+    Vitest.expect(
+      yield* get("https://user:password@example.com/plot.png"),
+    ).toMatchObject(failure);
+    Vitest.expect(yield* get("data:image/png;base64,invalid!")).toMatchObject(
+      failure,
+    );
+    Vitest.expect((yield* fake.snapshot).warningMessages).toHaveLength(0);
+    Vitest.expect(yield* get("https://example.com/plot.png")).toMatchObject(
+      failure,
+    );
+    yield* fake.selectWarningMessage("Allow");
+    Vitest.expect(yield* get("https://example.com/index.html")).toMatchObject(
+      failure,
+    );
+    yield* fake.selectWarningMessage("Allow");
+    Vitest.expect(yield* get("https://example.com/plot.png")).toMatchObject({
+      exit: { _tag: "Success", value: "data:image/png;base64,AQID" },
+    });
+  }),
+);
