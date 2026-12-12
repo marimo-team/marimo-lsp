@@ -11,9 +11,11 @@ import * as NodePath from "node:path";
 
 import type * as py from "@vscode/python-extension";
 import {
+  Cause,
   Effect,
   Equal,
   Exit,
+  Fiber,
   FiberMap,
   Layer,
   Option,
@@ -34,8 +36,17 @@ const registerController = Effect.fnUntraced(function* (env: py.Environment) {
   const notebooks = yield* OpenNotebooks.Service;
   const python = yield* PythonExtension.Service;
   const context = yield* Effect.context();
-  const runPromise = Effect.runPromiseWith(context);
   const runFork = Effect.runForkWith(context);
+  const scope = yield* Effect.scope;
+  // Removing the environment cancels the handler. VS Code should see a
+  // completed callback on cancellation, while defects still reject it.
+  const runHandler = (handler: Effect.Effect<void>) =>
+    handler.pipe(
+      Effect.forkIn(scope),
+      Effect.flatMap(Fiber.join),
+      Effect.catchCauseIf(Cause.hasInterruptsOnly, () => Effect.void),
+      Effect.runPromiseWith(context),
+    );
   const label =
     env.environment?.name ??
     NodePath.basename(env.environment?.folderUri.fsPath ?? env.path);
@@ -72,9 +83,9 @@ const registerController = Effect.fnUntraced(function* (env: py.Environment) {
     }),
   );
   controller.interruptHandler = (document) =>
-    runPromise(notebooks.interrupt(document));
+    runHandler(notebooks.interrupt(document));
   controller.executeHandler = (cells) =>
-    runPromise(
+    runHandler(
       Effect.gen(function* () {
         const executable =
           env.executable.uri ??
