@@ -37,9 +37,7 @@ export interface Interface {
   readonly NotebookCellOutput: typeof vscode.NotebookCellOutput;
   readonly NotebookCellOutputItem: typeof vscode.NotebookCellOutputItem;
   readonly NotebookEditorRevealType: typeof vscode.NotebookEditorRevealType;
-  readonly NotebookEdit: typeof vscode.NotebookEdit;
   readonly NotebookRange: typeof vscode.NotebookRange;
-  readonly WorkspaceEdit: typeof vscode.WorkspaceEdit;
   readonly Uri: typeof vscode.Uri;
   readonly utils: {
     readonly parseUri: (
@@ -82,9 +80,7 @@ export const layer = Layer.effect(
       NotebookCellOutput: vscode.NotebookCellOutput,
       NotebookCellOutputItem: vscode.NotebookCellOutputItem,
       NotebookEditorRevealType: vscode.NotebookEditorRevealType,
-      NotebookEdit: vscode.NotebookEdit,
       NotebookRange: vscode.NotebookRange,
-      WorkspaceEdit: vscode.WorkspaceEdit,
       Uri: vscode.Uri,
       utils: { parseUri },
     });

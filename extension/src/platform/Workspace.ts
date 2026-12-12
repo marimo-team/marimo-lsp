@@ -153,6 +153,28 @@ export const makeNotebookSerializer = Effect.fnUntraced(function* (
   return serializer;
 });
 
+/** Describes a code cell before VS Code assigns its document and index. */
+export interface CodeCell {
+  readonly value: string;
+  readonly languageId: string;
+  readonly metadata: Readonly<Record<string, unknown>>;
+}
+
+function createCell({ value, languageId, metadata }: CodeCell) {
+  const data = new vscode.NotebookCellData(
+    vscode.NotebookCellKind.Code,
+    value,
+    languageId,
+  );
+  data.metadata = metadata;
+  return data;
+}
+
+interface Insertion {
+  readonly index: number;
+  readonly cells: readonly CodeCell[];
+}
+
 export interface FileSystem {
   readonly writeFile: (
     uri: vscode.Uri,
@@ -186,8 +208,9 @@ export interface Interface {
     Scope.Scope
   >;
   /** Returns `false` if VS Code declines the edit. An exception fails the effect with `EditError`. */
-  readonly applyEdit: (
-    edit: vscode.WorkspaceEdit,
+  readonly insertNotebookCells: (
+    document: vscode.NotebookDocument,
+    insertions: readonly Insertion[],
   ) => Effect.Effect<boolean, EditError>;
 }
 
@@ -230,18 +253,30 @@ export const layer = Layer.effect(
       );
     });
 
-    const applyEdit = Effect.fn("Workspace.applyEdit")(function* (
-      edit: vscode.WorkspaceEdit,
-    ) {
-      return yield* Effect.tryPromise({
-        try: () => api.applyEdit(edit),
-        catch: (cause) =>
-          new EditError({
-            message: cause instanceof Error ? cause.message : String(cause),
-            cause,
-          }),
-      });
-    });
+    const insertNotebookCells = Effect.fn("Workspace.insertNotebookCells")(
+      function* (
+        document: vscode.NotebookDocument,
+        insertions: readonly Insertion[],
+      ) {
+        return yield* Effect.tryPromise({
+          try: () => {
+            const edit = new vscode.WorkspaceEdit();
+            edit.set(
+              document.uri,
+              insertions.map(({ index, cells }) =>
+                vscode.NotebookEdit.insertCells(index, cells.map(createCell)),
+              ),
+            );
+            return api.applyEdit(edit);
+          },
+          catch: (cause) =>
+            new EditError({
+              message: cause instanceof Error ? cause.message : String(cause),
+              cause,
+            }),
+        });
+      },
+    );
 
     return Service.of({
       fs: {
@@ -255,7 +290,7 @@ export const layer = Layer.effect(
       subscribeNotebookCloses: VsCodeInterop.subscribeEvent(
         api.onDidCloseNotebookDocument,
       ),
-      applyEdit,
+      insertNotebookCells,
     });
   }),
 );

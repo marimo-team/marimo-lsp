@@ -22,19 +22,35 @@ import * as VsCodeInterop from "../../src/platform/VsCodeInterop.ts";
 import * as Window from "../../src/platform/Window.ts";
 import * as Workspace from "../../src/platform/Workspace.ts";
 import {
+  NotebookDocument,
   NotebookCellData,
   NotebookData,
   NotebookCellOutput,
   NotebookCellOutputItem,
   NotebookRange,
-  NotebookEdit,
   Uri,
-  WorkspaceEdit,
   EventEmitter,
   closeNotebookDocument,
 } from "./VsCodeValues.ts";
 
 export * from "./VsCodeValues.ts";
+
+/** Applies the same insertion groups that the binding sends to VS Code. */
+export const insertNotebookCells: Workspace.Interface["insertNotebookCells"] = (
+  document,
+  insertions,
+) =>
+  Effect.sync(() => {
+    if (!(document instanceof NotebookDocument))
+      throw new Error("Expected a test notebook");
+    for (const { index, cells } of insertions) {
+      document.insertCells(
+        index,
+        cells.map((cell) => ({ kind: 2, ...cell })),
+      );
+    }
+    return true;
+  });
 
 export interface Options {
   readonly initialDocuments?: Array<vscode.NotebookDocument>;
@@ -83,7 +99,6 @@ export interface Snapshot {
   readonly controllers: ReadonlyArray<string>;
   readonly executions: ReadonlyArray<CommandExecution>;
   readonly affinityUpdates: ReadonlyArray<AffinityUpdate>;
-  readonly workspaceEdits: ReadonlyArray<vscode.WorkspaceEdit>;
   readonly openNotebookUris: ReadonlyArray<string>;
   readonly activeNotebookUri: Option.Option<string>;
   readonly visibleNotebookUris: ReadonlyArray<string>;
@@ -204,9 +219,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
   const affinityUpdates = yield* SubscriptionRef.make<
     ReadonlyArray<AffinityUpdate>
   >([]);
-  const workspaceEdits = yield* Ref.make<ReadonlyArray<vscode.WorkspaceEdit>>(
-    [],
-  );
   const informationMessages = yield* Ref.make<ReadonlyArray<string>>([]);
   const informationMessageRevision = yield* SubscriptionRef.make(0);
   const warningMessages = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -409,11 +421,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       }),
       subscribeNotebookCloses:
         VsCodeInterop.subscribeEvent<vscode.NotebookDocument>(closes.event),
-      applyEdit(edit) {
-        return Ref.update(workspaceEdits, (current) => [...current, edit]).pipe(
-          Effect.as(true),
-        );
-      },
+      insertNotebookCells,
       ...behavior.workspace,
     },
     env: {
@@ -537,7 +545,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     },
     NotebookCellOutput,
     NotebookCellOutputItem,
-    NotebookEdit,
     NotebookRange,
     NotebookEditorRevealType: {
       Default: 0,
@@ -545,7 +552,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       InCenterIfOutsideViewport: 2,
       AtTop: 3,
     },
-    WorkspaceEdit,
     Uri,
     // helper
     utils: {
@@ -638,7 +644,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     const currentControllers = yield* SubscriptionRef.get(controllers);
     const currentExecutions = yield* Ref.get(executions);
     const currentAffinityUpdates = yield* SubscriptionRef.get(affinityUpdates);
-    const currentWorkspaceEdits = yield* Ref.get(workspaceEdits);
     const currentInformationMessages = yield* Ref.get(informationMessages);
     const currentWarningMessages = yield* Ref.get(warningMessages);
     const currentErrorMessages = yield* Ref.get(errorMessages);
@@ -663,7 +668,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
         args: [...entry.args],
       })),
       affinityUpdates: currentAffinityUpdates.map((entry) => ({ ...entry })),
-      workspaceEdits: [...currentWorkspaceEdits],
       openNotebookUris: Array.from(currentDocuments, (document) =>
         document.uri.toString(),
       ).toSorted(),
