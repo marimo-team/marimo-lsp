@@ -16,7 +16,9 @@ module.exports = defineConfig([
     version: "insiders",
     // Discover the same .venv that runs the process-backed host tests.
     workspaceFolder: "..",
-    launchArgs: [`--user-data-dir=${userDataDir}`],
+    // Let Electron choose a port. The renderer test reads it from this profile.
+    launchArgs: [`--user-data-dir=${userDataDir}`, "--remote-debugging-port=0"],
+    env: { MARIMO_TEST_USER_DATA_DIR: userDataDir },
     installExtensions: ["ms-python.python"],
     mocha: {
       ui: "tdd",

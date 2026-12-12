@@ -94,16 +94,175 @@ async function selectKernel(notebook, environmentChoice = "repository") {
 /**
  * Polls until the condition holds or the test times out.
  *
- * @param {() => boolean} check
+ * @param {() => boolean | Promise<boolean>} check
  */
 async function waitUntil(check) {
   for await (const _ of ticks(25, undefined, {
     signal: AbortSignal.timeout(30_000),
   })) {
-    if (check()) return;
+    if (await check()) return;
   }
 }
+
+/** Connects Playwright to this test's VS Code window using Electron's chosen port. */
+async function connectToVSCode() {
+  const { chromium } = require("playwright-core");
+  const userDataDir = process.env.MARIMO_TEST_USER_DATA_DIR;
+  assert.ok(userDataDir);
+  const [port, endpoint] = (
+    await fs.readFile(path.join(userDataDir, "DevToolsActivePort"), "utf8")
+  )
+    .trim()
+    .split(/\r?\n/);
+  return chromium.connectOverCDP("ws://127.0.0.1:" + port + endpoint);
+}
+
 suite("host notebook controller", () => {
+  test("shares table selection across a split and clears it when the table reruns", async function () {
+    this.timeout(90_000);
+    const browser = await connectToVSCode();
+    /** @type {string[]} */
+    const rendererErrors = [];
+    for (const page of browser
+      .contexts()
+      .flatMap((context) => context.pages())) {
+      page.on("pageerror", (error) => {
+        if (error.stack?.includes("/renderer.mjs"))
+          rendererErrors.push(error.message);
+      });
+      page.on("console", (message) => {
+        if (
+          message.type() === "error" &&
+          message.location().url.includes("/renderer.mjs")
+        )
+          rendererErrors.push(message.text());
+      });
+    }
+    try {
+      await using ctx = createTestContext();
+      const uri = await ctx.writeTempFile();
+      await fs.writeFile(
+        path.join(path.dirname(uri.fsPath), "pyproject.toml"),
+        '[tool.marimo.runtime]\non_cell_change = "autorun"\n',
+      );
+      const source = `import marimo
+
+app = marimo.App()
+
+@app.cell
+def _():
+    import marimo as mo
+    table = mo.ui.table([{"name": "Charlie", "age": 35, "city": "Paris"}])
+    table
+    return (table,)
+
+@app.cell
+def _(table):
+    print(f"selected rows: {len(table.value)}")
+    return
+
+if __name__ == "__main__":
+    app.run()
+`;
+      await fs.writeFile(uri.fsPath, source);
+      const doc = await vscode.workspace.openNotebookDocument(uri);
+      await selectKernel(doc);
+      assert.equal(
+        await runCell(doc.cellAt(0)),
+        true,
+        outputText(doc.cellAt(0)),
+      );
+      assert.equal(
+        await runCell(doc.cellAt(1)),
+        true,
+        outputText(doc.cellAt(1)),
+      );
+      assert.match(outputText(doc.cellAt(1)), /selected rows: 0/);
+      // Splitting the editor creates a new webview. Find its frames on each poll.
+      const renderedTables = () =>
+        browser
+          .contexts()
+          .flatMap((context) => context.pages())
+          .flatMap((page) => page.frames())
+          .map((frame) => frame.locator("marimo-table"));
+      await waitUntil(async () => {
+        const candidates = renderedTables();
+        const visible = await Promise.all(
+          candidates.map((table) =>
+            table.getByRole("cell", { name: "Charlie" }).isVisible(),
+          ),
+        );
+        const table = candidates[visible.indexOf(true)];
+        if (!table) return false;
+        await table
+          .getByRole("checkbox", { name: "Select row", exact: true })
+          .click();
+        return true;
+      });
+      await waitUntil(() => /selected rows: 1/.test(outputText(doc.cellAt(1))));
+      // The second editor must replay the selection without rerunning the cell.
+      await vscode.window.showNotebookDocument(doc, {
+        viewColumn: vscode.ViewColumn.Beside,
+      });
+      await waitUntil(async () => {
+        const checked = await Promise.all(
+          renderedTables().map((table) =>
+            table
+              .getByRole("checkbox", {
+                name: "Select row",
+                exact: true,
+                checked: true,
+              })
+              .isVisible(),
+          ),
+        );
+        return checked.filter(Boolean).length === 2;
+      });
+
+      // A rerun replaces the widget in both editors and clears the old selection.
+      const [tableCell, dependent] = doc.getCells();
+      const sourceText = tableCell.document;
+      const start = sourceText.getText().indexOf("Charlie");
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(
+        sourceText.uri,
+        new vscode.Range(
+          sourceText.positionAt(start),
+          sourceText.positionAt(start + "Charlie".length),
+        ),
+        "Alice",
+      );
+      assert.ok(await vscode.workspace.applyEdit(edit));
+      assert.equal(
+        await runCell(tableCell, dependent),
+        true,
+        outputText(dependent),
+      );
+      assert.match(outputText(dependent), /selected rows: 0/);
+      await waitUntil(async () => {
+        const replaced = await Promise.all(
+          renderedTables().map(
+            async (table) =>
+              (await table.getByRole("cell", { name: "Alice" }).isVisible()) &&
+              (await table.getByRole("cell", { name: "Charlie" }).count()) ===
+                0 &&
+              (await table
+                .getByRole("checkbox", {
+                  name: "Select row",
+                  exact: true,
+                  checked: false,
+                })
+                .isVisible()),
+          ),
+        );
+        return replaced.filter(Boolean).length === 2;
+      });
+      assert.deepEqual(rendererErrors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test("preserves the kernel after closing a split editor and switching the picker away and back", async function () {
     this.timeout(90_000);
     await using ctx = createTestContext();

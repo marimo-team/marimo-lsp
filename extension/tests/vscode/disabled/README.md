@@ -22,4 +22,3 @@ they require (`tinyspy`, `@playwright/test`).
 | `command-context`      | cell status-bar commands receive their cell                               | `marimo.runStale`                                  |
 | `code-mode`            | code run through the API replays into the notebook                        | `experimental.kernels` API                         |
 | `diagnostics`          | multiple-definition and runtime errors show as diagnostics                | language server                                    |
-| `renderer`             | interactive outputs render and respond in the webview                     | renderer, Playwright                               |
