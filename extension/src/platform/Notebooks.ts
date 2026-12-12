@@ -3,15 +3,7 @@ import { Context, Data, Effect, Layer, Scope, Stream } from "effect";
 import * as vscode from "vscode";
 
 import { acquireDisposable } from "../lib/acquireDisposable.ts";
-import { signalFromToken } from "../lib/signalFromToken.ts";
 import { subscribeEvent } from "../lib/subscribeEvent.ts";
-
-export interface CellStatusBarItemProvider {
-  readonly provideCellStatusBarItems: (
-    cell: vscode.NotebookCell,
-  ) => Effect.Effect<vscode.NotebookCellStatusBarItem[]>;
-  readonly changes: Stream.Stream<void>;
-}
 
 /**
  * Reports a failed send to a notebook renderer.
@@ -90,10 +82,6 @@ export interface Interface {
     never,
     Scope.Scope
   >;
-  readonly registerNotebookCellStatusBarItemProvider: (
-    notebookType: string,
-    impl: CellStatusBarItemProvider,
-  ) => Effect.Effect<void, never, Scope.Scope>;
 }
 
 export class Service extends Context.Service<Service, Interface>()(
@@ -102,9 +90,8 @@ export class Service extends Context.Service<Service, Interface>()(
 
 export const layer = Layer.effect(
   Service,
-  Effect.gen(function* () {
+  Effect.sync(() => {
     const api = vscode.notebooks;
-    const runPromise = Effect.runPromiseWith(yield* Effect.context());
 
     const createRendererMessaging = Effect.fn(
       "Notebooks.createRendererMessaging",
@@ -122,32 +109,9 @@ export const layer = Layer.effect(
       );
     });
 
-    const registerNotebookCellStatusBarItemProvider = Effect.fn(
-      "Notebooks.registerNotebookCellStatusBarItemProvider",
-    )(function* (notebookType: string, impl: CellStatusBarItemProvider) {
-      const emitter = yield* acquireDisposable(
-        () => new vscode.EventEmitter<void>(),
-      );
-      yield* Effect.forkScoped(
-        impl.changes.pipe(
-          Stream.runForEach(() => Effect.succeed(emitter.fire())),
-        ),
-      );
-      yield* acquireDisposable(() =>
-        api.registerNotebookCellStatusBarItemProvider(notebookType, {
-          onDidChangeCellStatusBarItems: emitter.event,
-          provideCellStatusBarItems: (cell, token) =>
-            runPromise(impl.provideCellStatusBarItems(cell), {
-              signal: signalFromToken(token),
-            }),
-        }),
-      );
-    });
-
     return Service.of({
       createRendererMessaging,
       createNotebookController,
-      registerNotebookCellStatusBarItemProvider,
     });
   }),
 );

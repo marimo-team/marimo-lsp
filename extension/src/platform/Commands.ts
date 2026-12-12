@@ -1,12 +1,4 @@
-import {
-  Context,
-  Effect,
-  Layer,
-  PubSub,
-  Result,
-  type Schema,
-  Scope,
-} from "effect";
+import { Context, Effect, Layer, PubSub, Result, Scope } from "effect";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
@@ -42,29 +34,10 @@ export interface Interface {
     never,
     Scope.Scope
   >;
-  readonly execute: <
-    CallArgs extends CommandArguments,
-    HandlerArgs extends CommandArguments,
-    A,
-    DecodeRequirements,
-  >(
-    command: MarimoCommand<CallArgs, HandlerArgs, A, DecodeRequirements>,
-    ...args: [...CallArgs]
-  ) => Effect.Effect<A, Schema.SchemaError>;
   readonly executeVSCode: <C extends VscodeBuiltinCommand>(
     command: C,
     ...args: VscodeCommandArgs<C>
   ) => Effect.Effect<VscodeCommandResult<C>>;
-  readonly bind: <
-    CallArgs extends CommandArguments,
-    HandlerArgs extends CommandArguments,
-    A,
-    DecodeRequirements,
-  >(
-    command: MarimoCommand<CallArgs, HandlerArgs, A, DecodeRequirements>,
-    title: string,
-    ...args: CallArgs
-  ) => vscode.Command;
   readonly register: <
     CallArgs extends CommandArguments,
     HandlerArgs extends CommandArguments,
@@ -99,21 +72,6 @@ export const layer = Layer.effect(
     const api = vscode.commands;
     const commandPubSub =
       yield* PubSub.unbounded<Result.Result<string, string>>();
-
-    const execute = Effect.fn("Commands.execute")(function* <
-      CallArgs extends CommandArguments,
-      HandlerArgs extends CommandArguments,
-      A,
-      DecodeRequirements,
-    >(
-      command: MarimoCommand<CallArgs, HandlerArgs, A, DecodeRequirements>,
-      ...args: CallArgs
-    ) {
-      const result = yield* Effect.promise(() =>
-        api.executeCommand(commandId(command), ...args),
-      );
-      return yield* decodeCommandResult(command, result);
-    });
 
     const executeVSCode = Effect.fn("Commands.executeVSCode")(function* <
       C extends VscodeBuiltinCommand,
@@ -181,30 +139,11 @@ export const layer = Layer.effect(
       );
     });
 
-    function bind<
-      CallArgs extends CommandArguments,
-      HandlerArgs extends CommandArguments,
-      A,
-      DecodeRequirements,
-    >(
-      command: MarimoCommand<CallArgs, HandlerArgs, A, DecodeRequirements>,
-      title: string,
-      ...args: CallArgs
-    ): vscode.Command {
-      return {
-        command: commandId(command),
-        title,
-        arguments: [...args],
-      };
-    }
-
     const subscribeToCommands = PubSub.subscribe(commandPubSub);
 
     return Service.of({
       subscribeToCommands,
-      execute,
       executeVSCode,
-      bind,
       register,
     });
   }),

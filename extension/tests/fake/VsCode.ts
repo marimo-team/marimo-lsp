@@ -1,6 +1,5 @@
 import {
   Context,
-  Data,
   Effect,
   HashSet,
   Layer,
@@ -14,7 +13,7 @@ import {
 } from "effect";
 import type * as vscode from "vscode";
 
-import { commandId, decodeCommandResult } from "../../src/commands.ts";
+import { commandId } from "../../src/commands.ts";
 import { acquireDisposable } from "../../src/lib/acquireDisposable.ts";
 import * as Commands from "../../src/platform/Commands.ts";
 import * as Env from "../../src/platform/Env.ts";
@@ -32,8 +31,6 @@ import {
   Uri,
   WorkspaceEdit,
   EventEmitter,
-  TextDocument,
-  NotebookDocument,
   closeNotebookDocument,
 } from "./VsCodeValues.ts";
 
@@ -50,7 +47,6 @@ export interface Options {
   readonly extensionPaths?: Readonly<Record<string, string>>;
   /** VS Code commands that are recorded and then fail with a defect. */
   readonly rejectedCommands?: ReadonlyArray<string>;
-  readonly initialColorTheme?: "light" | "dark";
 }
 
 /** One-test scripts for behavior that the standard controls cannot express. */
@@ -65,11 +61,6 @@ interface NotebookState {
   readonly documents: ReadonlyArray<vscode.NotebookDocument>;
   readonly active: Option.Option<vscode.NotebookEditor>;
   readonly visible: ReadonlyArray<vscode.NotebookEditor>;
-}
-
-export interface InputRequest {
-  readonly options: vscode.InputBoxOptions | undefined;
-  readonly status: "pending" | "responded" | "cancelled";
 }
 
 export interface CommandExecution {
@@ -89,58 +80,24 @@ export interface RegisteredSerializer {
   readonly options: vscode.NotebookDocumentContentOptions | undefined;
 }
 
-export interface RegisteredStatusBarProvider {
-  readonly notebookType: string;
-  readonly provideCellStatusBarItems: (
-    cell: vscode.NotebookCell,
-  ) => Effect.Effect<vscode.NotebookCellStatusBarItem[]>;
-}
-
-export interface QuickPickItem {
-  readonly label: string;
-  readonly description?: string;
-  readonly detail?: string;
-}
-
-export interface QuickPickRequest {
-  readonly items: ReadonlyArray<QuickPickItem>;
-  readonly title: string | undefined;
-  readonly canPickMany: boolean;
-}
-
-type QuickPickResponse = Data.TaggedEnum<{
-  Single: { readonly label: string };
-  Many: { readonly labels: ReadonlyArray<string> };
-}>;
-const QuickPickResponse = Data.taggedEnum<QuickPickResponse>();
-
 export interface Snapshot {
-  readonly inputs: ReadonlyArray<InputRequest>;
-  readonly views: ReadonlyArray<string>;
   readonly commands: ReadonlyArray<string>;
   readonly serializers: ReadonlyArray<string>;
   readonly controllers: ReadonlyArray<string>;
   readonly executions: ReadonlyArray<CommandExecution>;
   readonly affinityUpdates: ReadonlyArray<AffinityUpdate>;
-  readonly openedExternalUris: ReadonlyArray<string>;
   readonly workspaceEdits: ReadonlyArray<vscode.WorkspaceEdit>;
   readonly openNotebookUris: ReadonlyArray<string>;
   readonly activeNotebookUri: Option.Option<string>;
   readonly visibleNotebookUris: ReadonlyArray<string>;
-  readonly quickPicks: ReadonlyArray<QuickPickRequest>;
   readonly informationMessages: ReadonlyArray<string>;
   readonly warningMessages: ReadonlyArray<string>;
   readonly errorMessages: ReadonlyArray<string>;
   /** Files written through `workspace.fs`, decoded as UTF-8. */
   readonly files: ReadonlyMap<string, string>;
-  readonly directories: ReadonlyArray<string>;
 }
 
 export interface Interface {
-  readonly inputChanges: Stream.Stream<ReadonlyArray<InputRequest>>;
-  readonly respondToInput: (
-    value: Option.Option<string>,
-  ) => Effect.Effect<void>;
   readonly snapshot: Effect.Effect<Snapshot>;
   readonly controllers: Effect.Effect<ReadonlyArray<vscode.NotebookController>>;
   readonly controllerChanges: Stream.Stream<
@@ -148,9 +105,6 @@ export interface Interface {
   >;
   readonly affinityChanges: Stream.Stream<ReadonlyArray<AffinityUpdate>>;
   readonly serializers: Effect.Effect<ReadonlyArray<RegisteredSerializer>>;
-  readonly statusBarProviders: Effect.Effect<
-    ReadonlyArray<RegisteredStatusBarProvider>
-  >;
   readonly openNotebook: (
     document: vscode.NotebookDocument,
   ) => Effect.Effect<void>;
@@ -166,17 +120,9 @@ export interface Interface {
   readonly setActiveTextEditor: (
     editor: Option.Option<vscode.TextEditor>,
   ) => Effect.Effect<void>;
-  readonly selectQuickPick: (label: string) => Effect.Effect<void>;
-  readonly selectQuickPickMany: (
-    labels: ReadonlyArray<string>,
-  ) => Effect.Effect<void>;
   readonly selectInformationMessage: (item: string) => Effect.Effect<void>;
   readonly selectErrorMessage: (item: string) => Effect.Effect<void>;
   readonly selectWarningMessage: (item: string) => Effect.Effect<void>;
-  readonly setColorTheme: (theme: "light" | "dark") => Effect.Effect<void>;
-  readonly configurationChange: (
-    event: vscode.ConfigurationChangeEvent,
-  ) => Effect.Effect<void>;
   readonly awaitExecutions: (
     predicate: (executions: ReadonlyArray<CommandExecution>) => boolean,
   ) => Effect.Effect<void>;
@@ -234,10 +180,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
   const documentChanges =
     yield* PubSub.unbounded<vscode.NotebookDocumentChangeEvent>();
 
-  const documentOpened = yield* PubSub.unbounded<vscode.NotebookDocument>();
-
-  const documentClosed = yield* PubSub.unbounded<vscode.NotebookDocument>();
-
   const documentLifecycle =
     yield* PubSub.unbounded<Workspace.NotebookLifecycleEvent>();
 
@@ -261,30 +203,15 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       options: vscode.NotebookDocumentContentOptions | undefined;
     }>(),
   );
-  const statusBarProviders = yield* Ref.make<
-    Array<{
-      notebookType: string;
-      provideCellStatusBarItems(
-        cell: vscode.NotebookCell,
-      ): Effect.Effect<vscode.NotebookCellStatusBarItem[]>;
-    }>
-  >([]);
-  const views = yield* Ref.make(HashSet.empty<string>());
-
   const executions = yield* Ref.make<ReadonlyArray<CommandExecution>>([]);
   const executionRevision = yield* SubscriptionRef.make(0);
 
   const affinityUpdates = yield* SubscriptionRef.make<
     ReadonlyArray<AffinityUpdate>
   >([]);
-  const openedExternalUris = yield* Ref.make<ReadonlyArray<string>>([]);
   const workspaceEdits = yield* Ref.make<ReadonlyArray<vscode.WorkspaceEdit>>(
     [],
   );
-  const quickPicks = yield* Ref.make<ReadonlyArray<QuickPickRequest>>([]);
-  const quickPickResponses = yield* Queue.unbounded<QuickPickResponse>();
-  const inputResponses = yield* Queue.unbounded<Option.Option<string>>();
-  const inputs = yield* SubscriptionRef.make<ReadonlyArray<InputRequest>>([]);
   const informationMessages = yield* Ref.make<ReadonlyArray<string>>([]);
   const informationMessageRevision = yield* SubscriptionRef.make(0);
   const warningMessages = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -313,81 +240,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
         }),
       ),
     );
-  const colorTheme = yield* SubscriptionRef.make(
-    options.initialColorTheme ?? ("light" as const),
-  );
   const files = new Map<string, Uint8Array | Error>(options.fileSystem);
-  const directories = yield* Ref.make<ReadonlyArray<string>>([]);
-  const configurationChanges =
-    yield* PubSub.unbounded<vscode.ConfigurationChangeEvent>();
-
-  const recordQuickPick = (
-    items: ReadonlyArray<QuickPickItem>,
-    title: string | undefined,
-    canPickMany: boolean,
-  ) =>
-    Ref.update(quickPicks, (requests) => [
-      ...requests,
-      {
-        items: items.map((item) => ({
-          label: item.label,
-          description: item.description,
-          detail: item.detail,
-        })),
-        title,
-        canPickMany,
-      },
-    ]);
-
-  const takeQuickPickResponse = Queue.poll(quickPickResponses);
-
-  const selectQuickPickItem = <T extends QuickPickItem>(
-    items: ReadonlyArray<T>,
-    title: string | undefined,
-  ) =>
-    Effect.gen(function* () {
-      yield* recordQuickPick(items, title, false);
-      const response = yield* takeQuickPickResponse;
-      if (Option.isNone(response)) {
-        return Option.none<T>();
-      }
-
-      const value = response.value;
-      if (value._tag !== "Single") {
-        return yield* Effect.die("Expected a single-item quick-pick response");
-      }
-      const selected = items.find((item) => item.label === value.label);
-      if (selected === undefined) {
-        return yield* Effect.die(`Quick-pick item not found: ${value.label}`);
-      }
-      return Option.some(selected);
-    });
-
-  const selectQuickPickItems = <T extends QuickPickItem>(
-    items: ReadonlyArray<T>,
-    title: string | undefined,
-  ) =>
-    Effect.gen(function* () {
-      yield* recordQuickPick(items, title, true);
-      const response = yield* takeQuickPickResponse;
-      if (Option.isNone(response)) {
-        return Option.none<ReadonlyArray<T>>();
-      }
-
-      if (response.value._tag !== "Many") {
-        return yield* Effect.die("Expected a multi-item quick-pick response");
-      }
-      const selected: T[] = [];
-      for (const label of response.value.labels) {
-        const item = items.find((candidate) => candidate.label === label);
-        if (item === undefined) {
-          return yield* Effect.die(`Quick-pick item not found: ${label}`);
-        }
-        selected.push(item);
-      }
-      return Option.some(selected);
-    });
-
   const context = yield* Effect.context();
 
   const commandResultsPubSub =
@@ -399,30 +252,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       showSaveDialog() {
         return Effect.succeed(Option.none());
       },
-      showInputBox: (options) =>
-        Effect.suspend(() => {
-          const request: InputRequest = { options, status: "pending" };
-          return SubscriptionRef.update(inputs, (current) => [
-            ...current,
-            request,
-          ]).pipe(
-            Effect.andThen(Queue.take(inputResponses)),
-            Effect.tap(() =>
-              SubscriptionRef.update(inputs, (current) =>
-                current.map((item) =>
-                  item === request ? { ...item, status: "responded" } : item,
-                ),
-              ),
-            ),
-            Effect.onInterrupt(() =>
-              SubscriptionRef.update(inputs, (current) =>
-                current.map((item) =>
-                  item === request ? { ...item, status: "cancelled" } : item,
-                ),
-              ),
-            ),
-          );
-        }),
       showInformationMessage:
         behavior.window?.showInformationMessage ??
         ((message, options = {}) =>
@@ -463,37 +292,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
               selectMessageItem(errorMessageResponses, options, "Error"),
             ),
           )),
-      showQuickPick:
-        behavior.window?.showQuickPick ??
-        ((items, options) =>
-          selectQuickPickItem(
-            items.map((label) => ({ label })),
-            options?.title,
-          ).pipe(Effect.map(Option.map((item) => item.label)))),
-      showQuickPickItems(items, options) {
-        return selectQuickPickItem(items, options?.title);
-      },
-      showQuickPickItemsMany(items, options) {
-        return selectQuickPickItems(items, options?.title);
-      },
-      createOutputChannel(name) {
-        return Effect.succeed({
-          name,
-          dispose() {},
-          append() {},
-          appendLine() {},
-          replace() {},
-          clear() {},
-          show() {},
-          hide() {},
-        });
-      },
-      createTerminal() {
-        return Effect.succeed({
-          sendText() {},
-          show() {},
-        });
-      },
       createLogOutputChannel(name) {
         return acquireDisposable(() => {
           const emitter = new EventEmitter<vscode.LogLevel>();
@@ -522,23 +320,11 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
         SubscriptionRef.get(notebooks),
         (state) => state.visible,
       ),
-      getVisibleTextEditors: Effect.map(
-        SubscriptionRef.get(textEditors),
-        (state) => state.visible,
-      ),
       getActiveNotebookEditor: Effect.map(
         SubscriptionRef.get(notebooks),
         (state) => state.active,
       ),
-      activeNotebookEditorChanges: SubscriptionRef.changes(notebooks).pipe(
-        Stream.map((state) => state.active),
-        Stream.changesWith((left, right) => left === right),
-      ),
       visibleNotebookEditorsChanges: SubscriptionRef.changes(notebooks).pipe(
-        Stream.map((state) => state.visible),
-        Stream.changesWith((left, right) => left === right),
-      ),
-      visibleTextEditorsChanges: SubscriptionRef.changes(textEditors).pipe(
         Stream.map((state) => state.visible),
         Stream.changesWith((left, right) => left === right),
       ),
@@ -546,131 +332,11 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
         SubscriptionRef.get(textEditors),
         (state) => state.active,
       ),
-      // VS Code emits future active-editor changes; it does not replay the
-      // editor returned by `getActiveTextEditor` when a listener subscribes.
-      activeTextEditorChanges: SubscriptionRef.changes(textEditors).pipe(
-        Stream.map((state) => state.active),
-        Stream.changesWith((left, right) => left === right),
-        Stream.drop(1),
-      ),
-      subscribeActiveTextEditorChanges: Effect.gen(function* () {
-        const queue =
-          yield* Queue.unbounded<Option.Option<vscode.TextEditor>>();
-        yield* SubscriptionRef.changes(textEditors).pipe(
-          Stream.map((state) => state.active),
-          Stream.changesWith((left, right) => left === right),
-          Stream.drop(1),
-          Stream.runForEach((active) => Queue.offer(queue, active)),
-          Effect.forkScoped({ startImmediately: true }),
-        );
-        return Stream.fromQueue(queue);
-      }),
-      colorThemeChanges:
-        behavior.window?.colorThemeChanges ??
-        SubscriptionRef.changes(colorTheme),
       closeTextEditorTab: () => Effect.void,
-      // oxlint-disable-next-line typescript-eslint/no-unnecessary-type-parameters
-      createTreeView<T>(viewId: string) {
-        return Effect.acquireRelease(
-          Effect.gen(function* () {
-            yield* Ref.update(views, HashSet.add(viewId));
-            const expandElement = new EventEmitter<
-              vscode.TreeViewExpansionEvent<T>
-            >();
-            const collapseElement = new EventEmitter<
-              vscode.TreeViewExpansionEvent<T>
-            >();
-            const changeSelection = new EventEmitter<
-              vscode.TreeViewSelectionChangeEvent<T>
-            >();
-            const changeVisibility =
-              new EventEmitter<vscode.TreeViewVisibilityChangeEvent>();
-            const changeCheckboxState = new EventEmitter<
-              vscode.TreeCheckboxChangeEvent<T>
-            >();
-            return {
-              onDidExpandElement: expandElement.event,
-              onDidCollapseElement: collapseElement.event,
-              selection: [],
-              onDidChangeSelection: changeSelection.event,
-              visible: false,
-              onDidChangeVisibility: changeVisibility.event,
-              onDidChangeCheckboxState: changeCheckboxState.event,
-              async reveal(): Promise<void> {},
-              dispose() {
-                expandElement.dispose();
-                collapseElement.dispose();
-                changeSelection.dispose();
-                changeVisibility.dispose();
-                changeCheckboxState.dispose();
-              },
-            };
-          }),
-          (disposable) =>
-            Effect.gen(function* () {
-              yield* Ref.update(views, HashSet.remove(viewId));
-              yield* Effect.sync(() => disposable.dispose());
-            }),
-        );
-      },
-      createStatusBarItem(
-        id: string,
-        alignment: vscode.StatusBarAlignment,
-        priority?: number,
-      ) {
-        return acquireDisposable(() => ({
-          id,
-          alignment,
-          priority,
-          text: "",
-          name: undefined,
-          tooltip: undefined,
-          color: undefined,
-          backgroundColor: undefined,
-          command: undefined,
-          accessibilityInformation: undefined,
-          show() {},
-          hide() {},
-          dispose() {},
-        }));
-      },
-      showNotebookDocument(
-        doc: vscode.NotebookDocument,
-        options?: vscode.NotebookDocumentShowOptions,
-      ) {
-        return Effect.succeed({
-          notebook: doc,
-          visibleRanges: [],
-          selection: new NotebookRange(0, 0),
-          selections: options?.selections ?? [],
-          viewColumn: options?.viewColumn,
-          revealRange() {},
-        });
-      },
-      showTextDocument() {
-        return Effect.void;
-      },
-      withProgress(_options, fn) {
-        return Effect.orDie(fn({ report() {} }));
-      },
       ...behavior.window,
     },
     commands: {
       subscribeToCommands: PubSub.subscribe(commandResultsPubSub),
-      execute(command, ...args) {
-        return Ref.update(executions, (arr) => [
-          ...arr,
-          { command: commandId(command), args },
-        ]).pipe(
-          Effect.andThen(
-            SubscriptionRef.update(
-              executionRevision,
-              (revision) => revision + 1,
-            ),
-          ),
-          Effect.andThen(decodeCommandResult(command, undefined)),
-        );
-      },
       executeVSCode(command, ...args) {
         return Ref.update(executions, (arr) => [
           ...arr,
@@ -689,13 +355,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           ),
         );
       },
-      bind(command, title, ...args) {
-        return {
-          command: commandId(command),
-          title,
-          arguments: [...args],
-        };
-      },
       register(definition) {
         const name = commandId(definition.command);
         return Effect.gen(function* () {
@@ -709,31 +368,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     },
     workspace: {
       fs: {
-        createDirectory(uri: vscode.Uri) {
-          return Ref.update(directories, (current) => [
-            ...current,
-            uri.toString(),
-          ]);
-        },
-        readFile(uri: vscode.Uri) {
-          const key = uri.toString();
-          const entry = files.get(key);
-
-          if (entry instanceof Error) {
-            return Effect.fail(new Workspace.FileSystemError({ cause: entry }));
-          }
-
-          if (entry !== undefined) {
-            return Effect.succeed(entry);
-          }
-
-          // File not in map - return error for missing file
-          return Effect.fail(
-            new Workspace.FileSystemError({
-              cause: new Error(`ENOENT: ${key}`),
-            }),
-          );
-        },
         writeFile(uri: vscode.Uri, contents: Uint8Array) {
           return Effect.sync(() => {
             files.set(uri.toString(), contents);
@@ -748,7 +382,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       getTextDocuments: Effect.map(SubscriptionRef.get(textEditors), (state) =>
         state.visible.map((editor) => editor.document),
       ),
-      configurationChanges: Stream.fromPubSub(configurationChanges),
       getConfiguration() {
         return Effect.succeed({
           get: () => undefined,
@@ -756,10 +389,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           inspect: () => undefined,
           async update() {},
         });
-      },
-      getWorkspaceFolders: Effect.succeed(Option.none()),
-      isTrusted() {
-        return true;
       },
       registerNotebookSerializer(notebookType, impl, options) {
         return Effect.acquireRelease(
@@ -775,12 +404,10 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           (serializer) => Ref.update(serializers, HashSet.remove(serializer)),
         );
       },
-      notebookDocumentOpened: Stream.fromPubSub(documentOpened),
       subscribeNotebookChanges: Effect.map(
         PubSub.subscribe(documentChanges),
         Stream.fromSubscription,
       ),
-      notebookDocumentClosed: Stream.fromPubSub(documentClosed),
       // Mirrors the real implementation's guarantee: the subscription is
       // live and the snapshot captured before the effect completes, so an
       // open or close published afterwards cannot be lost.
@@ -797,51 +424,15 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           Stream.fromSubscription(subscription),
         );
       }),
-      fileRenames: Stream.never,
-      fileDeletes: Stream.never,
-      textDocumentChanges: Stream.never,
-      createFileSystemWatcher() {
-        return Stream.never;
-      },
       applyEdit(edit) {
         return Ref.update(workspaceEdits, (current) => [...current, edit]).pipe(
           Effect.as(true),
-        );
-      },
-      openNotebookDocument(uri: vscode.Uri) {
-        return Effect.succeed(new NotebookDocument("marimo-notebook", uri));
-      },
-      openUntitledNotebookDocument(
-        notebookType: string,
-        content?: vscode.NotebookData,
-      ) {
-        return Effect.succeed(
-          new NotebookDocument(
-            notebookType,
-            Uri.file("/mocks/foo.py"),
-            content,
-          ),
-        );
-      },
-      openUntitledTextDocument(options: {
-        content?: string;
-        language?: string;
-      }) {
-        const version = 1;
-        return Effect.succeed(
-          new TextDocument(
-            Uri.file("/mocks/foo.txt"),
-            options.language ?? "plaintext",
-            version,
-            options.content ?? "",
-          ),
         );
       },
       ...behavior.workspace,
     },
     env: {
       appName: "Marimo Test",
-      appRoot: "/mocks",
       appHost: "desktop",
       machineId: "mock-machine-id",
       createTelemetryLogger(sender, loggerOptions) {
@@ -865,12 +456,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           },
           dispose() {},
         }));
-      },
-      openExternal(uri) {
-        return Ref.update(openedExternalUris, (current) => [
-          ...current,
-          uri.toString(true),
-        ]).pipe(Effect.as(true));
       },
       ...behavior.env,
     },
@@ -952,32 +537,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
             onDidReceiveMessage: rendererMessages.event,
           }),
         );
-      },
-      registerNotebookCellStatusBarItemProvider(
-        notebookType: string,
-        impl: {
-          provideCellStatusBarItems(
-            cell: vscode.NotebookCell,
-          ): Effect.Effect<vscode.NotebookCellStatusBarItem[]>;
-          changes: Stream.Stream<void>;
-        },
-      ) {
-        return Effect.gen(function* () {
-          const registration = {
-            notebookType,
-            provideCellStatusBarItems: (cell: vscode.NotebookCell) =>
-              impl.provideCellStatusBarItems(cell),
-          };
-          yield* Ref.update(statusBarProviders, (providers) => [
-            ...providers,
-            registration,
-          ]);
-          yield* Effect.addFinalizer(() =>
-            Ref.update(statusBarProviders, (providers) =>
-              providers.filter((p) => p !== registration),
-            ),
-          );
-        });
       },
     },
     NotebookData,
@@ -1085,7 +644,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     PubSub.publish(documentChanges, event);
   const openNotebook: Interface["openNotebook"] = (doc) =>
     addNotebookDocument(doc).pipe(
-      Effect.andThen(PubSub.publish(documentOpened, doc)),
       Effect.andThen(
         PubSub.publish(documentLifecycle, {
           type: "opened" as const,
@@ -1098,7 +656,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
   const closeNotebook: Interface["closeNotebook"] = (doc) =>
     Effect.sync(() => closeNotebookDocument(doc)).pipe(
       Effect.andThen(removeNotebookDocument(doc)),
-      Effect.andThen(PubSub.publish(documentClosed, doc)),
       Effect.andThen(
         PubSub.publish(documentLifecycle, {
           type: "closed" as const,
@@ -1110,19 +667,15 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     );
 
   const snapshot = Effect.gen(function* () {
-    const currentViews = yield* Ref.get(views);
     const currentCommands = yield* Ref.get(commands);
     const currentSerializers = yield* Ref.get(serializers);
     const currentControllers = yield* SubscriptionRef.get(controllers);
     const currentExecutions = yield* Ref.get(executions);
     const currentAffinityUpdates = yield* SubscriptionRef.get(affinityUpdates);
-    const currentOpenedExternalUris = yield* Ref.get(openedExternalUris);
     const currentWorkspaceEdits = yield* Ref.get(workspaceEdits);
-    const currentQuickPicks = yield* Ref.get(quickPicks);
     const currentInformationMessages = yield* Ref.get(informationMessages);
     const currentWarningMessages = yield* Ref.get(warningMessages);
     const currentErrorMessages = yield* Ref.get(errorMessages);
-    const currentDirectories = yield* Ref.get(directories);
     const {
       documents: currentDocuments,
       active: currentActiveEditor,
@@ -1130,10 +683,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     } = yield* SubscriptionRef.get(notebooks);
 
     return {
-      inputs: (yield* SubscriptionRef.get(inputs)).map((request) => ({
-        ...request,
-      })),
-      views: Array.from(currentViews).toSorted(),
       commands: Array.from(currentCommands).toSorted(),
       serializers: Array.from(
         currentSerializers,
@@ -1148,7 +697,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
         args: [...entry.args],
       })),
       affinityUpdates: currentAffinityUpdates.map((entry) => ({ ...entry })),
-      openedExternalUris: [...currentOpenedExternalUris],
       workspaceEdits: [...currentWorkspaceEdits],
       openNotebookUris: Array.from(currentDocuments, (document) =>
         document.uri.toString(),
@@ -1159,10 +707,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       visibleNotebookUris: currentVisibleEditors
         .map((editor) => editor.notebook.uri.toString())
         .toSorted(),
-      quickPicks: currentQuickPicks.map((request) => ({
-        ...request,
-        items: request.items.map((item) => ({ ...item })),
-      })),
       informationMessages: [...currentInformationMessages],
       warningMessages: [...currentWarningMessages],
       errorMessages: [...currentErrorMessages],
@@ -1173,13 +717,10 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
             : [[key, new TextDecoder().decode(value)] as const],
         ),
       ),
-      directories: [...currentDirectories],
     } satisfies Snapshot;
   });
 
   const testService = Service.of({
-    inputChanges: SubscriptionRef.changes(inputs),
-    respondToInput: (value) => Queue.offer(inputResponses, value),
     snapshot,
     controllers: Effect.map(SubscriptionRef.get(controllers), (items) =>
       Array.from(items),
@@ -1189,28 +730,15 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     ),
     affinityChanges: SubscriptionRef.changes(affinityUpdates),
     serializers: Effect.map(Ref.get(serializers), (items) => Array.from(items)),
-    statusBarProviders: Effect.map(Ref.get(statusBarProviders), (providers) => [
-      ...providers,
-    ]),
     openNotebook,
     closeNotebook,
     notebookChange,
     setActiveNotebookEditor,
     setActiveTextEditor,
-    selectQuickPick: (label) =>
-      Queue.offer(quickPickResponses, QuickPickResponse.Single({ label })),
-    selectQuickPickMany: (labels) =>
-      Queue.offer(
-        quickPickResponses,
-        QuickPickResponse.Many({ labels: [...labels] }),
-      ),
     selectInformationMessage: (item) =>
       Queue.offer(informationMessageResponses, item),
     selectErrorMessage: (item) => Queue.offer(errorMessageResponses, item),
     selectWarningMessage: (item) => Queue.offer(warningMessageResponses, item),
-    setColorTheme: (theme) => SubscriptionRef.set(colorTheme, theme),
-    configurationChange: (event) =>
-      PubSub.publish(configurationChanges, event).pipe(Effect.asVoid),
     awaitExecutions: (predicate) =>
       SubscriptionRef.changes(executionRevision).pipe(
         Stream.mapEffect(() => Ref.get(executions)),
