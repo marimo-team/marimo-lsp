@@ -14,6 +14,7 @@ import {
 import * as vscode from "vscode";
 
 import * as CellExecution from "./CellExecution.ts";
+import * as CellOutput from "./CellOutput.ts";
 import * as VsCodeInterop from "./VsCodeInterop.ts";
 
 /**
@@ -87,7 +88,7 @@ type SelectionHandler = (
 
 export interface Controller {
   readonly id: string;
-  readonly outputs: CellExecution.Outputs;
+  readonly outputs: CellOutput.Interface;
   /**
    * Runs a scoped effect for each selected document until it finishes or the document is deselected.
    *
@@ -96,7 +97,7 @@ export interface Controller {
   readonly whileSelected: (
     run: SelectionHandler,
   ) => Effect.Effect<void, never, Scope.Scope>;
-  readonly execution: (cell: vscode.NotebookCell) => CellExecution.Execution;
+  readonly execution: (cell: vscode.NotebookCell) => CellExecution.Interface;
 }
 
 export interface ControllerOptions {
@@ -115,7 +116,7 @@ export interface ControllerOptions {
 
 /** Registers handlers and disposes the controller when the caller's scope closes. */
 export const makeRegisterController = (
-  outputs: CellExecution.Outputs,
+  outputs: CellOutput.Interface,
   create: (options: ControllerOptions) => vscode.NotebookController,
 ) =>
   Effect.fn("Notebooks.registerController")(function* (
@@ -207,7 +208,7 @@ export const layer = Layer.effect(
     );
 
     const registerController = makeRegisterController(
-      CellExecution.makeOutputs(vscode),
+      CellOutput.make(vscode),
       ({ id, notebookType, label }) =>
         api.createNotebookController(id, notebookType, label),
     );

@@ -14,7 +14,7 @@ import {
 import type * as vscode from "vscode";
 
 import { commandId } from "../../src/commands.ts";
-import * as CellExecution from "../../src/platform/CellExecution.ts";
+import * as CellOutput from "../../src/platform/CellOutput.ts";
 import * as Commands from "../../src/platform/Commands.ts";
 import * as Env from "../../src/platform/Env.ts";
 import * as Notebooks from "../../src/platform/Notebooks.ts";
@@ -425,7 +425,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     },
     notebooks: {
       registerController: Notebooks.makeRegisterController(
-        CellExecution.makeOutputs({
+        CellOutput.make({
           NotebookCellOutput,
           NotebookCellOutputItem,
         }),

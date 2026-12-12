@@ -3,7 +3,7 @@
  *
  * @module
  */
-import { Effect, Equivalence } from "effect";
+import { type Cause, Effect, Equivalence } from "effect";
 import type * as vscode from "vscode";
 
 type Task = Pick<
@@ -33,31 +33,19 @@ interface Update {
   readonly outputs?: readonly vscode.NotebookCellOutput[];
 }
 
-/** Creates single-item outputs for independent slots in the notebook editor. */
-export function makeOutputs(
-  api: Pick<typeof vscode, "NotebookCellOutput" | "NotebookCellOutputItem">,
-) {
-  const Item = api.NotebookCellOutputItem;
-  const output = (value: vscode.NotebookCellOutputItem) =>
-    new api.NotebookCellOutput([value]);
-  return {
-    text: (value: string, mime?: string) => output(Item.text(value, mime)),
-    json: (value: unknown, mime: string) => output(Item.json(value, mime)),
-    binary: (value: Uint8Array, mime: string) => output(new Item(value, mime)),
-    stdout: (value: string) => output(Item.stdout(value)),
-    stderr: (value: string) => output(Item.stderr(value)),
-    error: (error: Error) => output(Item.error(error)),
-  };
+export interface Interface {
+  /** Applies a run update, ending the previous task if the run ID changed. */
+  readonly update: (update: Update) => Effect.Effect<void, Cause.UnknownError>;
+  /** Ends any active task and forgets the current run. */
+  readonly end: Effect.Effect<void>;
 }
-
-export type Outputs = ReturnType<typeof makeOutputs>;
 
 const sameOutputs = Equivalence.Array(
   Equivalence.strictEqual<vscode.NotebookCellOutput>(),
 );
 
 /** Keeps one VS Code task per cell and replaces it when the run ID changes. */
-export function make(createTask: () => Task) {
+export function make(createTask: () => Task): Interface {
   let executionId: string | undefined;
   let task: Task | undefined;
   let started = false;
@@ -142,5 +130,3 @@ export function make(createTask: () => Task) {
 
   return { update, end };
 }
-
-export type Execution = ReturnType<typeof make>;

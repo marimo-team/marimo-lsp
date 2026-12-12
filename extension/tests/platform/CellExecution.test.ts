@@ -2,9 +2,10 @@ import { expect, it, vi } from "@effect/vitest";
 import { Effect } from "effect";
 
 import * as CellExecution from "../../src/platform/CellExecution.ts";
+import * as CellOutput from "../../src/platform/CellOutput.ts";
 import * as Fake from "../fake/VsCodeValues.ts";
 
-const output = CellExecution.makeOutputs(Fake);
+const output = CellOutput.make(Fake);
 
 function setup() {
   const slots = [output.text("old"), output.text("another")];

@@ -12,6 +12,7 @@ import { Effect, HashMap, Option, Stream } from "effect";
 import type * as vscode from "vscode";
 
 import type * as CellExecution from "../../platform/CellExecution.ts";
+import type * as CellOutput from "../../platform/CellOutput.ts";
 import type * as Notebooks from "../../platform/Notebooks.ts";
 import * as RendererProtocol from "../../renderer/Protocol.ts";
 import * as Notebook from "./Notebook.ts";
@@ -22,7 +23,7 @@ const tracebackMime = "application/vnd.marimo+traceback";
 
 // VS Code serializes the item. The renderer validates it before mounting the output.
 function rendererItem(
-  output: CellExecution.Outputs,
+  output: CellOutput.Interface,
   item: typeof RendererProtocol.OutputItem.Encoded,
 ) {
   return output.json(item, RendererProtocol.mimeType);
@@ -31,11 +32,11 @@ function rendererItem(
 interface CellDisplay {
   lastResults?: readonly Notebook.CellResult[];
   displayedResult?: Notebook.CellResult;
-  readonly execution: CellExecution.Execution;
+  readonly execution: CellExecution.Interface;
 }
 
 function mediaItem(
-  output: CellExecution.Outputs,
+  output: CellOutput.Interface,
   media: Media,
   cellId?: CellId | null,
 ) {
@@ -64,7 +65,7 @@ function mediaItem(
 
 /** Orders console entries, the result, diagnostics, and links to related cells for display. */
 function renderOutputs(
-  output: CellExecution.Outputs,
+  output: CellOutput.Interface,
   result: Notebook.CellResult,
   cache: WeakMap<object, vscode.NotebookCellOutput>,
 ) {
