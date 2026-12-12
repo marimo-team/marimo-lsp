@@ -3,8 +3,7 @@ import { Effect, Layer, Option, Result, Schema } from "effect";
 
 import * as ExtensionContext from "../../src/platform/ExtensionContext.ts";
 import * as Storage from "../../src/platform/Storage.ts";
-import { Memento } from "../fake/ExtensionContext.ts";
-import * as VsCodeValues from "../fake/VsCodeValues.ts";
+import * as FakeContext from "../fake/ExtensionContext.ts";
 import * as EffectTest from "../lib/EffectTest.ts";
 
 const key = Storage.createStorageKey(
@@ -18,23 +17,12 @@ const layerWith = (
   const contextLayer = Layer.effect(
     ExtensionContext.Service,
     Effect.gen(function* () {
-      const workspaceState = new Memento();
+      const context = FakeContext.make();
       yield* Effect.forEach(workspaceEntries, ([entryKey, value]) =>
-        Effect.promise(() => workspaceState.update(entryKey, value)),
+        Effect.promise(() => context.workspaceState.update(entryKey, value)),
       );
 
-      return ExtensionContext.Service.of({
-        globalState: new Memento(),
-        workspaceState,
-        extensionUri: VsCodeValues.Uri.parse(
-          "file:///test/extension/path",
-          true,
-        ),
-        globalStorageUri: VsCodeValues.Uri.parse(
-          "file:///test/extension/path/libs",
-          true,
-        ),
-      });
+      return ExtensionContext.Service.of(context);
     }),
   );
 
@@ -50,7 +38,7 @@ it.effect(
   Effect.fn(function* () {
     const storage = yield* Storage.Service;
     const value = yield* storage.workspace.get(key);
-    Vitest.assert(Option.isOption(value));
+    Vitest.assert(Option.isNone(value));
   }),
 );
 
@@ -64,26 +52,8 @@ it.effect(
     Vitest.expect(value).toEqual(defaultValue);
 
     const context = yield* ExtensionContext.Service;
-    Vitest.expect(context).toMatchInlineSnapshot(`
-        {
-          "extensionUri": {
-            "authority": "",
-            "fragment": "",
-            "path": "/test/extension/path",
-            "query": "",
-            "scheme": "file",
-          },
-          "globalState": {},
-          "globalStorageUri": {
-            "authority": "",
-            "fragment": "",
-            "path": "/test/extension/path/libs",
-            "query": "",
-            "scheme": "file",
-          },
-          "workspaceState": {},
-        }
-      `);
+    Vitest.expect(context.globalState.keys()).toEqual([]);
+    Vitest.expect(context.workspaceState.keys()).toEqual([]);
   }),
 );
 
@@ -94,30 +64,8 @@ it.effect(
     yield* storage.workspace.set(key, { value: 2 });
 
     const context = yield* ExtensionContext.Service;
-    Vitest.expect(context).toMatchInlineSnapshot(`
-        {
-          "extensionUri": {
-            "authority": "",
-            "fragment": "",
-            "path": "/test/extension/path",
-            "query": "",
-            "scheme": "file",
-          },
-          "globalState": {},
-          "globalStorageUri": {
-            "authority": "",
-            "fragment": "",
-            "path": "/test/extension/path/libs",
-            "query": "",
-            "scheme": "file",
-          },
-          "workspaceState": {
-            "key": {
-              "value": 2,
-            },
-          },
-        }
-      `);
+    Vitest.expect(context.globalState.keys()).toEqual([]);
+    Vitest.expect(context.workspaceState.get("key")).toEqual({ value: 2 });
   }),
 );
 
@@ -128,30 +76,8 @@ existingValueIt.effect(
     yield* storage.workspace.set(key, { value: 3 });
 
     const context = yield* ExtensionContext.Service;
-    Vitest.expect(context).toMatchInlineSnapshot(`
-        {
-          "extensionUri": {
-            "authority": "",
-            "fragment": "",
-            "path": "/test/extension/path",
-            "query": "",
-            "scheme": "file",
-          },
-          "globalState": {},
-          "globalStorageUri": {
-            "authority": "",
-            "fragment": "",
-            "path": "/test/extension/path/libs",
-            "query": "",
-            "scheme": "file",
-          },
-          "workspaceState": {
-            "key": {
-              "value": 3,
-            },
-          },
-        }
-      `);
+    Vitest.expect(context.globalState.keys()).toEqual([]);
+    Vitest.expect(context.workspaceState.get("key")).toEqual({ value: 3 });
   }),
 );
 

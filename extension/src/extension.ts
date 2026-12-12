@@ -4,6 +4,7 @@
  * @module
  */
 import { Layer, ManagedRuntime } from "effect";
+import type * as vscode from "vscode";
 
 import * as Main from "./Main.ts";
 import * as ExtensionContext from "./platform/ExtensionContext.ts";
@@ -11,11 +12,9 @@ import * as ExtensionContext from "./platform/ExtensionContext.ts";
 let disposeRuntime: (() => Promise<void>) | undefined;
 
 /** Resolves once the extension has registered its commands, notebook services, and renderer messaging. */
-export async function activate(context: ExtensionContext.Interface) {
+export async function activate(context: vscode.ExtensionContext) {
   const runtime = ManagedRuntime.make(
-    Main.layer.pipe(
-      Layer.provide(Layer.succeed(ExtensionContext.Service, context)),
-    ),
+    Main.layer.pipe(Layer.provide(ExtensionContext.layer(context))),
   );
   try {
     await runtime.context();

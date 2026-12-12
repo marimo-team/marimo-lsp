@@ -113,21 +113,6 @@ export function marimoCommand<
   };
 }
 
-export const VscodeUriSchema = Schema.declare<vscode.Uri>(
-  (value): value is vscode.Uri =>
-    typeof value === "object" &&
-    value !== null &&
-    "scheme" in value &&
-    typeof value.scheme === "string" &&
-    "path" in value &&
-    typeof value.path === "string" &&
-    "with" in value &&
-    typeof value.with === "function" &&
-    "toString" in value &&
-    typeof value.toString === "function",
-  { identifier: "vscode.Uri" },
-);
-
 export function commandId(command: MarimoCommand): string {
   return command[MarimoCommandTypeId].id;
 }

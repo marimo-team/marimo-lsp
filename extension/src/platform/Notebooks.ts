@@ -2,8 +2,7 @@ import { Context, Data, Effect, Layer, Scope, Stream } from "effect";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
-import { acquireDisposable } from "../lib/acquireDisposable.ts";
-import { subscribeEvent } from "../lib/subscribeEvent.ts";
+import * as VsCodeInterop from "./VsCodeInterop.ts";
 
 /**
  * Reports a failed send to a notebook renderer.
@@ -64,7 +63,9 @@ export function makeRendererMessaging(
 
   return {
     postMessage,
-    subscribeMessages: subscribeEvent(channel.onDidReceiveMessage),
+    subscribeMessages: VsCodeInterop.subscribeEvent(
+      channel.onDidReceiveMessage,
+    ),
   };
 }
 
@@ -104,7 +105,7 @@ export const layer = Layer.effect(
     const createNotebookController = Effect.fn(
       "Notebooks.createNotebookController",
     )(function* (id: string, notebookType: string, label: string) {
-      return yield* acquireDisposable(() =>
+      return yield* VsCodeInterop.acquireDisposable(() =>
         api.createNotebookController(id, notebookType, label),
       );
     });

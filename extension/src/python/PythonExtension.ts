@@ -4,9 +4,9 @@
  * @module
  */
 import * as py from "@vscode/python-extension";
-import { Context, Effect, Layer, Option, Queue, Scope, Stream } from "effect";
+import { Context, Effect, Layer, Option, Scope, Stream } from "effect";
 
-import { acquireDisposable } from "../lib/acquireDisposable.ts";
+import * as VsCodeInterop from "../platform/VsCodeInterop.ts";
 
 /** Discovers and resolves Python environments for notebook controllers. */
 export interface Interface {
@@ -42,15 +42,9 @@ export const layer = Layer.effect(
 
     const knownEnvironments = Effect.sync(() => api.environments.known);
 
-    const subscribeEnvironmentChanges = Effect.gen(function* () {
-      const queue = yield* Queue.unbounded<py.EnvironmentsChangeEvent>();
-      yield* acquireDisposable(() =>
-        api.environments.onDidChangeEnvironments((event) => {
-          Queue.offerUnsafe(queue, event);
-        }),
-      );
-      return Stream.fromQueue(queue);
-    });
+    const subscribeEnvironmentChanges = VsCodeInterop.subscribeEvent(
+      api.environments.onDidChangeEnvironments,
+    );
 
     const resolveEnvironment = Effect.fn("PythonExtension.resolveEnvironment")(
       function* (path: string | py.EnvironmentPath) {

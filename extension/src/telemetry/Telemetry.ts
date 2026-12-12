@@ -12,7 +12,6 @@ import {
 } from "effect";
 import type * as vscode from "vscode";
 
-import { getExtensionVersion } from "../lib/getExtensionVersion.ts";
 import * as ExtensionContext from "../platform/ExtensionContext.ts";
 import * as Storage from "../platform/Storage.ts";
 import * as VsCode from "../platform/VsCode.ts";
@@ -23,13 +22,6 @@ const ANONYMOUS_ID_KEY = Storage.createStorageKey(
   "telemetry.anonymousId",
   Schema.String,
 );
-
-// Keep vscode a type-only import outside the platform boundary.
-const ExtensionMode: typeof vscode.ExtensionMode = {
-  Production: 1,
-  Development: 2,
-  Test: 3,
-};
 
 interface ResolvedBinary {
   readonly server: "uv";
@@ -80,14 +72,8 @@ export const layer = Layer.effect(
 
     const storage = yield* Storage.Service;
     const activationId = crypto.randomUUID();
-    const { extensionMode } = yield* ExtensionContext.Service;
-    const development =
-      extensionMode === ExtensionMode.Development ||
-      extensionMode === ExtensionMode.Test;
-    const extensionVersion = Option.getOrElse(
-      yield* getExtensionVersion(),
-      () => "unknown",
-    );
+    const { development, version } = yield* ExtensionContext.Service;
+    const extensionVersion = Option.getOrElse(version, () => "unknown");
     const distinctId = yield* anonymousId(storage);
 
     const adapters = {

@@ -1,8 +1,8 @@
-import { Context, Effect, Layer, Option, Queue, Scope, Stream } from "effect";
+import { Context, Effect, Layer, Option, Scope, Stream } from "effect";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
-import { acquireDisposable } from "../lib/acquireDisposable.ts";
+import * as VsCodeInterop from "./VsCodeInterop.ts";
 
 export interface Interface {
   readonly showSaveDialog: (
@@ -95,7 +95,7 @@ export const layer = Layer.effect(
 
     const createLogOutputChannel = Effect.fn("Window.createLogOutputChannel")(
       function* (name: string) {
-        return yield* acquireDisposable(() =>
+        return yield* VsCodeInterop.acquireDisposable(() =>
           api.createOutputChannel(name, { log: true }),
         );
       },
@@ -134,16 +134,11 @@ export const layer = Layer.effect(
         Option.fromNullishOr(api.activeTextEditor),
       ),
       closeTextEditorTab,
-      visibleNotebookEditorsChanges: Stream.callback<
-        ReadonlyArray<vscode.NotebookEditor>
-      >((queue) =>
-        acquireDisposable(() => {
-          const subscription = api.onDidChangeVisibleNotebookEditors(
-            (editors) => Queue.offerUnsafe(queue, editors),
-          );
-          Queue.offerUnsafe(queue, api.visibleNotebookEditors);
-          return subscription;
-        }),
+      visibleNotebookEditorsChanges: Stream.unwrap(
+        VsCodeInterop.subscribeEvent(
+          api.onDidChangeVisibleNotebookEditors,
+          () => api.visibleNotebookEditors,
+        ),
       ),
     });
   }),

@@ -14,11 +14,11 @@ import {
 import type * as vscode from "vscode";
 
 import { commandId } from "../../src/commands.ts";
-import { acquireDisposable } from "../../src/lib/acquireDisposable.ts";
 import * as Commands from "../../src/platform/Commands.ts";
 import * as Env from "../../src/platform/Env.ts";
 import * as Notebooks from "../../src/platform/Notebooks.ts";
 import * as VsCode from "../../src/platform/VsCode.ts";
+import * as VsCodeInterop from "../../src/platform/VsCodeInterop.ts";
 import * as Window from "../../src/platform/Window.ts";
 import * as Workspace from "../../src/platform/Workspace.ts";
 import {
@@ -42,9 +42,6 @@ export interface Options {
   readonly initialActiveTextEditor?: Option.Option<vscode.TextEditor>;
   readonly visibleNotebookEditors?: Array<vscode.NotebookEditor>;
   readonly fileSystem?: Map<string, Uint8Array | Error>;
-  readonly installedExtensions?: ReadonlyArray<string>;
-  /** Install folders by extension ID, for installed extensions that need one. */
-  readonly extensionPaths?: Readonly<Record<string, string>>;
   /** VS Code commands that are recorded and then fail with a defect. */
   readonly rejectedCommands?: ReadonlyArray<string>;
 }
@@ -293,7 +290,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
             ),
           )),
       createLogOutputChannel(name) {
-        return acquireDisposable(() => {
+        return VsCodeInterop.acquireDisposable(() => {
           const emitter = new EventEmitter<vscode.LogLevel>();
           return {
             name,
@@ -440,7 +437,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           ...data,
           ...loggerOptions?.additionalCommonProperties,
         });
-        return acquireDisposable(() => ({
+        return VsCodeInterop.acquireDisposable(() => ({
           isUsageEnabled: true,
           isErrorsEnabled: true,
           onDidChangeEnableStates: () => ({ dispose() {} }),
@@ -557,18 +554,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     },
     WorkspaceEdit,
     Uri,
-    extensions: {
-      getExtension: <T = unknown>(extensionId: string) =>
-        options.installedExtensions?.includes(extensionId)
-          ? // Only identity matters to callers here; the rest of the
-            // Extension surface is not exercised by tests.
-            // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-            Option.some({
-              id: extensionId,
-              extensionPath: options.extensionPaths?.[extensionId] ?? "",
-            } as vscode.Extension<T>)
-          : Option.none<vscode.Extension<T>>(),
-    },
     // helper
     utils: {
       parseUri(value: string) {

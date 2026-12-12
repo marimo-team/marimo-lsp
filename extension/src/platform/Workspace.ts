@@ -3,12 +3,20 @@
  *
  * @module
  */
-import { Context, Data, Effect, Layer, Queue, Scope, Stream } from "effect";
+import {
+  Context,
+  Data,
+  Effect,
+  Exit,
+  Layer,
+  Queue,
+  Scope,
+  Stream,
+} from "effect";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
-import { acquireDisposable } from "../lib/acquireDisposable.ts";
-import { subscribeEvent } from "../lib/subscribeEvent.ts";
+import * as VsCodeInterop from "./VsCodeInterop.ts";
 
 export class FileSystemError extends Data.TaggedError(
   "Workspace.FileSystemError",
@@ -43,46 +51,32 @@ type NotebookLifecycleSource = Pick<
 export const makeNotebookLifecycle = Effect.fn(
   "Workspace.makeNotebookLifecycle",
 )(function* (source: NotebookLifecycleSource) {
-  const queue = yield* Queue.make<NotebookLifecycleEvent>();
-  const [opened, closed] = yield* Effect.sync(() => {
-    const opened = source.onDidOpenNotebookDocument((document) =>
-      Queue.offerUnsafe(queue, { type: "opened", document }),
+  // The stream can finish before the registration scope closes.
+  const scope = yield* Scope.fork(yield* Effect.scope);
+  const stop = Scope.close(scope, Exit.void);
+  return yield* Effect.gen(function* () {
+    const queue = yield* Effect.acquireRelease(
+      Queue.unbounded<NotebookLifecycleEvent>(),
+      Queue.shutdown,
     );
-    try {
-      return [
-        opened,
-        source.onDidCloseNotebookDocument((document) =>
-          Queue.offerUnsafe(queue, { type: "closed", document }),
-        ),
-      ] as const;
-    } catch (error) {
-      opened.dispose();
-      throw error;
+    yield* VsCodeInterop.acquireDisposable(() =>
+      source.onDidOpenNotebookDocument((document) =>
+        Queue.offerUnsafe(queue, { type: "opened", document }),
+      ),
+    );
+    yield* VsCodeInterop.acquireDisposable(() =>
+      source.onDidCloseNotebookDocument((document) =>
+        Queue.offerUnsafe(queue, { type: "closed", document }),
+      ),
+    );
+    for (const document of source.notebookDocuments) {
+      Queue.offerUnsafe(queue, { type: "opened", document });
     }
-  });
-
-  let stopped = false;
-  const stop = Effect.suspend(() => {
-    if (stopped) {
-      return Effect.void;
-    }
-
-    stopped = true;
-    return Effect.sync(() => {
-      opened.dispose();
-      closed.dispose();
-    }).pipe(Effect.andThen(Queue.shutdown(queue)));
-  });
-  yield* Effect.addFinalizer(() => stop);
-
-  Queue.offerAllUnsafe(
-    queue,
-    source.notebookDocuments.map((document) => ({
-      type: "opened" as const,
-      document,
-    })),
+    return Stream.fromQueue(queue).pipe(Stream.ensuring(stop));
+  }).pipe(
+    Scope.provide(scope),
+    Effect.onError(() => stop),
   );
-  return Stream.fromQueue(queue).pipe(Stream.ensuring(stop));
 });
 
 export interface FileSystem {
@@ -162,7 +156,7 @@ export const layer = Layer.effect(
       impl: vscode.NotebookSerializer,
       options?: vscode.NotebookDocumentContentOptions,
     ) {
-      yield* acquireDisposable(() =>
+      yield* VsCodeInterop.acquireDisposable(() =>
         api.registerNotebookSerializer(notebookType, impl, options),
       );
     });
@@ -188,7 +182,9 @@ export const layer = Layer.effect(
       getTextDocuments: Effect.sync(() => api.textDocuments),
       getConfiguration,
       registerNotebookSerializer,
-      subscribeNotebookChanges: subscribeEvent(api.onDidChangeNotebookDocument),
+      subscribeNotebookChanges: VsCodeInterop.subscribeEvent(
+        api.onDidChangeNotebookDocument,
+      ),
       subscribeNotebookLifecycle: makeNotebookLifecycle(api),
       applyEdit,
     });
