@@ -1,4 +1,4 @@
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Option } from "effect";
 
 import * as ExtensionContext from "../../src/platform/ExtensionContext.ts";
 import { Uri } from "./VsCode.ts";
@@ -30,7 +30,8 @@ export const make = () => ({
   globalState: new Memento(),
   workspaceState: new Memento(),
   extensionUri: Uri.parse("file:///test/extension/path", true),
-  globalStorageUri: Uri.parse("file://test/extension/libs", true),
+  development: true,
+  version: Option.none<string>(),
 });
 
 /** A new context for every caller, so state never leaks between tests. */

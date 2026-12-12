@@ -12,7 +12,7 @@ import {
 } from "effect/rpc";
 import type * as vscode from "vscode-notebook-renderer";
 
-import { subscribeEvent } from "../lib/subscribeEvent.ts";
+import * as VsCodeInterop from "../platform/VsCodeInterop.ts";
 import * as Protocol from "./Protocol.ts";
 
 /** The renderer RPC methods available to a webview. */
@@ -50,7 +50,9 @@ export const layer = (
       }
 
       const replies =
-        yield* subscribeEvent<RpcMessage.FromServerEncoded>(listen);
+        yield* VsCodeInterop.subscribeEvent<RpcMessage.FromServerEncoded>(
+          listen,
+        );
       const client = yield* RpcClient.make(Protocol.Rpcs, {
         // A reloaded webview can receive replies addressed to its predecessor.
         generateRequestId: () => RpcMessage.RequestId(crypto.randomUUID()),

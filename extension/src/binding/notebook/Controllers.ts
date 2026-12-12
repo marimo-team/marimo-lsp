@@ -25,8 +25,8 @@ import {
 import type * as vscode from "vscode";
 
 import { LanguageId, NOTEBOOK_TYPE } from "../../constants.ts";
-import { acquireDisposable } from "../../lib/acquireDisposable.ts";
 import * as VsCode from "../../platform/VsCode.ts";
+import * as VsCodeInterop from "../../platform/VsCodeInterop.ts";
 import * as PythonExtension from "../../python/PythonExtension.ts";
 import * as CellOutputs from "./CellOutputs.ts";
 import * as OpenNotebooks from "./OpenNotebooks.ts";
@@ -62,7 +62,7 @@ const registerController = Effect.fnUntraced(function* (env: py.Environment) {
     void,
     never
   >();
-  yield* acquireDisposable(() =>
+  yield* VsCodeInterop.acquireDisposable(() =>
     controller.onDidChangeSelectedNotebooks(({ notebook, selected }) => {
       const key = Equal.byReferenceUnsafe(notebook);
       if (selected) {
