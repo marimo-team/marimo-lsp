@@ -8,9 +8,12 @@ const output = CellExecution.makeOutputs(Fake);
 
 function setup() {
   const slots = [output.text("old"), output.text("another")];
-  const { notebook } = Fake.makeNotebookEditor("/test/outputs.py", {
+  const { notebook } = Fake.makeNotebookEditor("/test/example.jsnb", {
+    notebookType: "example.javascript",
     data: {
-      cells: [{ kind: 2, languageId: "python", value: "1", outputs: slots }],
+      cells: [
+        { kind: 2, languageId: "javascript", value: "1", outputs: slots },
+      ],
     },
   });
   const task = {
@@ -30,13 +33,19 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { task, slots, create, execution } = setup();
-      yield* execution.update({ status: "queued" });
+      yield* execution.update({ id: "a", state: { status: "queued" } });
       expect(task.start).not.toHaveBeenCalled();
-      const running = { status: "running", startedAt: 10 } as const;
-      yield* execution.update(running, slots);
+      const running = {
+        id: "a",
+        state: { status: "running", startedAt: 10 },
+      } as const;
+      yield* execution.update({ ...running, outputs: slots });
       const replacement = output.stdout("new");
       const extra = output.text("tail");
-      yield* execution.update(running, [slots[0], replacement, extra]);
+      yield* execution.update({
+        ...running,
+        outputs: [slots[0], replacement, extra],
+      });
       expect(create).toHaveBeenCalledOnce();
       expect(task.start).toHaveBeenCalledOnce();
       expect(task.start).toHaveBeenCalledWith(10);
@@ -48,9 +57,8 @@ it.effect(
       );
       expect(task.appendOutput).toHaveBeenCalledWith([extra]);
       yield* execution.update({
-        status: "completed",
-        success: true,
-        completedAt: 20,
+        id: "a",
+        state: { status: "completed", success: true, completedAt: 20 },
       });
       yield* execution.end;
       expect(task.end).toHaveBeenCalledOnce();
@@ -65,14 +73,54 @@ it.effect(
       const { task, create, execution } = setup();
       task.replaceOutput.mockRejectedValueOnce(new Error("closed"));
       yield* Effect.flip(
-        execution.update({ status: "completed", success: false }, []),
+        execution.update({
+          id: "a",
+          state: { status: "completed", success: false },
+          outputs: [],
+        }),
       );
       expect(task.end).toHaveBeenCalledWith(false, undefined);
-      expect(execution.active).toBe(false);
-      yield* execution.update({ status: "running" });
+      yield* execution.update({ id: "b", state: { status: "running" } });
       yield* execution.end;
       expect(create).toHaveBeenCalledTimes(2);
       expect(task.start).toHaveBeenCalledTimes(2);
       expect(task.end).toHaveBeenCalledTimes(2);
     }),
+);
+
+it.effect("ends a superseded task before creating its replacement", () =>
+  Effect.gen(function* () {
+    const { task, create, execution } = setup();
+    yield* execution.update({ id: "a", state: { status: "running" } });
+    yield* execution.update({ id: "b", state: { status: "queued" } });
+    expect(task.end).toHaveBeenCalledWith(undefined, undefined);
+    expect(task.end.mock.invocationCallOrder[0]).toBeLessThan(
+      create.mock.invocationCallOrder[1],
+    );
+    yield* execution.update({
+      id: "b",
+      state: { status: "completed", success: true },
+    });
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(task.start).toHaveBeenCalledTimes(2);
+    expect(task.end).toHaveBeenLastCalledWith(true, undefined);
+  }),
+);
+
+it.effect("skips a replayed completion but still renders late output", () =>
+  Effect.gen(function* () {
+    const { task, slots, create, execution } = setup();
+    const completed = {
+      id: "a",
+      state: { status: "completed", success: true },
+    } as const;
+    yield* execution.update({ ...completed, outputs: slots });
+    yield* execution.update(completed);
+    yield* execution.update({ ...completed, outputs: [...slots] });
+    expect(create).toHaveBeenCalledOnce();
+    const late = output.stdout("done");
+    yield* execution.update({ ...completed, outputs: [...slots, late] });
+    expect(task.appendOutput).toHaveBeenCalledWith([late]);
+    expect(task.end).toHaveBeenCalledTimes(2);
+  }),
 );

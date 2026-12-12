@@ -30,7 +30,6 @@ function rendererItem(
 
 interface CellDisplay {
   lastResults?: readonly Notebook.CellResult[];
-  executionId?: string;
   displayedResult?: Notebook.CellResult;
   readonly execution: CellExecution.Execution;
 }
@@ -197,29 +196,15 @@ const updateCell = Effect.fnUntraced(function* (
   }
 
   const active = pending ?? completed;
-  const executionChanged = display.executionId !== active?.execution.value.id;
-  if (executionChanged) {
-    yield* display.execution.end;
-    display.executionId = active?.execution.value.id;
-  }
   if (!active) {
+    yield* display.execution.end;
     return;
   }
 
-  const state = active.execution.value.state;
+  const { id, state } = active.execution.value;
   const visible = state.status === "queued" ? completed : active;
-  const resultChanged = visible && display.displayedResult !== visible;
-  if (
-    !executionChanged &&
-    !resultChanged &&
-    !display.execution.active &&
-    state.status === "completed"
-  ) {
-    return;
-  }
-
   let outputs: readonly vscode.NotebookCellOutput[] | undefined;
-  if (resultChanged) {
+  if (visible && display.displayedResult !== visible) {
     const next = renderOutputs(controller.outputs, visible, cache);
     if (
       next.length ||
@@ -232,7 +217,11 @@ const updateCell = Effect.fnUntraced(function* (
     }
   }
 
-  yield* display.execution.update(executionState(state), outputs);
+  yield* display.execution.update({
+    id,
+    state: executionState(state),
+    outputs,
+  });
   if (outputs) display.displayedResult = visible;
 });
 

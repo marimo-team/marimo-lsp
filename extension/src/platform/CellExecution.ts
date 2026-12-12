@@ -3,7 +3,7 @@
  *
  * @module
  */
-import { Effect } from "effect";
+import { Effect, Equivalence } from "effect";
 import type * as vscode from "vscode";
 
 type Task = Pick<
@@ -26,6 +26,13 @@ export type State =
       readonly completedAt?: number;
     };
 
+interface Update {
+  readonly id: string;
+  readonly state: State;
+  /** Omit to keep the current outputs. An empty array clears them. */
+  readonly outputs?: readonly vscode.NotebookCellOutput[];
+}
+
 /** Creates single-item outputs for independent slots in the notebook editor. */
 export function makeOutputs(
   api: Pick<typeof vscode, "NotebookCellOutput" | "NotebookCellOutputItem">,
@@ -45,19 +52,28 @@ export function makeOutputs(
 
 export type Outputs = ReturnType<typeof makeOutputs>;
 
-/** Creates the VS Code task lazily and starts it only once, even across many output updates. */
+const sameOutputs = Equivalence.Array(
+  Equivalence.strictEqual<vscode.NotebookCellOutput>(),
+);
+
+/** Keeps one VS Code task per cell and replaces it when the run ID changes. */
 export function make(create: () => Task) {
+  let executionId: string | undefined;
   let task: Task | undefined;
   let started = false;
   let rendered: readonly vscode.NotebookCellOutput[] | undefined;
 
-  const end = (success?: boolean, time?: number) =>
-    Effect.sync(() => {
-      const current = task;
-      task = undefined;
-      started = false;
-      current?.end(success, time);
-    });
+  function finish(success?: boolean, time?: number) {
+    const current = task;
+    task = undefined;
+    started = false;
+    current?.end(success, time);
+  }
+
+  const end = Effect.sync(() => {
+    executionId = undefined;
+    finish();
+  });
 
   // Keep stable slots so the webview can preserve their heights.
   const setOutputs = Effect.fnUntraced(function* (
@@ -85,7 +101,15 @@ export function make(create: () => Task) {
   });
 
   const update = Effect.fn("CellExecution.update")(
-    function* (state: State, outputs?: readonly vscode.NotebookCellOutput[]) {
+    function* ({ id, state, outputs }: Update) {
+      if (executionId !== id) {
+        finish();
+        executionId = id;
+      } else if (!task && state.status === "completed") {
+        // Late output needs a new task, but replaying the same result does not.
+        if (!outputs || (rendered && sameOutputs(rendered, outputs))) return;
+      }
+
       const current = (task ??= create());
       if (state.status !== "queued" && !started) {
         current.start(state.startedAt);
@@ -93,19 +117,16 @@ export function make(create: () => Task) {
       }
       if (outputs) yield* setOutputs(current, outputs);
     },
-    (effect, state, _outputs?) =>
+    (effect, { state }) =>
       state.status === "completed"
-        ? Effect.ensuring(effect, end(state.success, state.completedAt))
+        ? Effect.ensuring(
+            effect,
+            Effect.sync(() => finish(state.success, state.completedAt)),
+          )
         : effect,
   );
 
-  return {
-    get active() {
-      return task !== undefined;
-    },
-    update,
-    end: end(),
-  };
+  return { update, end };
 }
 
 export type Execution = ReturnType<typeof make>;
