@@ -1,0 +1,33 @@
+import marimo
+
+app = marimo.App()
+
+
+@app.cell
+def _():
+    import anywidget
+    import traitlets
+
+    class Counter(anywidget.AnyWidget):
+        count = traitlets.Int(0).tag(sync=True)
+        _esm = """
+        function render({ model, el }) {
+          const button = document.createElement("button");
+          const draw = () => { button.textContent = "Python count " + model.get("count"); };
+          button.onclick = () => model.send({ increment: true });
+          model.on("change:count", draw);
+          draw();
+          el.append(button);
+          return () => model.off("change:count", draw);
+        }
+        export default { render };
+        """
+
+    counter = Counter()
+
+    def _increment(widget, content, buffers):
+        widget.count += 1
+
+    counter.on_msg(_increment)
+    counter
+    return (counter,)
