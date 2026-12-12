@@ -10,9 +10,11 @@ def _():
 
     class Counter(anywidget.AnyWidget):
         count = traitlets.Int(0).tag(sync=True)
+        _css = ".counter-button { border-radius: 13px; }"
         _esm = """
         function render({ model, el }) {
           const button = document.createElement("button");
+          button.className = "counter-button";
           const draw = () => { button.textContent = "Python count " + model.get("count"); };
           button.onclick = () => model.send({ increment: true });
           model.on("change:count", draw);

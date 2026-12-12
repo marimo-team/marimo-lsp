@@ -219,6 +219,13 @@ suite("host notebook controller", () => {
         }
 
         for (const button of await buttons()) {
+          // Verify that the widget's stylesheet reached this view's shadow root.
+          assert.equal(
+            await button.evaluate(
+              (element) => getComputedStyle(element).borderRadius,
+            ),
+            "13px",
+          );
           await button.dblclick();
         }
         await waitUntil(async () => (await buttons(8)).length === 2);

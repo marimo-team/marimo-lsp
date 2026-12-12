@@ -85,26 +85,51 @@ export const connectWidgets = Effect.fn("MarimoFrontend.connectWidgets")(
   },
 );
 
-/** Converts a model event into the message marimo's widget registry expects. */
-function modelMessage(event: Extract<WidgetEvent, { modelId: string }>) {
+/** Sends kernel model changes through marimo's registry in delivery order. */
+async function applyModelEvent(
+  event: Extract<WidgetEvent, { modelId: string }>,
+) {
+  const send = (message: object): Promise<void> =>
+    untyped.handleWidgetMessage(untyped.WIDGET_REGISTRY, {
+      op: "model-lifecycle",
+      model_id: event.modelId,
+      message,
+    });
+
   if (event._tag === "ModelClosed") {
-    return { method: "close" };
+    return send({ method: "close" });
   }
   if (event._tag === "ModelMessage") {
-    return {
+    return send({
       method: "custom",
       content: event.content,
       buffers: event.buffers,
-    };
+    });
   }
 
-  return {
+  const message = {
     method: event._tag === "ModelOpened" ? "open" : "update",
     state: event.state,
     buffer_paths: event.bufferPaths,
     buffers: event.buffers,
     esm_spec: event.module,
   };
+
+  // VS Code can mount a view before its model arrives. In marimo 0.26.1
+  // that view starts with an empty stylesheet and only refreshes it on
+  // change:_css. Send the initial CSS as a kernel update to trigger it.
+  if (event._tag === "ModelOpened" && typeof event.state._css === "string") {
+    const { _css, ...state } = event.state;
+    await send({ ...message, state });
+    return send({
+      method: "update",
+      state: { _css },
+      buffers: [],
+      buffer_paths: [],
+    });
+  }
+
+  return send(message);
 }
 
 async function applyWidgetEvent(event: WidgetEvent): Promise<void> {
@@ -140,14 +165,8 @@ async function applyWidgetEvent(event: WidgetEvent): Promise<void> {
     case "ModelOpened":
     case "ModelUpdated":
     case "ModelClosed":
-    case "ModelMessage": {
-      await untyped.handleWidgetMessage(untyped.WIDGET_REGISTRY, {
-        op: "model-lifecycle",
-        model_id: event.modelId,
-        message: modelMessage(event),
-      });
-      return;
-    }
+    case "ModelMessage":
+      return applyModelEvent(event);
 
     case "FunctionResult": {
       // The kernel echoes the request ID that marimo's frontend generated.
