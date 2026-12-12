@@ -13,9 +13,15 @@ import {
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
-import * as CellExecution from "./CellExecution.ts";
-import * as CellOutput from "./CellOutput.ts";
+import * as CellExecution from "./Notebooks/CellExecution.ts";
+import * as CellOutput from "./Notebooks/CellOutput.ts";
 import * as VsCodeInterop from "./VsCodeInterop.ts";
+
+export type {
+  Interface as CellExecution,
+  State as CellExecutionState,
+} from "./Notebooks/CellExecution.ts";
+export type { Interface as CellOutput } from "./Notebooks/CellOutput.ts";
 
 /**
  * Reports a failed send to a notebook renderer.

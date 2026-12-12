@@ -14,10 +14,10 @@ import {
 import type * as vscode from "vscode";
 
 import { commandId } from "../../src/commands.ts";
-import * as CellOutput from "../../src/platform/CellOutput.ts";
 import * as Commands from "../../src/platform/Commands.ts";
 import * as Env from "../../src/platform/Env.ts";
 import * as Notebooks from "../../src/platform/Notebooks.ts";
+import * as CellOutput from "../../src/platform/Notebooks/CellOutput.ts";
 import * as VsCode from "../../src/platform/VsCode.ts";
 import * as VsCodeInterop from "../../src/platform/VsCodeInterop.ts";
 import * as Window from "../../src/platform/Window.ts";
