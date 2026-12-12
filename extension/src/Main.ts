@@ -55,7 +55,7 @@ export const layer = Layer.mergeAll(
   commands,
   Serializer.layer,
   Controllers.layer,
-  Renderer.layer,
+  Renderer.layer.pipe(Layer.provide(FetchHttpClient.layer)),
 ).pipe(
   Layer.provide(services),
   Layer.provide(Layer.succeed(References.MinimumLogLevel, "All")),

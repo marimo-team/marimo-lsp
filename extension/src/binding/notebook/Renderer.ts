@@ -26,6 +26,7 @@ import type * as Notebooks from "../../platform/Notebooks.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 import * as RendererProtocol from "../../renderer/Protocol.ts";
 import * as OpenNotebooks from "./OpenNotebooks.ts";
+import * as RendererImages from "./RendererImages.ts";
 
 // VS Code accepts arbitrary messages. Check the RPC envelope here and let
 // the server validate each method's payload.
@@ -56,6 +57,7 @@ const connect = Effect.fn("Renderer.connect")(function* (
   const code = yield* VsCode.Service;
   const notebooks = yield* OpenNotebooks.Service;
   const widgets = yield* notebooks.widgets(editor);
+  const images = yield* RendererImages.make(editor.notebook);
   const handlers = yield* RendererProtocol.RPCs.toHandlers({
     NavigateToCell: Effect.fn("Renderer.navigateToCell")(function* ({
       cellId,
@@ -71,6 +73,8 @@ const connect = Effect.fn("Renderer.connect")(function* (
         code.NotebookEditorRevealType.InCenter,
       );
     }),
+    SaveImage: images.saveImage,
+    GetImageData: images.getImageData,
     // A retained webview gets a fresh snapshot whenever it becomes visible again.
     WatchWidgets: () =>
       code.window.visibleNotebookEditorsChanges.pipe(

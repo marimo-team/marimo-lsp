@@ -175,11 +175,35 @@ export const NavigateToCell = Rpc.make("NavigateToCell", {
   error: RequestError,
 });
 
-/** Groups the widget and navigation operations served by the extension. */
+/**
+ * Prompts the user to save an embedded image or an HTTPS image to a file.
+ *
+ * Canceling the dialog succeeds without reading the image or writing a file.
+ */
+export const SaveImage = Rpc.make("SaveImage", {
+  payload: { src: Schema.NonEmptyString },
+  error: RequestError,
+});
+
+/**
+ * Returns a base64 data URI when the renderer cannot read an image locally.
+ *
+ * For HTTPS images the extension asks the user before fetching the image.
+ * Declining access fails the request with {@link RequestError}.
+ */
+export const GetImageData = Rpc.make("GetImageData", {
+  payload: { src: Schema.NonEmptyString },
+  success: Schema.String,
+  error: RequestError,
+});
+
+/** Groups the widget, navigation, and image operations served by the extension. */
 export const RPCs = RpcGroup.make(
   WatchWidgets,
   SetUIElementValues,
   SendModelValue,
   InvokeFunction,
   NavigateToCell,
+  SaveImage,
+  GetImageData,
 );
