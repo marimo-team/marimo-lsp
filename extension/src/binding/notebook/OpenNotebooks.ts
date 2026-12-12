@@ -80,42 +80,16 @@ export const layer = Layer.effect(
       document.isClosed
         ? Effect.interrupt
         : ScopedCache.get(sessions, Equal.byReferenceUnsafe(document));
-    const edits = yield* code.workspace.subscribeNotebookChanges;
-    yield* edits.pipe(
-      Stream.filter(
-        (event) =>
-          event.notebook.notebookType === NOTEBOOK_TYPE &&
-          !event.notebook.isClosed &&
-          (event.contentChanges.length > 0 ||
-            event.metadata !== undefined ||
-            event.cellChanges.some(
-              (change) =>
-                change.document !== undefined || change.metadata !== undefined,
-            )),
-      ),
-      Stream.runForEach(
-        Effect.fnUntraced(function* (event) {
-          const notebook = yield* getSession(event.notebook);
-          yield* notebook.refreshFromEditor;
-        }),
-      ),
-      Effect.forkScoped,
-    );
-    const lifecycle = yield* code.workspace.subscribeNotebookLifecycle;
-    yield* lifecycle.pipe(
-      Stream.filter(({ document }) => document.notebookType === NOTEBOOK_TYPE),
-      Stream.runForEach(({ type, document }) =>
-        type === "closed"
-          ? ScopedCache.invalidate(sessions, Equal.byReferenceUnsafe(document))
-          : document.isClosed
-            ? Effect.void
-            : Effect.asVoid(getSession(document)),
-      ),
-      Effect.forkScoped,
-    );
-
-    for (const document of yield* list)
-      if (!document.isClosed) yield* getSession(document);
+    yield* code.workspace.watchNotebooks(NOTEBOOK_TYPE, {
+      opened: (document) => Effect.asVoid(getSession(document)),
+      changed: (document) =>
+        Effect.flatMap(
+          getSession(document),
+          (session) => session.refreshFromEditor,
+        ),
+      closed: (document) =>
+        ScopedCache.invalidate(sessions, Equal.byReferenceUnsafe(document)),
+    });
 
     const run = Effect.fn("OpenNotebooks.run")(function* (
       cells: readonly vscode.NotebookCell[],

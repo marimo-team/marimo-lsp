@@ -1,5 +1,5 @@
 import * as Vitest from "@effect/vitest";
-import { Effect, Fiber, Option, Stream } from "effect";
+import { Effect, Option, Stream } from "effect";
 
 import { commandId, defineCommand } from "../../src/commands.ts";
 import { MarimoCommands } from "../../src/commands/MarimoCommands.ts";
@@ -52,14 +52,18 @@ Vitest.describe("VsCodeTest", () => {
               (_resource?) => Effect.void,
             ),
           );
-          yield* code.notebooks.createNotebookController(
-            "controller",
-            "test",
-            "Test",
-          );
+          yield* code.notebooks.registerController({
+            id: "controller",
+            notebookType: "test",
+            label: "Test",
+            description: "",
+            supportedLanguages: [],
+            execute: () => Effect.void,
+            interrupt: () => Effect.void,
+          });
           yield* code.workspace.registerNotebookSerializer("test", {
-            deserializeNotebook: () => new code.NotebookData([]),
-            serializeNotebook: () => new Uint8Array(),
+            deserialize: () => Effect.succeed(new code.NotebookData([])),
+            serialize: () => Effect.succeed(new Uint8Array()),
           });
           const snapshot = yield* test.snapshot;
           Vitest.expect(snapshot.commands).toEqual([
@@ -153,58 +157,6 @@ Vitest.describe("VsCodeTest", () => {
   );
 
   it.effect(
-    "keeps notebook lifecycle events and the document snapshot consistent",
-    Effect.fn(function* () {
-      const editor = VsCodeTest.makeNotebookEditor("/test/foo_mo.py");
-      const vscode = yield* VsCodeTest.Service;
-      const code = yield* VsCode.Service;
-
-      // Open before subscribing: the document must still appear in the
-      // lifecycle snapshot instead of being lost between independent stores.
-      yield* vscode.openNotebook(editor.notebook);
-      const lifecycle = yield* code.workspace.subscribeNotebookLifecycle;
-      const opened = yield* Stream.runHead(lifecycle);
-      Vitest.expect(Option.map(opened, (event) => event.type)).toEqual(
-        Option.some("opened"),
-      );
-      Vitest.expect(yield* code.workspace.getNotebookDocuments).toContain(
-        editor.notebook,
-      );
-
-      const closeLifecycle = yield* code.workspace.subscribeNotebookLifecycle;
-      const closedFiber = yield* closeLifecycle.pipe(
-        Stream.filter((event) => event.type === "closed"),
-        Stream.runHead,
-        Effect.forkChild,
-      );
-      yield* vscode.closeNotebook(editor.notebook);
-      const closed = yield* Fiber.join(closedFiber);
-      Vitest.expect(Option.map(closed, (event) => event.document)).toEqual(
-        Option.some(editor.notebook),
-      );
-      Vitest.expect(yield* code.workspace.getNotebookDocuments).not.toContain(
-        editor.notebook,
-      );
-    }),
-  );
-
-  it.effect(
-    "supports setting notebook editor",
-    Effect.fn(function* () {
-      const editor = VsCodeTest.makeNotebookEditor("/test/foo_mo.py");
-      const vscode = yield* VsCodeTest.Service;
-      const code = yield* VsCode.Service;
-
-      yield* vscode.openNotebook(editor.notebook);
-      yield* vscode.setActiveNotebookEditor(Option.some(editor));
-      const activeEditor = yield* code.window.getActiveNotebookEditor;
-
-      Vitest.assert(activeEditor._tag === "Some");
-      Vitest.expect(editor).toBe(activeEditor.value);
-    }),
-  );
-
-  it.effect(
     "keeps active and visible notebook state consistent across repeated activation and close",
     Effect.fn(function* () {
       const editor = VsCodeTest.makeNotebookEditor("/test/active.py");
@@ -212,20 +164,20 @@ Vitest.describe("VsCodeTest", () => {
       const code = yield* VsCode.Service;
       yield* test.openNotebook(editor.notebook);
       yield* test.setActiveNotebookEditor(Option.some(editor));
+      Vitest.expect(
+        Option.getOrThrow(yield* code.window.getActiveNotebookEditor),
+      ).toBe(editor);
       yield* test.setActiveNotebookEditor(Option.some(editor));
       Vitest.expect(yield* code.window.getVisibleNotebookEditors).toEqual([
         editor,
       ]);
 
-      const lifecycle = yield* code.workspace.subscribeNotebookLifecycle;
-      const closed = yield* lifecycle.pipe(
-        Stream.filter((event) => event.type === "closed"),
-        Stream.mapEffect(() => test.snapshot),
-        Stream.runHead,
-        Effect.forkChild,
-      );
+      const closes = yield* code.workspace.subscribeNotebookCloses;
       yield* test.closeNotebook(editor.notebook);
-      const snapshot = Option.getOrThrow(yield* Fiber.join(closed));
+      Vitest.expect(yield* Stream.runHead(closes)).toEqual(
+        Option.some(editor.notebook),
+      );
+      const snapshot = yield* test.snapshot;
       Vitest.expect(snapshot.activeNotebookUri).toEqual(Option.none());
       Vitest.expect(snapshot.visibleNotebookUris).toEqual([]);
       Vitest.expect(snapshot.openNotebookUris).toEqual([]);

@@ -7,7 +7,7 @@ import {
   Context,
   Data,
   Effect,
-  Exit,
+  FiberSet,
   Layer,
   Queue,
   Scope,
@@ -16,7 +16,7 @@ import {
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
-import * as VsCodeInterop from "./VsCodeInterop.ts";
+import * as Scoped from "./VsCode/Scoped.ts";
 
 export class FileSystemError extends Data.TaggedError(
   "Workspace.FileSystemError",
@@ -30,54 +30,151 @@ export class EditError extends Data.TaggedError("Workspace.EditError")<{
   readonly cause: unknown;
 }> {}
 
-export interface NotebookLifecycleEvent {
-  readonly type: "opened" | "closed";
-  readonly document: vscode.NotebookDocument;
+interface NotebookHandlers {
+  readonly opened: (document: vscode.NotebookDocument) => Effect.Effect<void>;
+  readonly changed: (document: vscode.NotebookDocument) => Effect.Effect<void>;
+  readonly closed: (document: vscode.NotebookDocument) => Effect.Effect<void>;
 }
 
-type NotebookLifecycleSource = Pick<
+type NotebookSource = Pick<
   typeof vscode.workspace,
   | "notebookDocuments"
   | "onDidOpenNotebookDocument"
+  | "onDidChangeNotebookDocument"
   | "onDidCloseNotebookDocument"
 >;
 
-/**
- * Reports documents that are already open and subsequent open and close events.
- *
- * The listeners are installed before the snapshot is taken. A document opened
- * during setup can appear twice, so handle repeated opens for the same document.
- */
-export const makeNotebookLifecycle = Effect.fn(
-  "Workspace.makeNotebookLifecycle",
-)(function* (source: NotebookLifecycleSource) {
-  // The stream can finish before the registration scope closes.
-  const scope = yield* Scope.fork(yield* Effect.scope);
-  const stop = Scope.close(scope, Exit.void);
-  return yield* Effect.gen(function* () {
-    const queue = yield* Effect.acquireRelease(
-      Queue.unbounded<NotebookLifecycleEvent>(),
+/** Installs listeners before opening the initial documents, then drains events in VS Code order. */
+export const makeWatchNotebooks = (source: NotebookSource) =>
+  Effect.fn("Workspace.watchNotebooks")(function* (
+    notebookType: string,
+    handlers: NotebookHandlers,
+  ) {
+    const events = yield* Effect.acquireRelease(
+      Queue.unbounded<{
+        type: keyof NotebookHandlers;
+        document: vscode.NotebookDocument;
+      }>(),
       Queue.shutdown,
     );
-    yield* VsCodeInterop.acquireDisposable(() =>
-      source.onDidOpenNotebookDocument((document) =>
-        Queue.offerUnsafe(queue, { type: "opened", document }),
-      ),
+    const enqueue = (
+      type: keyof NotebookHandlers,
+      document: vscode.NotebookDocument,
+    ) => {
+      if (document.notebookType === notebookType) {
+        Queue.offerUnsafe(events, { type, document });
+      }
+    };
+    yield* Scoped.acquireDisposable(() =>
+      source.onDidOpenNotebookDocument((doc) => enqueue("opened", doc)),
     );
-    yield* VsCodeInterop.acquireDisposable(() =>
-      source.onDidCloseNotebookDocument((document) =>
-        Queue.offerUnsafe(queue, { type: "closed", document }),
-      ),
+    yield* Scoped.acquireDisposable(() =>
+      source.onDidCloseNotebookDocument((doc) => enqueue("closed", doc)),
     );
+    yield* Scoped.acquireDisposable(() =>
+      source.onDidChangeNotebookDocument((event) => {
+        // Rendering outputs and execution summaries must not trigger a refresh.
+        if (
+          event.contentChanges.length ||
+          event.metadata !== undefined ||
+          event.cellChanges.some(
+            (change) =>
+              change.document !== undefined || change.metadata !== undefined,
+          )
+        ) {
+          enqueue("changed", event.notebook);
+        }
+      }),
+    );
+
+    // A document can appear in both the snapshot and the open queue.
+    const opened = new WeakSet<vscode.NotebookDocument>();
+    const open = (document: vscode.NotebookDocument) => {
+      if (document.isClosed || opened.has(document)) {
+        return Effect.void;
+      }
+      opened.add(document);
+      return handlers.opened(document);
+    };
     for (const document of source.notebookDocuments) {
-      Queue.offerUnsafe(queue, { type: "opened", document });
+      if (document.notebookType === notebookType) {
+        yield* open(document);
+      }
     }
-    return Stream.fromQueue(queue).pipe(Stream.ensuring(stop));
-  }).pipe(
-    Scope.provide(scope),
-    Effect.onError(() => stop),
-  );
+    yield* Stream.fromQueue(events).pipe(
+      Stream.runForEach(({ type, document }) => {
+        if (type === "opened") {
+          return open(document);
+        }
+        if (type === "closed") {
+          return handlers.closed(document);
+        }
+        return document.isClosed ? Effect.void : handlers.changed(document);
+      }),
+      Effect.forkScoped,
+    );
+  });
+
+/** Reads and writes notebook contents for a registered notebook type. */
+export interface NotebookSerializer {
+  readonly deserialize: (
+    content: Uint8Array,
+  ) => Effect.Effect<vscode.NotebookData, Error>;
+  readonly serialize: (
+    data: vscode.NotebookData,
+  ) => Effect.Effect<Uint8Array, Error>;
+}
+
+/** Cancels each request with VS Code and all outstanding requests on disposal. */
+export const makeNotebookSerializer = Effect.fnUntraced(function* (
+  impl: NotebookSerializer,
+) {
+  const run = yield* FiberSet.makeRuntimePromise();
+  const invoke = async <A>(
+    token: vscode.CancellationToken,
+    task: () => Effect.Effect<A, Error>,
+  ) => {
+    if (token.isCancellationRequested) {
+      return run(Effect.interrupt);
+    }
+    const controller = new AbortController();
+    const listener = token.onCancellationRequested(() => controller.abort());
+    try {
+      return await run(Effect.suspend(task), { signal: controller.signal });
+    } finally {
+      listener.dispose();
+    }
+  };
+  const serializer: vscode.NotebookSerializer = {
+    deserializeNotebook: (content, token) =>
+      invoke(token, () => impl.deserialize(content)),
+    serializeNotebook: (data, token) =>
+      invoke(token, () => impl.serialize(data)),
+  };
+  return serializer;
 });
+
+/** Describes a code cell before VS Code assigns its document and index. */
+export interface CodeCell {
+  readonly value: string;
+  readonly languageId: string;
+  readonly metadata: Readonly<Record<string, unknown>>;
+}
+
+function createCell({ value, languageId, metadata }: CodeCell) {
+  const data = new vscode.NotebookCellData(
+    vscode.NotebookCellKind.Code,
+    value,
+    languageId,
+  );
+  data.metadata = metadata;
+  return data;
+}
+
+interface Insertion {
+  readonly index: number;
+  readonly cells: readonly CodeCell[];
+}
 
 export interface FileSystem {
   readonly writeFile: (
@@ -98,28 +195,23 @@ export interface Interface {
   ) => Effect.Effect<vscode.WorkspaceConfiguration>;
   readonly registerNotebookSerializer: (
     notebookType: string,
-    impl: vscode.NotebookSerializer,
+    impl: NotebookSerializer,
     options?: vscode.NotebookDocumentContentOptions,
   ) => Effect.Effect<void, never, Scope.Scope>;
-  /**
-   * Subscribes to notebook changes and buffers events until the stream is read.
-   *
-   * The listener is active when this effect returns. Closing the caller's
-   * scope removes the listener and shuts down its queue.
-   */
-  readonly subscribeNotebookChanges: Effect.Effect<
-    Stream.Stream<vscode.NotebookDocumentChangeEvent>,
-    never,
-    Scope.Scope
-  >;
-  readonly subscribeNotebookLifecycle: Effect.Effect<
-    Stream.Stream<NotebookLifecycleEvent>,
+  /** Opens existing notebooks before returning and watches content changes until disposal. */
+  readonly watchNotebooks: (
+    notebookType: string,
+    handlers: NotebookHandlers,
+  ) => Effect.Effect<void, never, Scope.Scope>;
+  readonly subscribeNotebookCloses: Effect.Effect<
+    Stream.Stream<vscode.NotebookDocument>,
     never,
     Scope.Scope
   >;
   /** Returns `false` if VS Code declines the edit. An exception fails the effect with `EditError`. */
-  readonly applyEdit: (
-    edit: vscode.WorkspaceEdit,
+  readonly insertNotebookCells: (
+    document: vscode.NotebookDocument,
+    insertions: readonly Insertion[],
   ) => Effect.Effect<boolean, EditError>;
 }
 
@@ -153,26 +245,39 @@ export const layer = Layer.effect(
       "Workspace.registerNotebookSerializer",
     )(function* (
       notebookType: string,
-      impl: vscode.NotebookSerializer,
+      impl: NotebookSerializer,
       options?: vscode.NotebookDocumentContentOptions,
     ) {
-      yield* VsCodeInterop.acquireDisposable(() =>
-        api.registerNotebookSerializer(notebookType, impl, options),
+      const serializer = yield* makeNotebookSerializer(impl);
+      yield* Scoped.acquireDisposable(() =>
+        api.registerNotebookSerializer(notebookType, serializer, options),
       );
     });
 
-    const applyEdit = Effect.fn("Workspace.applyEdit")(function* (
-      edit: vscode.WorkspaceEdit,
-    ) {
-      return yield* Effect.tryPromise({
-        try: () => api.applyEdit(edit),
-        catch: (cause) =>
-          new EditError({
-            message: cause instanceof Error ? cause.message : String(cause),
-            cause,
-          }),
-      });
-    });
+    const insertNotebookCells = Effect.fn("Workspace.insertNotebookCells")(
+      function* (
+        document: vscode.NotebookDocument,
+        insertions: readonly Insertion[],
+      ) {
+        return yield* Effect.tryPromise({
+          try: () => {
+            const edit = new vscode.WorkspaceEdit();
+            edit.set(
+              document.uri,
+              insertions.map(({ index, cells }) =>
+                vscode.NotebookEdit.insertCells(index, cells.map(createCell)),
+              ),
+            );
+            return api.applyEdit(edit);
+          },
+          catch: (cause) =>
+            new EditError({
+              message: cause instanceof Error ? cause.message : String(cause),
+              cause,
+            }),
+        });
+      },
+    );
 
     return Service.of({
       fs: {
@@ -182,11 +287,11 @@ export const layer = Layer.effect(
       getTextDocuments: Effect.sync(() => api.textDocuments),
       getConfiguration,
       registerNotebookSerializer,
-      subscribeNotebookChanges: VsCodeInterop.subscribeEvent(
-        api.onDidChangeNotebookDocument,
+      watchNotebooks: makeWatchNotebooks(api),
+      subscribeNotebookCloses: Scoped.subscribeEvent(
+        api.onDidCloseNotebookDocument,
       ),
-      subscribeNotebookLifecycle: makeNotebookLifecycle(api),
-      applyEdit,
+      insertNotebookCells,
     });
   }),
 );

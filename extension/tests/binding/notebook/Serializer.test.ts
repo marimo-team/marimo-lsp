@@ -65,7 +65,9 @@ it.effect(
       new api.NotebookCellData(api.NotebookCellKind.Code, "x", "python"),
     ]);
     data.cells[1].outputs = [
-      new api.NotebookCellOutput([api.NotebookCellOutputItem.text("1")]),
+      new VsCodeTest.NotebookCellOutput([
+        VsCodeTest.NotebookCellOutputItem.text("1"),
+      ]),
     ];
     const saved = yield* Effect.promise(async () => {
       const result = await registered.serializer.serializeNotebook(data, {
