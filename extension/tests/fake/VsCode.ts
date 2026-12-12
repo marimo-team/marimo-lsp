@@ -17,24 +17,49 @@ import { commandId } from "../../src/commands.ts";
 import * as Commands from "../../src/platform/Commands.ts";
 import * as Env from "../../src/platform/Env.ts";
 import * as Notebooks from "../../src/platform/Notebooks.ts";
+import * as CellOutput from "../../src/platform/Notebooks/CellOutput.ts";
 import * as VsCode from "../../src/platform/VsCode.ts";
-import * as VsCodeInterop from "../../src/platform/VsCodeInterop.ts";
+import * as Scoped from "../../src/platform/VsCode/Scoped.ts";
 import * as Window from "../../src/platform/Window.ts";
 import * as Workspace from "../../src/platform/Workspace.ts";
+import { EventEmitter } from "./VsCode/EventEmitter.ts";
 import {
+  NotebookDocument,
   NotebookCellData,
   NotebookData,
   NotebookCellOutput,
   NotebookCellOutputItem,
   NotebookRange,
-  NotebookEdit,
-  Uri,
-  WorkspaceEdit,
-  EventEmitter,
   closeNotebookDocument,
-} from "./VsCodeValues.ts";
+} from "./VsCode/Notebooks.ts";
+import { Uri } from "./VsCode/Uri.ts";
 
-export * from "./VsCodeValues.ts";
+export { EventEmitter, Uri };
+export * from "./VsCode/Notebooks.ts";
+export {
+  TextDocument,
+  TextEditor,
+  createTestTextDocument,
+  createTestTextEditor,
+} from "./VsCode/Text.ts";
+
+/** Applies the same insertion groups that the binding sends to VS Code. */
+export const insertNotebookCells: Workspace.Interface["insertNotebookCells"] = (
+  document,
+  insertions,
+) =>
+  Effect.sync(() => {
+    if (!(document instanceof NotebookDocument)) {
+      throw new Error("Expected a test notebook");
+    }
+    for (const { index, cells } of insertions) {
+      document.insertCells(
+        index,
+        cells.map((cell) => ({ kind: 2, ...cell })),
+      );
+    }
+    return true;
+  });
 
 export interface Options {
   readonly initialDocuments?: Array<vscode.NotebookDocument>;
@@ -65,10 +90,8 @@ export interface CommandExecution {
   readonly args: ReadonlyArray<unknown>;
 }
 
-export interface AffinityUpdate {
-  readonly controllerId: string;
-  readonly notebookUri: string;
-  readonly affinity: vscode.NotebookControllerAffinity;
+interface Controller extends vscode.NotebookController {
+  select(notebook: vscode.NotebookDocument, selected: boolean): void;
 }
 
 export interface RegisteredSerializer {
@@ -82,8 +105,6 @@ export interface Snapshot {
   readonly serializers: ReadonlyArray<string>;
   readonly controllers: ReadonlyArray<string>;
   readonly executions: ReadonlyArray<CommandExecution>;
-  readonly affinityUpdates: ReadonlyArray<AffinityUpdate>;
-  readonly workspaceEdits: ReadonlyArray<vscode.WorkspaceEdit>;
   readonly openNotebookUris: ReadonlyArray<string>;
   readonly activeNotebookUri: Option.Option<string>;
   readonly visibleNotebookUris: ReadonlyArray<string>;
@@ -96,11 +117,7 @@ export interface Snapshot {
 
 export interface Interface {
   readonly snapshot: Effect.Effect<Snapshot>;
-  readonly controllers: Effect.Effect<ReadonlyArray<vscode.NotebookController>>;
-  readonly controllerChanges: Stream.Stream<
-    ReadonlyArray<vscode.NotebookController>
-  >;
-  readonly affinityChanges: Stream.Stream<ReadonlyArray<AffinityUpdate>>;
+  readonly controllers: Effect.Effect<ReadonlyArray<Controller>>;
   readonly serializers: Effect.Effect<ReadonlyArray<RegisteredSerializer>>;
   readonly openNotebook: (
     document: vscode.NotebookDocument,
@@ -110,7 +127,7 @@ export interface Interface {
   ) => Effect.Effect<void>;
   readonly notebookChange: (
     event: vscode.NotebookDocumentChangeEvent,
-  ) => Effect.Effect<boolean>;
+  ) => Effect.Effect<void>;
   readonly setActiveNotebookEditor: (
     editor: Option.Option<vscode.NotebookEditor>,
   ) => Effect.Effect<void>;
@@ -124,11 +141,6 @@ export interface Interface {
     predicate: (executions: ReadonlyArray<CommandExecution>) => boolean,
   ) => Effect.Effect<void>;
   readonly awaitInformationMessages: (count: number) => Effect.Effect<void>;
-  readonly selectNotebookController: (
-    controllerId: string,
-    notebook: vscode.NotebookDocument,
-    selected: boolean,
-  ) => Effect.Effect<void>;
   /** Simulates the webview side of VS Code's renderer channel. */
   readonly rendererMessaging: {
     /** Delivers a message to the extension on behalf of the given editor. */
@@ -174,41 +186,18 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     visible: initialVisible,
   });
 
-  const documentChanges =
-    yield* PubSub.unbounded<vscode.NotebookDocumentChangeEvent>();
-
-  const documentLifecycle =
-    yield* PubSub.unbounded<Workspace.NotebookLifecycleEvent>();
+  const opens = new EventEmitter<vscode.NotebookDocument>();
+  const changes = new EventEmitter<vscode.NotebookDocumentChangeEvent>();
+  const closes = new EventEmitter<vscode.NotebookDocument>();
 
   const commands = yield* Ref.make(HashSet.empty<string>());
-  const controllers = yield* SubscriptionRef.make(
-    HashSet.empty<vscode.NotebookController>(),
-  );
-  const controllerSelectionEmitters = new Map<
-    string,
-    EventEmitter<{
-      notebook: vscode.NotebookDocument;
-      selected: boolean;
-    }>
-  >();
+  const controllers = new Set<Controller>();
   const rendererMessages = new EventEmitter<Notebooks.RendererMessage>();
   const rendererReplies = yield* Queue.unbounded<Notebooks.RendererMessage>();
-  const serializers = yield* Ref.make(
-    HashSet.empty<{
-      notebookType: string;
-      serializer: vscode.NotebookSerializer;
-      options: vscode.NotebookDocumentContentOptions | undefined;
-    }>(),
-  );
+  const serializers = yield* Ref.make(HashSet.empty<RegisteredSerializer>());
   const executions = yield* Ref.make<ReadonlyArray<CommandExecution>>([]);
   const executionRevision = yield* SubscriptionRef.make(0);
 
-  const affinityUpdates = yield* SubscriptionRef.make<
-    ReadonlyArray<AffinityUpdate>
-  >([]);
-  const workspaceEdits = yield* Ref.make<ReadonlyArray<vscode.WorkspaceEdit>>(
-    [],
-  );
   const informationMessages = yield* Ref.make<ReadonlyArray<string>>([]);
   const informationMessageRevision = yield* SubscriptionRef.make(0);
   const warningMessages = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -238,7 +227,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       ),
     );
   const files = new Map<string, Uint8Array | Error>(options.fileSystem);
-  const context = yield* Effect.context();
 
   const commandResultsPubSub =
     yield* PubSub.unbounded<Result.Result<string, string>>();
@@ -290,7 +278,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
             ),
           )),
       createLogOutputChannel(name) {
-        return VsCodeInterop.acquireDisposable(() => {
+        return Scoped.acquireDisposable(() => {
           const emitter = new EventEmitter<vscode.LogLevel>();
           return {
             name,
@@ -392,8 +380,8 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           Effect.gen(function* () {
             const serializer = {
               notebookType,
-              serializer: impl,
-              options: options ?? undefined,
+              serializer: yield* Workspace.makeNotebookSerializer(impl),
+              options,
             };
             yield* Ref.update(serializers, HashSet.add(serializer));
             return serializer;
@@ -401,31 +389,18 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           (serializer) => Ref.update(serializers, HashSet.remove(serializer)),
         );
       },
-      subscribeNotebookChanges: Effect.map(
-        PubSub.subscribe(documentChanges),
-        Stream.fromSubscription,
-      ),
-      // Mirrors the real implementation's guarantee: the subscription is
-      // live and the snapshot captured before the effect completes, so an
-      // open or close published afterwards cannot be lost.
-      subscribeNotebookLifecycle: Effect.gen(function* () {
-        const subscription = yield* PubSub.subscribe(documentLifecycle);
-        const { documents } = yield* SubscriptionRef.get(notebooks);
-        return Stream.concat(
-          Stream.fromIterable(
-            Array.from(documents, (document) => ({
-              type: "opened" as const,
-              document,
-            })),
-          ),
-          Stream.fromSubscription(subscription),
-        );
+      watchNotebooks: Workspace.makeWatchNotebooks({
+        get notebookDocuments() {
+          return SubscriptionRef.getUnsafe(notebooks).documents;
+        },
+        onDidOpenNotebookDocument: opens.event,
+        onDidChangeNotebookDocument: changes.event,
+        onDidCloseNotebookDocument: closes.event,
       }),
-      applyEdit(edit) {
-        return Ref.update(workspaceEdits, (current) => [...current, edit]).pipe(
-          Effect.as(true),
-        );
-      },
+      subscribeNotebookCloses: Scoped.subscribeEvent<vscode.NotebookDocument>(
+        closes.event,
+      ),
+      insertNotebookCells,
       ...behavior.workspace,
     },
     env: {
@@ -437,7 +412,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           ...data,
           ...loggerOptions?.additionalCommonProperties,
         });
-        return VsCodeInterop.acquireDisposable(() => ({
+        return Scoped.acquireDisposable(() => ({
           isUsageEnabled: true,
           isErrorsEnabled: true,
           onDidChangeEnableStates: () => ({ dispose() {} }),
@@ -457,71 +432,53 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       ...behavior.env,
     },
     notebooks: {
-      createNotebookController(id, notebookType, label) {
-        return Effect.acquireRelease(
-          Effect.gen(function* () {
-            const emitter = new EventEmitter();
-            const controller: vscode.NotebookController = {
-              id,
-              notebookType,
-              label,
-              onDidChangeSelectedNotebooks: emitter.event,
-              dispose: () => emitter.dispose(),
-              createNotebookCellExecution() {
-                return {
-                  start() {},
-                  end() {},
-                  async appendOutput() {},
-                  async clearOutput() {},
-                  async appendOutputItems() {},
-                  executionOrder: undefined,
-                  token: {
-                    isCancellationRequested: false,
-                    onCancellationRequested() {
-                      return { dispose: () => {} };
-                    },
+      registerController: Notebooks.makeRegisterController(
+        CellOutput.make({
+          NotebookCellOutput,
+          NotebookCellOutputItem,
+        }),
+        ({ id, notebookType, label }) => {
+          const emitter = new EventEmitter<{
+            notebook: vscode.NotebookDocument;
+            selected: boolean;
+          }>();
+          const controller: Controller = {
+            id,
+            notebookType,
+            label,
+            onDidChangeSelectedNotebooks: emitter.event,
+            select: (notebook, selected) =>
+              emitter.fire({ notebook, selected }),
+            dispose() {
+              controllers.delete(controller);
+              emitter.dispose();
+            },
+            createNotebookCellExecution(cell) {
+              return {
+                start() {},
+                end() {},
+                async appendOutput() {},
+                async clearOutput() {},
+                async appendOutputItems() {},
+                executionOrder: undefined,
+                token: {
+                  isCancellationRequested: false,
+                  onCancellationRequested() {
+                    return { dispose: () => {} };
                   },
-                  async replaceOutput() {},
-                  async replaceOutputItems() {},
-                  get cell(): vscode.NotebookCell {
-                    throw new Error(
-                      "CellExecution.cell not implemented in VsCodeTest.",
-                    );
-                  },
-                };
-              },
-              executeHandler() {},
-              updateNotebookAffinity(
-                notebook: vscode.NotebookDocument,
-                affinity: vscode.NotebookControllerAffinity,
-              ) {
-                Effect.runSyncWith(context)(
-                  SubscriptionRef.update(affinityUpdates, (updates) => [
-                    ...updates,
-                    {
-                      controllerId: id,
-                      notebookUri: notebook.uri.toString(),
-                      affinity,
-                    },
-                  ]),
-                );
-              },
-            };
-            controllerSelectionEmitters.set(id, emitter);
-            yield* SubscriptionRef.update(controllers, HashSet.add(controller));
-            return controller;
-          }),
-          (controller) =>
-            Effect.gen(function* () {
-              controllerSelectionEmitters.delete(controller.id);
-              yield* Effect.sync(() => controller.dispose());
-              yield* SubscriptionRef.update(
-                controllers,
-                HashSet.remove(controller),
-              );
-            }),
-        );
-      },
+                },
+                async replaceOutput() {},
+                async replaceOutputItems() {},
+                cell,
+              };
+            },
+            executeHandler() {},
+            updateNotebookAffinity() {},
+          };
+          controllers.add(controller);
+          return controller;
+        },
+      ),
       createRendererMessaging() {
         return Effect.succeed(
           Notebooks.makeRendererMessaging({
@@ -542,9 +499,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       Markup: 1,
       Code: 2,
     },
-    NotebookCellOutput,
-    NotebookCellOutputItem,
-    NotebookEdit,
     NotebookRange,
     NotebookEditorRevealType: {
       Default: 0,
@@ -552,7 +506,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       InCenterIfOutsideViewport: 2,
       AtTop: 3,
     },
-    WorkspaceEdit,
     Uri,
     // helper
     utils: {
@@ -576,21 +529,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           ? [...state.visible, editor.value]
           : state.visible,
     }));
-
-  const selectNotebookController: Interface["selectNotebookController"] = (
-    controllerId,
-    notebook,
-    selected,
-  ) =>
-    Effect.sync(() => {
-      const emitter = controllerSelectionEmitters.get(controllerId);
-      if (emitter === undefined) {
-        throw new Error(
-          `Notebook controller is not registered: ${controllerId}`,
-        );
-      }
-      emitter.fire({ notebook, selected });
-    });
 
   const rendererMessaging: Interface["rendererMessaging"] = {
     send: (editor, message) =>
@@ -626,38 +564,23 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       visible: state.visible.filter((editor) => editor.notebook !== doc),
     }));
   const notebookChange: Interface["notebookChange"] = (event) =>
-    PubSub.publish(documentChanges, event);
+    Effect.sync(() => changes.fire(event));
   const openNotebook: Interface["openNotebook"] = (doc) =>
     addNotebookDocument(doc).pipe(
-      Effect.andThen(
-        PubSub.publish(documentLifecycle, {
-          type: "opened" as const,
-          document: doc,
-        }),
-      ),
-      Effect.asVoid,
+      Effect.andThen(Effect.sync(() => opens.fire(doc))),
       Effect.uninterruptible,
     );
   const closeNotebook: Interface["closeNotebook"] = (doc) =>
     Effect.sync(() => closeNotebookDocument(doc)).pipe(
       Effect.andThen(removeNotebookDocument(doc)),
-      Effect.andThen(
-        PubSub.publish(documentLifecycle, {
-          type: "closed" as const,
-          document: doc,
-        }),
-      ),
-      Effect.asVoid,
+      Effect.andThen(Effect.sync(() => closes.fire(doc))),
       Effect.uninterruptible,
     );
 
   const snapshot = Effect.gen(function* () {
     const currentCommands = yield* Ref.get(commands);
     const currentSerializers = yield* Ref.get(serializers);
-    const currentControllers = yield* SubscriptionRef.get(controllers);
     const currentExecutions = yield* Ref.get(executions);
-    const currentAffinityUpdates = yield* SubscriptionRef.get(affinityUpdates);
-    const currentWorkspaceEdits = yield* Ref.get(workspaceEdits);
     const currentInformationMessages = yield* Ref.get(informationMessages);
     const currentWarningMessages = yield* Ref.get(warningMessages);
     const currentErrorMessages = yield* Ref.get(errorMessages);
@@ -673,16 +596,11 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
         currentSerializers,
         (entry) => entry.notebookType,
       ).toSorted(),
-      controllers: Array.from(
-        currentControllers,
-        (entry) => entry.id,
-      ).toSorted(),
+      controllers: Array.from(controllers, (entry) => entry.id).toSorted(),
       executions: currentExecutions.map((entry) => ({
         command: entry.command,
         args: [...entry.args],
       })),
-      affinityUpdates: currentAffinityUpdates.map((entry) => ({ ...entry })),
-      workspaceEdits: [...currentWorkspaceEdits],
       openNotebookUris: Array.from(currentDocuments, (document) =>
         document.uri.toString(),
       ).toSorted(),
@@ -707,13 +625,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
 
   const testService = Service.of({
     snapshot,
-    controllers: Effect.map(SubscriptionRef.get(controllers), (items) =>
-      Array.from(items),
-    ),
-    controllerChanges: SubscriptionRef.changes(controllers).pipe(
-      Stream.map((items) => Array.from(items)),
-    ),
-    affinityChanges: SubscriptionRef.changes(affinityUpdates),
+    controllers: Effect.sync(() => Array.from(controllers)),
     serializers: Effect.map(Ref.get(serializers), (items) => Array.from(items)),
     openNotebook,
     closeNotebook,
@@ -738,7 +650,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
         Stream.runHead,
         Effect.asVoid,
       ),
-    selectNotebookController,
     rendererMessaging,
   });
 

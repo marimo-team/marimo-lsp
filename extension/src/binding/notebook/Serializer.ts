@@ -22,7 +22,6 @@ export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const code = yield* VsCode.Service;
     const client = yield* MarimoLibrary.Service;
-    const runPromise = Effect.runPromiseWith(yield* Effect.context());
     const decoder = new TextDecoder();
     const encoder = new TextEncoder();
     let loadId = 0;
@@ -70,10 +69,7 @@ export const layer = Layer.effectDiscard(
 
     yield* code.workspace.registerNotebookSerializer(
       NOTEBOOK_TYPE,
-      {
-        deserializeNotebook: (content) => runPromise(deserialize(content)),
-        serializeNotebook: (data) => runPromise(serialize(data)),
-      },
+      { deserialize, serialize },
       {
         transientOutputs: true,
         transientCellMetadata: { marimoLoadId: true },

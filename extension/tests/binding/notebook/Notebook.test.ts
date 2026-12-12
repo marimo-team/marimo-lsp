@@ -236,17 +236,12 @@ it.effect("applies a code-mode batch once the editor accepts it", () =>
       {},
       {
         workspace: {
-          applyEdit: (edit) =>
-            Effect.sync(() => {
-              if (++attempts === 1) {
-                return false;
-              }
-
-              for (const insertion of Fake.getNotebookEdits(edit, doc.uri)) {
-                doc.insertCells(insertion.range.start, insertion.newCells);
-              }
-              return true;
-            }),
+          insertNotebookCells: (document, insertions) =>
+            Effect.suspend(() =>
+              ++attempts === 1
+                ? Effect.succeed(false)
+                : Fake.insertNotebookCells(document, insertions),
+            ),
         },
       },
     );

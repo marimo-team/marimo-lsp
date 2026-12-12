@@ -21,6 +21,8 @@ import * as Notebooks from "./Notebooks.ts";
 import * as Window from "./Window.ts";
 import * as Workspace from "./Workspace.ts";
 
+export * as Schema from "./VsCode/Schema.ts";
+
 export class ParseUriError extends Data.TaggedError("VsCode.ParseUriError")<{
   readonly cause: unknown;
 }> {}
@@ -34,12 +36,8 @@ export interface Interface {
   readonly NotebookData: typeof vscode.NotebookData;
   readonly NotebookCellData: typeof vscode.NotebookCellData;
   readonly NotebookCellKind: typeof vscode.NotebookCellKind;
-  readonly NotebookCellOutput: typeof vscode.NotebookCellOutput;
-  readonly NotebookCellOutputItem: typeof vscode.NotebookCellOutputItem;
   readonly NotebookEditorRevealType: typeof vscode.NotebookEditorRevealType;
-  readonly NotebookEdit: typeof vscode.NotebookEdit;
   readonly NotebookRange: typeof vscode.NotebookRange;
-  readonly WorkspaceEdit: typeof vscode.WorkspaceEdit;
   readonly Uri: typeof vscode.Uri;
   readonly utils: {
     readonly parseUri: (
@@ -79,12 +77,8 @@ export const layer = Layer.effect(
       NotebookData: vscode.NotebookData,
       NotebookCellData: vscode.NotebookCellData,
       NotebookCellKind: vscode.NotebookCellKind,
-      NotebookCellOutput: vscode.NotebookCellOutput,
-      NotebookCellOutputItem: vscode.NotebookCellOutputItem,
       NotebookEditorRevealType: vscode.NotebookEditorRevealType,
-      NotebookEdit: vscode.NotebookEdit,
       NotebookRange: vscode.NotebookRange,
-      WorkspaceEdit: vscode.WorkspaceEdit,
       Uri: vscode.Uri,
       utils: { parseUri },
     });
