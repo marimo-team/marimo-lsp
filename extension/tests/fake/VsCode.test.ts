@@ -60,7 +60,6 @@ Vitest.describe("VsCodeTest", () => {
             supportedLanguages: [],
             execute: () => Effect.void,
             interrupt: () => Effect.void,
-            onSelected: () => Effect.void,
           });
           yield* code.workspace.registerNotebookSerializer("test", {
             deserialize: () => Effect.succeed(new code.NotebookData([])),

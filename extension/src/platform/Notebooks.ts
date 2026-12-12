@@ -81,9 +81,21 @@ export function makeRendererMessaging(
   };
 }
 
+type SelectionHandler = (
+  document: vscode.NotebookDocument,
+) => Effect.Effect<void, never, Scope.Scope>;
+
 export interface Controller {
   readonly id: string;
   readonly outputs: CellExecution.Outputs;
+  /**
+   * Runs a scoped effect for each selected document until it finishes or the document is deselected.
+   *
+   * Call once per controller to consume selections buffered since registration.
+   */
+  readonly whileSelected: (
+    run: SelectionHandler,
+  ) => Effect.Effect<void, never, Scope.Scope>;
   readonly execution: (cell: vscode.NotebookCell) => CellExecution.Execution;
 }
 
@@ -98,11 +110,6 @@ export interface ControllerOptions {
   ) => Effect.Effect<void>;
   readonly interrupt: (
     document: vscode.NotebookDocument,
-  ) => Effect.Effect<void>;
-  /** Runs once per selected document until deselection or controller removal. */
-  readonly onSelected: (
-    document: vscode.NotebookDocument,
-    controller: Controller,
   ) => Effect.Effect<void>;
 }
 
@@ -136,35 +143,37 @@ export const makeRegisterController = (
     controller.interruptHandler = (document) =>
       runHandler(Effect.suspend(() => options.interrupt(document)));
 
-    const selectedController: Controller = {
-      id: controller.id,
-      outputs,
-      execution: (cell) =>
-        CellExecution.make(() => controller.createNotebookCellExecution(cell)),
-    };
-    const selections = yield* FiberMap.make<
-      vscode.NotebookDocument,
-      void,
-      never
-    >();
     const changes = yield* VsCodeInterop.subscribeEvent(
       controller.onDidChangeSelectedNotebooks,
     );
-    yield* changes.pipe(
-      Stream.runForEach(({ notebook, selected }) => {
-        const key = Equal.byReferenceUnsafe(notebook);
-        if (!selected) return FiberMap.remove(selections, key);
-        return FiberMap.run(
-          selections,
-          key,
-          Effect.suspend(() =>
-            options.onSelected(notebook, selectedController),
-          ),
-          { onlyIfMissing: true },
-        ).pipe(Effect.asVoid);
-      }),
-      Effect.forkScoped,
+    const whileSelected = Effect.fn("Notebooks.whileSelected")(
+      function* (run: SelectionHandler) {
+        const selections = yield* FiberMap.make<
+          vscode.NotebookDocument,
+          void,
+          never
+        >();
+        yield* Stream.runForEach(changes, ({ notebook, selected }) => {
+          const key = Equal.byReferenceUnsafe(notebook);
+          if (!selected) return FiberMap.remove(selections, key);
+          return FiberMap.run(
+            selections,
+            key,
+            Effect.scoped(Effect.suspend(() => run(notebook))),
+            { onlyIfMissing: true },
+          ).pipe(Effect.asVoid);
+        });
+      },
+      (watch) => watch.pipe(Effect.scoped, Effect.forkScoped, Effect.asVoid),
     );
+
+    return {
+      id: controller.id,
+      outputs,
+      whileSelected,
+      execution: (cell) =>
+        CellExecution.make(() => controller.createNotebookCellExecution(cell)),
+    } satisfies Controller;
   });
 
 export interface Interface {
@@ -172,10 +181,10 @@ export interface Interface {
   readonly createRendererMessaging: (
     rendererId: string,
   ) => Effect.Effect<RendererMessaging>;
-  /** Cancels handlers and selection work when the registration scope closes. */
+  /** Buffers selection changes immediately and disposes the controller when the scope closes. */
   readonly registerController: (
     options: ControllerOptions,
-  ) => Effect.Effect<void, never, Scope.Scope>;
+  ) => Effect.Effect<Controller, never, Scope.Scope>;
 }
 
 export class Service extends Context.Service<Service, Interface>()(

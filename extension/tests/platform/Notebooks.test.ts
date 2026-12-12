@@ -55,7 +55,7 @@ Vitest.it.effect(
 );
 
 EffectTest.make(Fake.layer).effect(
-  "deselecting a document only stops that document's work",
+  "buffers early selections and scopes work to each selected document",
   () =>
     Effect.gen(function* () {
       const code = yield* VsCode.Service;
@@ -66,7 +66,7 @@ EffectTest.make(Fake.layer).effect(
       const released = yield* Queue.unbounded<typeof first>();
       yield* Effect.scoped(
         Effect.gen(function* () {
-          yield* code.notebooks.registerController({
+          const controller = yield* code.notebooks.registerController({
             id: "controller",
             notebookType: first.notebookType,
             label: "test",
@@ -74,20 +74,19 @@ EffectTest.make(Fake.layer).effect(
             supportedLanguages: ["python"],
             execute: () => Effect.void,
             interrupt: () => Effect.void,
-            onSelected: (doc) =>
-              Effect.acquireUseRelease(
-                Queue.offer(selected, doc),
-                () => Effect.never,
-                () => Queue.offer(released, doc),
-              ),
           });
-          const [controller] = yield* fake.controllers;
-          controller.select(first, true);
+          const [raw] = yield* fake.controllers;
+          raw.select(first, true);
+          yield* controller.whileSelected((doc) =>
+            Effect.acquireRelease(Queue.offer(selected, doc), () =>
+              Queue.offer(released, doc),
+            ).pipe(Effect.andThen(Effect.never)),
+          );
           Vitest.expect(yield* Queue.take(selected)).toBe(first);
-          controller.select(first, true);
-          controller.select(second, true);
+          raw.select(first, true);
+          raw.select(second, true);
           Vitest.expect(yield* Queue.take(selected)).toBe(second);
-          controller.select(first, false);
+          raw.select(first, false);
           Vitest.expect(yield* Queue.take(released)).toBe(first);
           Vitest.expect(yield* Queue.size(released)).toBe(0);
         }),

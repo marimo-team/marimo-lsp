@@ -23,7 +23,7 @@ const registerController = Effect.fnUntraced(function* (env: py.Environment) {
   const notebooks = yield* OpenNotebooks.Service;
   const python = yield* PythonExtension.Service;
   const id = `marimo-${env.path}`;
-  yield* code.notebooks.registerController({
+  const controller = yield* code.notebooks.registerController({
     id,
     notebookType: NOTEBOOK_TYPE,
     label:
@@ -31,8 +31,6 @@ const registerController = Effect.fnUntraced(function* (env: py.Environment) {
       NodePath.basename(env.environment?.folderUri.fsPath ?? env.path),
     description: env.path,
     supportedLanguages: [LanguageId.Python],
-    onSelected: (document, controller) =>
-      CellOutputs.renderChanges(controller, notebooks.observe(document)),
     interrupt: notebooks.interrupt,
     execute: (cells) =>
       Effect.gen(function* () {
@@ -58,6 +56,9 @@ const registerController = Effect.fnUntraced(function* (env: py.Environment) {
           );
       }),
   });
+  yield* controller.whileSelected((document) =>
+    CellOutputs.renderChanges(controller, notebooks.observe(document)),
+  );
 });
 
 /** Registers controllers for known environments and tracks additions and removals until the scope closes. */
