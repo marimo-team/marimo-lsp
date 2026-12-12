@@ -4,9 +4,26 @@
  * @module
  */
 import { Effect, Option, Schema } from "effect";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import {
+  type HttpBody,
+  HttpClient,
+  type HttpClientError,
+  HttpClientRequest,
+} from "effect/http";
 
-import type * as RendererProtocol from "../renderer/Protocol.ts";
+import type * as Widgets from "./Messages.ts";
+
+export type Client = Widgets.Client<
+  HttpBody.HttpBodyError | HttpClientError.HttpClientError
+>;
+
+/** One authenticated Python connection handles both requests and incoming notifications. */
+export interface Interface {
+  readonly client: Client;
+  readonly decodeEvent: (
+    payload: unknown,
+  ) => Effect.Effect<Option.Option<Widgets.WidgetEvent>>;
+}
 
 // The marimo notifications that carry widget changes. Other notifications decode to None.
 const decodeNotification = Schema.decodeUnknownOption(
@@ -65,7 +82,10 @@ const decodeNotification = Schema.decodeUnknownOption(
  *
  * `httpClient` must already add the host's access token to each request.
  */
-export function make(httpClient: HttpClient.HttpClient, baseUrl: string) {
+export function make(
+  httpClient: HttpClient.HttpClient,
+  baseUrl: string,
+): Interface {
   const http = HttpClient.filterStatusOk(httpClient);
 
   // Inline kernel-owned modules before they reach a webview. Relative URLs
@@ -100,7 +120,7 @@ export function make(httpClient: HttpClient.HttpClient, baseUrl: string) {
   /** Returns None when the marimo payload has no supported widget notification. */
   const decodeEvent = Effect.fnUntraced(function* (
     payload: unknown,
-  ): Effect.fn.Return<Option.Option<RendererProtocol.WidgetEvent>> {
+  ): Effect.fn.Return<Option.Option<Widgets.WidgetEvent>> {
     const decoded = decodeNotification(payload);
 
     if (Option.isNone(decoded)) {
@@ -185,21 +205,19 @@ export function make(httpClient: HttpClient.HttpClient, baseUrl: string) {
       Effect.asVoid,
     );
 
+  const setUIElementValues = Effect.fn("WidgetHost.setUIElementValues")(
+    (request: Widgets.SetUIElementValues) =>
+      post("set_ui_element_value", request),
+  );
+  const sendModelValue = Effect.fn("WidgetHost.sendModelValue")(
+    (request: Widgets.SendModelValue) => post("set_model_value", request),
+  );
+  const invokeFunction = Effect.fn("WidgetHost.invokeFunction")(
+    (request: Widgets.InvokeFunction) => post("function_call", request),
+  );
+
   return {
-    client: {
-      setUIElementValues: (
-        request: typeof RendererProtocol.SetUIElementValues.payloadSchema.Type,
-      ) => post("set_ui_element_value", request),
-      sendModelValue: (
-        request: typeof RendererProtocol.SendModelValue.payloadSchema.Type,
-      ) => post("set_model_value", request),
-      invokeFunction: (
-        request: typeof RendererProtocol.InvokeFunction.payloadSchema.Type,
-      ) => post("function_call", request),
-    },
+    client: { setUIElementValues, sendModelValue, invokeFunction },
     decodeEvent,
   };
 }
-
-/** Widget mutations available on the notebook's current Python connection. */
-export type Client = ReturnType<typeof make>["client"];

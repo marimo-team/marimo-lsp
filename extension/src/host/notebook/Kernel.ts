@@ -31,8 +31,8 @@ import {
   LocalCell,
 } from "../../binding/notebook/planCellEdit.ts";
 import * as ExtensionContext from "../../platform/ExtensionContext.ts";
-import type { WidgetEvent } from "../../renderer/Protocol.ts";
 import type * as WidgetHost from "../../widgets/Host.ts";
+import type { WidgetEvent } from "../../widgets/Messages.ts";
 import * as Launcher from "../Launcher.ts";
 
 type CellId = typeof Schemas.CellId.Type;
@@ -185,7 +185,7 @@ function updateKernelDocument(
 const kernelEvent = Effect.fnUntraced(function* (
   event: Launcher.StreamEvent,
   notebookId: typeof Schemas.NotebookId.Type,
-  widgets: ReturnType<typeof WidgetHost.make>,
+  widgets: WidgetHost.Interface,
 ) {
   switch (event.event) {
     case "marimo": {
