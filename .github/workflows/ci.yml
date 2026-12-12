@@ -180,6 +180,8 @@ jobs:
           retention-days: 14
 
       - name: vscode-test (Linux)
+        # Electron can hang after the extension host has reported its exit code.
+        timeout-minutes: 10
         run: xvfb-run -a pnpm test:extension
         working-directory: marimo-lsp/extension
         if: runner.os == 'Linux'

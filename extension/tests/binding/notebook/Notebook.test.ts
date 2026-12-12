@@ -3,7 +3,6 @@ import * as S from "@marimo-team/host-protocol/Schemas";
 import {
   Deferred,
   Effect,
-  Fiber,
   HashMap,
   Option,
   Queue,
@@ -15,7 +14,7 @@ import { vi } from "vitest";
 import * as Notebook from "../../../src/binding/notebook/Notebook.ts";
 import { NOTEBOOK_TYPE } from "../../../src/constants.ts";
 import * as Kernel from "../../../src/host/notebook/Kernel.ts";
-import type { WidgetEvent } from "../../../src/RendererProtocol.ts";
+import type { WidgetEvent } from "../../../src/renderer/Protocol.ts";
 import * as Fake from "../../fake/VsCode.ts";
 import { layer as hostLayer } from "../../lib/hostLayer.ts";
 
@@ -117,9 +116,7 @@ it.effect(
       const doc = makeDoc();
       const notebook = yield* startNotebook(doc);
 
-      const widgetEvents = notebook.widgets(
-        new Fake.NotebookEditor(doc),
-      ).events;
+      const widgets = notebook.widgets(new Fake.NotebookEditor(doc));
       const widget = (event: WidgetEvent) =>
         Kernel.Event.Widget({ widget: event });
 
@@ -158,15 +155,10 @@ it.effect(
         buffers: [],
       });
 
-      const received = yield* widgetEvents.pipe(
-        Stream.tap((event) =>
-          event._tag === "ModelOpened"
-            ? Queue.offer(notebook.kernelEvents, [live])
-            : Effect.void,
-        ),
-        Stream.take(2),
-        Stream.runCollect,
-      );
+      const events = yield* widgets.subscribe;
+      // The consumer can start after a live-only event arrives.
+      yield* Queue.offer(notebook.kernelEvents, [live]);
+      const received = yield* events.pipe(Stream.take(2), Stream.runCollect);
 
       expect(received).toMatchObject([
         {
@@ -198,23 +190,12 @@ it.effect(
 
       yield* Queue.offer(notebook.kernelEvents, [event(0)]);
 
-      const collect = Effect.fnUntraced(function* (
-        widgets: Notebook.Widgets,
-        count: number,
-      ) {
-        const subscribed = yield* Deferred.make<void>();
-        const fiber = yield* widgets.events.pipe(
-          Stream.tap(() => Deferred.succeed(subscribed, undefined)),
-          Stream.take(count),
-          Stream.runCollect,
-          Effect.forkChild,
-        );
-        yield* Deferred.await(subscribed);
-        return fiber;
-      });
-
-      const a = yield* collect(sender, 2);
-      const b = yield* collect(sibling, 3);
+      yield* notebook.changes.pipe(
+        Stream.filter((model) => HashMap.has(model.widgets.values, "cell-0")),
+        Stream.runHead,
+      );
+      const senderEvents = yield* sender.subscribe;
+      const siblingEvents = yield* sibling.subscribe;
       yield* sender.setUIElementValues({
         objectIds: ["cell-0"],
         values: [7],
@@ -222,14 +203,15 @@ it.effect(
 
       yield* Queue.offer(notebook.kernelEvents, [event(8)]);
 
-      expect(yield* Fiber.join(a)).toMatchObject([{ value: 0 }, { value: 8 }]);
-      expect(yield* Fiber.join(b)).toMatchObject([
-        { value: 0 },
-        { value: 7 },
-        { value: 8 },
-      ]);
       expect(
-        yield* sibling.events.pipe(Stream.take(1), Stream.runCollect),
+        yield* senderEvents.pipe(Stream.take(2), Stream.runCollect),
+      ).toMatchObject([{ value: 0 }, { value: 8 }]);
+      expect(
+        yield* siblingEvents.pipe(Stream.take(3), Stream.runCollect),
+      ).toMatchObject([{ value: 0 }, { value: 7 }, { value: 8 }]);
+      const replay = yield* sibling.subscribe;
+      expect(
+        yield* replay.pipe(Stream.take(1), Stream.runCollect),
       ).toMatchObject([{ value: 8 }]);
     }).pipe(Effect.provide([Fake.layer, hostLayer])),
 );
@@ -253,9 +235,13 @@ it.effect("applies a code-mode batch once the editor accepts it", () =>
         workspace: {
           applyEdit: (edit) =>
             Effect.sync(() => {
-              if (++attempts === 1) return false;
-              for (const insertion of Fake.getNotebookEdits(edit, doc.uri))
+              if (++attempts === 1) {
+                return false;
+              }
+
+              for (const insertion of Fake.getNotebookEdits(edit, doc.uri)) {
                 doc.insertCells(insertion.range.start, insertion.newCells);
+              }
               return true;
             }),
         },
