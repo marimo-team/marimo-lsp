@@ -16,10 +16,10 @@ import type * as vscode from "vscode";
 import { commandId } from "../../src/commands.ts";
 import * as Commands from "../../src/platform/Commands.ts";
 import * as Env from "../../src/platform/Env.ts";
-import * as Lifecycle from "../../src/platform/Lifecycle.ts";
 import * as Notebooks from "../../src/platform/Notebooks.ts";
 import * as CellOutput from "../../src/platform/Notebooks/CellOutput.ts";
 import * as VsCode from "../../src/platform/VsCode.ts";
+import * as Scoped from "../../src/platform/VsCode/Scoped.ts";
 import * as Window from "../../src/platform/Window.ts";
 import * as Workspace from "../../src/platform/Workspace.ts";
 import { EventEmitter } from "./VsCode/EventEmitter.ts";
@@ -278,7 +278,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
             ),
           )),
       createLogOutputChannel(name) {
-        return Lifecycle.acquireDisposable(() => {
+        return Scoped.acquireDisposable(() => {
           const emitter = new EventEmitter<vscode.LogLevel>();
           return {
             name,
@@ -397,8 +397,9 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
         onDidChangeNotebookDocument: changes.event,
         onDidCloseNotebookDocument: closes.event,
       }),
-      subscribeNotebookCloses:
-        Lifecycle.subscribeEvent<vscode.NotebookDocument>(closes.event),
+      subscribeNotebookCloses: Scoped.subscribeEvent<vscode.NotebookDocument>(
+        closes.event,
+      ),
       insertNotebookCells,
       ...behavior.workspace,
     },
@@ -411,7 +412,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           ...data,
           ...loggerOptions?.additionalCommonProperties,
         });
-        return Lifecycle.acquireDisposable(() => ({
+        return Scoped.acquireDisposable(() => ({
           isUsageEnabled: true,
           isErrorsEnabled: true,
           onDidChangeEnableStates: () => ({ dispose() {} }),

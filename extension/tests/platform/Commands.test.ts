@@ -1,36 +1,52 @@
 import * as Vitest from "@effect/vitest";
-import { Data, Effect, Logger, References } from "effect";
+import { Cause, Effect, Logger, References } from "effect";
 
 import { commandId } from "../../src/commands.ts";
 import { MarimoCommands } from "../../src/commands/MarimoCommands.ts";
 import { withCommandContext } from "../../src/platform/Commands.ts";
 
-class InvalidCommandArgument extends Data.TaggedError(
-  "InvalidCommandArgument",
-)<{ readonly message: string }> {}
+const canceled = new Error("Canceled");
+canceled.name = "Canceled";
+const failure = new Error("boom");
 
-Vitest.describe("command error context", () => {
-  Vitest.it.effect("logs failures with their command ID", () => {
-    const logs: Array<Record<string, unknown>> = [];
-    const wireId = commandId(MarimoCommands.openAsMarimoNotebook);
+Vitest.it.effect.each([
+  { name: "ignores interruption", cause: Cause.interrupt(), logged: false },
+  {
+    name: "ignores a canceled failure",
+    cause: Cause.fail(canceled),
+    logged: false,
+  },
+  {
+    name: "ignores a canceled defect",
+    cause: Cause.die(canceled),
+    logged: false,
+  },
+  { name: "logs an empty cause", cause: Cause.empty, logged: true },
+  { name: "logs a failure", cause: Cause.fail(failure), logged: true },
+  { name: "logs a defect", cause: Cause.die(failure), logged: true },
+  {
+    name: "logs a failure alongside cancellation",
+    cause: Cause.fromReasons([
+      Cause.makeInterruptReason(),
+      Cause.makeDieReason(canceled),
+      Cause.makeFailReason(failure),
+    ]),
+    logged: true,
+  },
+])("command context $name", ({ cause, logged }) =>
+  Effect.gen(function* () {
+    const command = MarimoCommands.openAsMarimoNotebook;
+    const commandIds: unknown[] = [];
     const logger = Logger.make(({ fiber }) => {
-      logs.push({ ...fiber.getRef(References.CurrentLogAnnotations) });
+      commandIds.push(
+        fiber.getRef(References.CurrentLogAnnotations)["command.id"],
+      );
     });
-
-    return Effect.fail(
-      new InvalidCommandArgument({ message: "invalid command argument" }),
-    ).pipe(
-      withCommandContext(MarimoCommands.openAsMarimoNotebook),
+    yield* Effect.failCause(cause).pipe(
+      withCommandContext(command),
       Effect.exit,
       Effect.provide(Logger.layer([logger])),
-      Effect.tap(() =>
-        Effect.sync(() => {
-          Vitest.expect(logs).toHaveLength(1);
-          Vitest.expect(logs[0]).toMatchObject({
-            "command.id": wireId,
-          });
-        }),
-      ),
     );
-  });
-});
+    Vitest.expect(commandIds).toEqual(logged ? [commandId(command)] : []);
+  }),
+);

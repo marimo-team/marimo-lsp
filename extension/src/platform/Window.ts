@@ -2,7 +2,7 @@ import { Context, Effect, Layer, Option, Scope, Stream } from "effect";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
-import * as Lifecycle from "./Lifecycle.ts";
+import * as Scoped from "./VsCode/Scoped.ts";
 
 export interface Interface {
   readonly showSaveDialog: (
@@ -95,7 +95,7 @@ export const layer = Layer.effect(
 
     const createLogOutputChannel = Effect.fn("Window.createLogOutputChannel")(
       function* (name: string) {
-        return yield* Lifecycle.acquireDisposable(() =>
+        return yield* Scoped.acquireDisposable(() =>
           api.createOutputChannel(name, { log: true }),
         );
       },
@@ -135,7 +135,7 @@ export const layer = Layer.effect(
       ),
       closeTextEditorTab,
       visibleNotebookEditorsChanges: Stream.unwrap(
-        Lifecycle.subscribeEvent(
+        Scoped.subscribeEvent(
           api.onDidChangeVisibleNotebookEditors,
           () => api.visibleNotebookEditors,
         ),

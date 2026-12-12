@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, PubSub, Result, Scope } from "effect";
+import { Cause, Context, Effect, Layer, PubSub, Result, Scope } from "effect";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
@@ -13,17 +13,29 @@ import {
   type VscodeCommandArgs,
   type VscodeCommandResult,
 } from "../commands.ts";
-import * as Lifecycle from "./Lifecycle.ts";
+import * as Scoped from "./VsCode/Scoped.ts";
 import * as Window from "./Window.ts";
+
+/** Only suppress cancellation when no other failure accompanies it. */
+function isExpectedCancellation(cause: Cause.Cause<unknown>): boolean {
+  return (
+    cause.reasons.length > 0 &&
+    cause.reasons.every((reason) => {
+      if (Cause.isInterruptReason(reason)) {
+        return true;
+      }
+      const error = Cause.isFailReason(reason) ? reason.error : reason.defect;
+      return error instanceof Error && error.name === "Canceled";
+    })
+  );
+}
 
 export const withCommandContext = (command: MarimoCommand) => {
   const wireId = commandId(command);
   return <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.tapCause((cause) =>
-        Lifecycle.isExpectedCancellation(cause)
-          ? Effect.void
-          : Effect.logError(cause),
+        isExpectedCancellation(cause) ? Effect.void : Effect.logError(cause),
       ),
       Effect.annotateLogs({ "command.id": wireId }),
     );
@@ -95,11 +107,10 @@ export const layer = Layer.effect(
             ),
             Effect.catchCause(
               Effect.fn(function* (cause) {
-                if (Lifecycle.isExpectedCancellation(cause)) {
-                  yield* PubSub.publish(commandPubSub, Result.fail(wireId));
+                yield* PubSub.publish(commandPubSub, Result.fail(wireId));
+                if (isExpectedCancellation(cause)) {
                   return;
                 }
-                yield* PubSub.publish(commandPubSub, Result.fail(wireId));
                 yield* win.showWarningMessage(
                   `Something went wrong in ${JSON.stringify(wireId)}. See marimo logs for more info.`,
                 );
@@ -108,7 +119,7 @@ export const layer = Layer.effect(
             runPromise,
           );
 
-        yield* Lifecycle.acquireDisposable(() =>
+        yield* Scoped.acquireDisposable(() =>
           api.registerCommand(wireId, callback),
         );
       });

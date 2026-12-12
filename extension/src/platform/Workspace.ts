@@ -16,7 +16,7 @@ import {
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
-import * as Lifecycle from "./Lifecycle.ts";
+import * as Scoped from "./VsCode/Scoped.ts";
 
 export class FileSystemError extends Data.TaggedError(
   "Workspace.FileSystemError",
@@ -65,13 +65,13 @@ export const makeWatchNotebooks = (source: NotebookSource) =>
         Queue.offerUnsafe(events, { type, document });
       }
     };
-    yield* Lifecycle.acquireDisposable(() =>
+    yield* Scoped.acquireDisposable(() =>
       source.onDidOpenNotebookDocument((doc) => enqueue("opened", doc)),
     );
-    yield* Lifecycle.acquireDisposable(() =>
+    yield* Scoped.acquireDisposable(() =>
       source.onDidCloseNotebookDocument((doc) => enqueue("closed", doc)),
     );
-    yield* Lifecycle.acquireDisposable(() =>
+    yield* Scoped.acquireDisposable(() =>
       source.onDidChangeNotebookDocument((event) => {
         // Rendering outputs and execution summaries must not trigger a refresh.
         if (
@@ -249,7 +249,7 @@ export const layer = Layer.effect(
       options?: vscode.NotebookDocumentContentOptions,
     ) {
       const serializer = yield* makeNotebookSerializer(impl);
-      yield* Lifecycle.acquireDisposable(() =>
+      yield* Scoped.acquireDisposable(() =>
         api.registerNotebookSerializer(notebookType, serializer, options),
       );
     });
@@ -288,7 +288,7 @@ export const layer = Layer.effect(
       getConfiguration,
       registerNotebookSerializer,
       watchNotebooks: makeWatchNotebooks(api),
-      subscribeNotebookCloses: Lifecycle.subscribeEvent(
+      subscribeNotebookCloses: Scoped.subscribeEvent(
         api.onDidCloseNotebookDocument,
       ),
       insertNotebookCells,
