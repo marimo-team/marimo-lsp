@@ -15,7 +15,7 @@ import { vi } from "vitest";
 import * as Notebook from "../../../src/binding/notebook/Notebook.ts";
 import { NOTEBOOK_TYPE } from "../../../src/constants.ts";
 import * as Kernel from "../../../src/host/notebook/Kernel.ts";
-import type { WidgetEvent } from "../../../src/RendererProtocol.ts";
+import type { WidgetEvent } from "../../../src/renderer/Protocol.ts";
 import * as Fake from "../../fake/VsCode.ts";
 import { layer as hostLayer } from "../../lib/hostLayer.ts";
 

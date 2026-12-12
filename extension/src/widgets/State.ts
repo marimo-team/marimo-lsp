@@ -9,7 +9,7 @@
  */
 import { HashMap, Option, Schema } from "effect";
 
-import { WidgetEvent } from "../RendererProtocol.ts";
+import { WidgetEvent } from "../renderer/Protocol.ts";
 
 /** The widgets a newly opened editor needs, keyed by model or element ID. */
 export const State = Schema.Struct({

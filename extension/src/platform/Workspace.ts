@@ -17,6 +17,7 @@ import {
 import * as vscode from "vscode";
 
 import { acquireDisposable } from "../lib/acquireDisposable.ts";
+import { subscribeEvent } from "../lib/subscribeEvent.ts";
 
 export class FileSystemError extends Data.TaggedError(
   "Workspace.FileSystemError",
@@ -126,7 +127,7 @@ export interface Interface {
    * Subscribes to notebook changes and buffers events until the stream is read.
    *
    * The listener is active when this effect returns. Closing the caller's
-   * scope removes it.
+   * scope removes the listener and shuts down its queue.
    */
   readonly subscribeNotebookChanges: Effect.Effect<
     Stream.Stream<vscode.NotebookDocumentChangeEvent>,
@@ -289,16 +290,7 @@ export const layer = Layer.effect(
         return api.isTrusted;
       },
       registerNotebookSerializer,
-      subscribeNotebookChanges: Effect.gen(function* () {
-        const queue =
-          yield* Queue.unbounded<vscode.NotebookDocumentChangeEvent>();
-        yield* acquireDisposable(() =>
-          api.onDidChangeNotebookDocument((event) =>
-            Queue.offerUnsafe(queue, event),
-          ),
-        );
-        return Stream.fromQueue(queue);
-      }),
+      subscribeNotebookChanges: subscribeEvent(api.onDidChangeNotebookDocument),
       notebookDocumentOpened: Stream.callback<vscode.NotebookDocument>(
         (queue) =>
           acquireDisposable(() =>

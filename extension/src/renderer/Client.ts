@@ -1,0 +1,69 @@
+/**
+ * Connects one notebook webview to the extension's renderer RPC server.
+ *
+ * @module
+ */
+import { Context, Effect, Layer, Stream } from "effect";
+import {
+  RpcClient,
+  type RpcClientError,
+  RpcMessage,
+  RpcSerialization,
+} from "effect/rpc";
+import type * as vscode from "vscode-notebook-renderer";
+
+import { assert } from "../assert.ts";
+import { subscribeEvent } from "../lib/subscribeEvent.ts";
+import * as Protocol from "./Protocol.ts";
+
+type Interface = RpcClient.FromGroup<
+  typeof Protocol.RPCs,
+  RpcClientError.RpcClientError
+>;
+
+/** Provides the RPC client shared by all outputs in one webview. */
+export class Service extends Context.Service<Service, Interface>()(
+  "@marimo/RendererClient",
+) {}
+
+/**
+ * Builds a client over the messaging channel supplied by VS Code.
+ *
+ * The renderer must declare `requiresMessaging: "always"`. The reply listener
+ * is active before the first request and is removed when the layer closes.
+ */
+export const layer = (
+  channel: Pick<
+    vscode.RendererContext<unknown>,
+    "postMessage" | "onDidReceiveMessage"
+  >,
+) =>
+  Layer.effect(
+    Service,
+    Effect.gen(function* () {
+      const post = channel.postMessage?.bind(channel);
+      const listen = channel.onDidReceiveMessage?.bind(channel);
+      assert(
+        post && listen,
+        'Expected {"requiresMessaging": "always"} for marimo outputs.',
+      );
+      const replies =
+        yield* subscribeEvent<RpcMessage.FromServerEncoded>(listen);
+      return yield* RpcClient.make(Protocol.RPCs, {
+        // A reloaded webview can receive replies addressed to its predecessor.
+        generateRequestId: () => RpcMessage.RequestId(crypto.randomUUID()),
+      }).pipe(
+        Effect.provideService(RpcClient.Protocol, {
+          codecFor: RpcSerialization.json.codecFor,
+          supportsAck: false,
+          supportsTransferables: false,
+          send: (_, frame) => Effect.sync(() => post(frame)),
+          run: (_, receive) =>
+            replies.pipe(
+              Stream.runForEach(receive),
+              Effect.andThen(Effect.never),
+            ),
+        }),
+      );
+    }),
+  );

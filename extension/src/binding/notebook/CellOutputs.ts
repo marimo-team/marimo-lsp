@@ -12,10 +12,20 @@ import { Effect, HashMap, Option, Stream } from "effect";
 import type * as vscode from "vscode";
 
 import type * as VsCode from "../../platform/VsCode.ts";
+import * as RendererProtocol from "../../renderer/Protocol.ts";
 import * as Notebook from "./Notebook.ts";
 
 type Media = typeof Schemas.Media.Type;
+type CellID = typeof Schemas.CellId.Type;
 const tracebackMime = "application/vnd.marimo+traceback";
+
+// VS Code serializes the item. The renderer validates it before mounting the output.
+function rendererItem(
+  code: VsCode.Interface,
+  item: typeof RendererProtocol.OutputItem.Encoded,
+) {
+  return code.NotebookCellOutputItem.json(item, RendererProtocol.mimeType);
+}
 
 interface CellDisplay {
   lastResults?: readonly Notebook.CellResult[];
@@ -26,7 +36,17 @@ interface CellDisplay {
   renderedOutputs?: readonly vscode.NotebookCellOutput[];
 }
 
-function mediaItem(code: VsCode.Interface, { mimetype, data }: Media) {
+function mediaItem(
+  code: VsCode.Interface,
+  media: Media,
+  cellID?: CellID | null,
+) {
+  const { mimetype, data } = media;
+  // Only marimo custom elements need a widget connection. VS Code can render
+  // ordinary HTML and the other media types directly.
+  if (cellID && mimetype === "text/html" && data.includes("<marimo-")) {
+    return rendererItem(code, { cell_id: cellID, media });
+  }
   const base64 = /^data:[^,]*;base64,/.exec(data);
   const binary =
     (/^(image|audio|video)\//.test(mimetype) && mimetype !== "image/svg+xml") ||
@@ -44,7 +64,7 @@ function mediaItem(code: VsCode.Interface, { mimetype, data }: Media) {
   );
 }
 
-/** Orders console entries by sequence number, then adds the cell output and any error. */
+/** Orders console entries, the result, diagnostics, and links to related cells for display. */
 function renderOutputs(
   code: VsCode.Interface,
   result: Notebook.CellResult,
@@ -58,6 +78,7 @@ function renderOutputs(
     cache.set(record, output);
     return output;
   }
+  const cellID = result.execution.value.cell_id;
   const entries = Array.from(HashMap.values(result.consoles)).sort(
     (a, b) => a.seq - b.seq,
   );
@@ -65,13 +86,15 @@ function renderOutputs(
     render(entry, () => {
       const { content } = entry;
       return content.kind === "media"
-        ? mediaItem(code, content.media)
+        ? mediaItem(code, content.media, cellID)
         : code.NotebookCellOutputItem[content.stream](content.text);
     }),
   );
   const media = Option.flatMapNullishOr(result.output, ({ media }) => media);
   if (Option.isSome(media))
-    outputs.push(render(media.value, () => mediaItem(code, media.value)));
+    outputs.push(
+      render(media.value, () => mediaItem(code, media.value, cellID)),
+    );
   const state = result.execution.value.state;
   if (state.status !== "completed") return outputs;
   const { outcome } = state;
@@ -104,8 +127,27 @@ function renderOutputs(
       ]),
     );
   }
+  if (cellID && (outcome.kind === "failed" || outcome.kind === "skipped")) {
+    // The host includes the current cell in cross-cell diagnostics.
+    const diagnostic = outcome.kind === "failed" ? outcome.error : outcome;
+    const related = diagnostic.related.filter(
+      (entry) => entry.cell_id !== cellID,
+    );
+    if (related.length)
+      outputs.push(
+        new code.NotebookCellOutput([rendererItem(code, { related })]),
+      );
+  }
   return outputs;
 }
+
+// VS Code uses undefined when an execution has no success or failure status.
+const successByOutcome = {
+  succeeded: true,
+  failed: false,
+  skipped: undefined,
+  cancelled: undefined,
+};
 
 function endExecution(
   display: CellDisplay,
@@ -206,18 +248,12 @@ const updateCell = Effect.fnUntraced(function* (
     yield* updateDisplay;
     return;
   }
-  const success =
-    state.outcome.kind === "succeeded"
-      ? true
-      : state.outcome.kind === "failed"
-        ? false
-        : undefined;
   yield* updateDisplay.pipe(
     Effect.ensuring(
       Effect.sync(() =>
         endExecution(
           display,
-          success,
+          successByOutcome[state.outcome.kind],
           state.completed_at ? Date.parse(state.completed_at) : undefined,
         ),
       ),
