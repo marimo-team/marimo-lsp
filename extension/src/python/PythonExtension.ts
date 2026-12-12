@@ -6,7 +6,7 @@
 import * as py from "@vscode/python-extension";
 import { Context, Effect, Layer, Option, Queue, Scope, Stream } from "effect";
 
-import { acquireDisposable } from "../lib/acquireDisposable.ts";
+import * as VsCodeInterop from "../platform/VsCodeInterop.ts";
 
 /** Discovers and resolves Python environments for notebook controllers. */
 export interface Interface {
@@ -44,7 +44,7 @@ export const layer = Layer.effect(
 
     const subscribeEnvironmentChanges = Effect.gen(function* () {
       const queue = yield* Queue.unbounded<py.EnvironmentsChangeEvent>();
-      yield* acquireDisposable(() =>
+      yield* VsCodeInterop.acquireDisposable(() =>
         api.environments.onDidChangeEnvironments((event) => {
           Queue.offerUnsafe(queue, event);
         }),

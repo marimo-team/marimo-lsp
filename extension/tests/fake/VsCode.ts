@@ -14,11 +14,11 @@ import {
 import type * as vscode from "vscode";
 
 import { commandId } from "../../src/commands.ts";
-import { acquireDisposable } from "../../src/lib/acquireDisposable.ts";
 import * as Commands from "../../src/platform/Commands.ts";
 import * as Env from "../../src/platform/Env.ts";
 import * as Notebooks from "../../src/platform/Notebooks.ts";
 import * as VsCode from "../../src/platform/VsCode.ts";
+import * as VsCodeInterop from "../../src/platform/VsCodeInterop.ts";
 import * as Window from "../../src/platform/Window.ts";
 import * as Workspace from "../../src/platform/Workspace.ts";
 import {
@@ -293,7 +293,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
             ),
           )),
       createLogOutputChannel(name) {
-        return acquireDisposable(() => {
+        return VsCodeInterop.acquireDisposable(() => {
           const emitter = new EventEmitter<vscode.LogLevel>();
           return {
             name,
@@ -440,7 +440,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           ...data,
           ...loggerOptions?.additionalCommonProperties,
         });
-        return acquireDisposable(() => ({
+        return VsCodeInterop.acquireDisposable(() => ({
           isUsageEnabled: true,
           isErrorsEnabled: true,
           onDidChangeEnableStates: () => ({ dispose() {} }),

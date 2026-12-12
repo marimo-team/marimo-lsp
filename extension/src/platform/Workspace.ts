@@ -7,8 +7,7 @@ import { Context, Data, Effect, Layer, Queue, Scope, Stream } from "effect";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
-import { acquireDisposable } from "../lib/acquireDisposable.ts";
-import { subscribeEvent } from "../lib/subscribeEvent.ts";
+import * as VsCodeInterop from "./VsCodeInterop.ts";
 
 export class FileSystemError extends Data.TaggedError(
   "Workspace.FileSystemError",
@@ -162,7 +161,7 @@ export const layer = Layer.effect(
       impl: vscode.NotebookSerializer,
       options?: vscode.NotebookDocumentContentOptions,
     ) {
-      yield* acquireDisposable(() =>
+      yield* VsCodeInterop.acquireDisposable(() =>
         api.registerNotebookSerializer(notebookType, impl, options),
       );
     });
@@ -188,7 +187,9 @@ export const layer = Layer.effect(
       getTextDocuments: Effect.sync(() => api.textDocuments),
       getConfiguration,
       registerNotebookSerializer,
-      subscribeNotebookChanges: subscribeEvent(api.onDidChangeNotebookDocument),
+      subscribeNotebookChanges: VsCodeInterop.subscribeEvent(
+        api.onDidChangeNotebookDocument,
+      ),
       subscribeNotebookLifecycle: makeNotebookLifecycle(api),
       applyEdit,
     });
