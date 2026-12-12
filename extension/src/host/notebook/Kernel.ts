@@ -29,7 +29,7 @@ import {
   LocalCell,
 } from "../../binding/notebook/planCellEdit.ts";
 import type * as ExtensionContext from "../../platform/ExtensionContext.ts";
-import type { WidgetEvent } from "../../RendererProtocol.ts";
+import type { WidgetEvent } from "../../renderer/Protocol.ts";
 import type * as WidgetHost from "../../widgets/Host.ts";
 import * as Launcher from "../Launcher.ts";
 
@@ -256,47 +256,64 @@ export const make: (
           "notebook,document,cell,runtime,run,execution,output,console,marimo",
       },
     });
+
     yield* Stream.runForEach(hostEvents, (event) =>
       Effect.gen(function* () {
         const before = kernelDocument;
         kernelDocument = updateKernelDocument(kernelDocument, event);
+
         const record = yield* kernelEvent(event, notebookId, host.widgets);
         if (record) {
-          if (record._tag === "Reset") replay = [];
-          if (kernelDocument.live) yield* Queue.offer(events, [record]);
-          else replay.push(record);
+          if (record._tag === "Reset") {
+            replay = [];
+          }
+          if (kernelDocument.live) {
+            yield* Queue.offer(events, [record]);
+          } else {
+            replay.push(record);
+          }
         }
+
         if (event.event === "ready" && replay.length) {
           yield* Queue.offer(events, replay);
           replay = [];
         }
+
         const revision = Option.getOrUndefined(kernelDocument.confirmed);
         if (kernelDocument.live && revision && revision !== observed) {
           // Python created the cells that neither side has seen before.
           if (observed) {
             const created = new Map<CellId, LocalCell>();
             for (const id of revision.document.order) {
-              if (HashMap.has(observed.cells, id) || declared.has(id)) continue;
+              if (HashMap.has(observed.cells, id) || declared.has(id)) {
+                continue;
+              }
+
               const { name, config, code } = HashMap.getUnsafe(
                 revision.cells,
                 id,
               );
               created.set(id, { id, name, config, code: code ?? "" });
             }
-            if (created.size)
+
+            if (created.size) {
               yield* Queue.offer(edits, {
                 order: revision.document.order,
                 created,
               });
+            }
           }
           observed = revision;
         }
-        if (kernelDocument !== before)
+
+        if (kernelDocument !== before) {
           yield* SubscriptionRef.set(frames, kernelDocument);
+        }
         cursor = event.event === "reset" ? undefined : event.id;
       }),
     );
   });
+
   const hostExit = host.exitStatus.pipe(Effect.ignore({ log: true }));
   yield* Effect.gen(function* () {
     yield* read.pipe(
@@ -304,10 +321,13 @@ export const make: (
         Effect.logDebug("Notebook stream disconnected", error),
       ),
     );
+
     // Snapshot records do not have a cursor, so a partial snapshot cannot be resumed.
     kernelDocument =
       cursor === undefined ? emptyDocument : { ...kernelDocument, live: false };
-    if (cursor === undefined) replay = [Event.Reset()];
+    if (cursor === undefined) {
+      replay = [Event.Reset()];
+    }
     yield* SubscriptionRef.set(frames, kernelDocument);
   }).pipe(
     // Space out reconnect attempts in case the stream keeps closing immediately.
@@ -350,12 +370,18 @@ export const make: (
     );
   const initial = yield* waitForRevision();
   // The editor owns the blank placeholder supplied by marimo at startup.
-  for (const id of initial.document.order) declared.add(id);
+  for (const id of initial.document.order) {
+    declared.add(id);
+  }
+
   const waitForRuntime = Effect.fnUntraced(function* (
     runtime: typeof Schemas.Runtime.Type,
     until: "ready" | "ended",
   ) {
-    if (runtime.state.status === until) return undefined;
+    if (runtime.state.status === until) {
+      return undefined;
+    }
+
     const { state } = yield* waitFor((model) =>
       Option.filter(
         model.runtime,
@@ -364,7 +390,10 @@ export const make: (
           (seen.state.status === until || seen.state.status === "ended"),
       ),
     );
-    if (state.status === until) return undefined;
+    if (state.status === until) {
+      return undefined;
+    }
+
     return yield* Effect.fail(
       new Error({
         message:
@@ -402,7 +431,10 @@ export const make: (
   ) {
     // Reserve creates before writing. A late event or a lost receipt still belongs
     // to this declaration, and a later run can remove a cell the editor deleted.
-    for (const cell of cells) declared.add(cell.id);
+    for (const cell of cells) {
+      declared.add(cell.id);
+    }
+
     const submit = Effect.fnUntraced(function* (version: number) {
       let confirmed = yield* waitForRevision(version);
       for (let writes = 0; ; writes++) {
@@ -416,21 +448,29 @@ export const make: (
           confirmed.document.order_etag,
           declared,
         );
-        if (!changes.length) break;
-        if (writes === 2)
+        if (!changes.length) {
+          break;
+        }
+        if (writes === 2) {
           return yield* Effect.fail(
             new Error({
               message: "The notebook changed again while preparing the run.",
             }),
           );
+        }
+
         const receipt = yield* host.client.edit({
           ...mutation(),
           payload: { changes },
         });
         confirmed = yield* waitForRevision(receipt.document.version);
       }
+
       declared.clear();
-      for (const cell of cells) declared.add(cell.id);
+      for (const cell of cells) {
+        declared.add(cell.id);
+      }
+
       const runtime = yield* host.client.start({
         ...mutation(),
         payload: {},

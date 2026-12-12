@@ -105,6 +105,7 @@ export interface Interface {
   readonly activeNotebookEditorChanges: Stream.Stream<
     Option.Option<vscode.NotebookEditor>
   >;
+  /** Emits the visible notebook editors on subscription and whenever the list changes. */
   readonly visibleNotebookEditorsChanges: Stream.Stream<
     readonly vscode.NotebookEditor[]
   >;
@@ -286,7 +287,10 @@ export const layer = Layer.effect(
                 tab.input.uri.toString() === uri.toString(),
             ),
         );
-        if (Option.isNone(tab)) return undefined;
+        if (Option.isNone(tab)) {
+          return undefined;
+        }
+
         return yield* Effect.promise(() => api.tabGroups.close(tab.value));
       },
     );
@@ -358,7 +362,9 @@ export const layer = Layer.effect(
                 },
               });
               cancellation = token.onCancellationRequested(() => interrupt());
-              if (completed) cancellation.dispose();
+              if (completed) {
+                cancellation.dispose();
+              }
             }),
         );
       });
@@ -392,11 +398,13 @@ export const layer = Layer.effect(
       visibleNotebookEditorsChanges: Stream.callback<
         ReadonlyArray<vscode.NotebookEditor>
       >((queue) =>
-        acquireDisposable(() =>
-          api.onDidChangeVisibleNotebookEditors((e) =>
-            Queue.offerUnsafe(queue, e),
-          ),
-        ),
+        acquireDisposable(() => {
+          const subscription = api.onDidChangeVisibleNotebookEditors(
+            (editors) => Queue.offerUnsafe(queue, editors),
+          );
+          Queue.offerUnsafe(queue, api.visibleNotebookEditors);
+          return subscription;
+        }),
       ),
       visibleTextEditorsChanges: Stream.callback<
         ReadonlyArray<vscode.TextEditor>
