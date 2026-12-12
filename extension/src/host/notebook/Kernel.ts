@@ -26,14 +26,11 @@ import {
 import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
-import {
-  planCellEdit,
-  LocalCell,
-} from "../../binding/notebook/planCellEdit.ts";
 import * as ExtensionContext from "../../platform/ExtensionContext.ts";
 import type * as WidgetHost from "../../widgets/Host.ts";
 import type { WidgetEvent } from "../../widgets/Messages.ts";
 import * as Launcher from "../Launcher.ts";
+import { planCellEdit, LocalCell } from "./planCellEdit.ts";
 
 type CellId = typeof Schemas.CellId.Type;
 type Run = typeof Schemas.Run.Type;

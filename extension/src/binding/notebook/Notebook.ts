@@ -31,13 +31,14 @@ import type * as vscode from "vscode";
 import { VscodeNotebookCellSchema } from "../../commands/Invocation.ts";
 import { LanguageId } from "../../constants.ts";
 import * as Kernel from "../../host/notebook/Kernel.ts";
+import { LocalCell } from "../../host/notebook/planCellEdit.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 import type {
   Client as WidgetClient,
   WidgetEvent,
 } from "../../widgets/Messages.ts";
 import * as WidgetState from "../../widgets/State.ts";
-import { LocalCell, matchCells } from "./planCellEdit.ts";
+import { matchCells } from "./matchCells.ts";
 
 type CellId = typeof S.CellId.Type;
 type ExecutionId = typeof S.ExecutionId.Type;
