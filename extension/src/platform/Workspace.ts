@@ -61,8 +61,9 @@ export const makeWatchNotebooks = (source: NotebookSource) =>
       type: keyof NotebookHandlers,
       document: vscode.NotebookDocument,
     ) => {
-      if (document.notebookType === notebookType)
+      if (document.notebookType === notebookType) {
         Queue.offerUnsafe(events, { type, document });
+      }
     };
     yield* VsCodeInterop.acquireDisposable(() =>
       source.onDidOpenNotebookDocument((doc) => enqueue("opened", doc)),
@@ -89,17 +90,25 @@ export const makeWatchNotebooks = (source: NotebookSource) =>
     // A document can appear in both the snapshot and the open queue.
     const opened = new WeakSet<vscode.NotebookDocument>();
     const open = (document: vscode.NotebookDocument) => {
-      if (document.isClosed || opened.has(document)) return Effect.void;
+      if (document.isClosed || opened.has(document)) {
+        return Effect.void;
+      }
       opened.add(document);
       return handlers.opened(document);
     };
     for (const document of source.notebookDocuments) {
-      if (document.notebookType === notebookType) yield* open(document);
+      if (document.notebookType === notebookType) {
+        yield* open(document);
+      }
     }
     yield* Stream.fromQueue(events).pipe(
       Stream.runForEach(({ type, document }) => {
-        if (type === "opened") return open(document);
-        if (type === "closed") return handlers.closed(document);
+        if (type === "opened") {
+          return open(document);
+        }
+        if (type === "closed") {
+          return handlers.closed(document);
+        }
         return document.isClosed ? Effect.void : handlers.changed(document);
       }),
       Effect.forkScoped,
@@ -125,7 +134,9 @@ export const makeNotebookSerializer = Effect.fnUntraced(function* (
     token: vscode.CancellationToken,
     task: () => Effect.Effect<A, Error>,
   ) => {
-    if (token.isCancellationRequested) return run(Effect.interrupt);
+    if (token.isCancellationRequested) {
+      return run(Effect.interrupt);
+    }
     const controller = new AbortController();
     const listener = token.onCancellationRequested(() => controller.abort());
     try {

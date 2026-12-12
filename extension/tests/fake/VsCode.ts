@@ -42,8 +42,9 @@ export const insertNotebookCells: Workspace.Interface["insertNotebookCells"] = (
   insertions,
 ) =>
   Effect.sync(() => {
-    if (!(document instanceof NotebookDocument))
+    if (!(document instanceof NotebookDocument)) {
       throw new Error("Expected a test notebook");
+    }
     for (const { index, cells } of insertions) {
       document.insertCells(
         index,

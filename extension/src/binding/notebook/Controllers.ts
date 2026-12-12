@@ -78,7 +78,9 @@ export const layer = Layer.effectDiscard(
         }
       }
       for (const env of environments) {
-        if (controllerScopes.has(env.path)) continue;
+        if (controllerScopes.has(env.path)) {
+          continue;
+        }
         const controllerScope = yield* Scope.fork(scope);
         yield* registerController(env).pipe(Scope.provide(controllerScope));
         controllerScopes.set(env.path, controllerScope);

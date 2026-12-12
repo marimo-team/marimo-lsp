@@ -68,36 +68,35 @@ function renderOutputs(
   result: Notebook.CellResult,
   cache: WeakMap<object, vscode.NotebookCellOutput>,
 ) {
-  // Keep output objects for unchanged records so the editor can skip their slots.
-  function render(record: object, item: () => vscode.NotebookCellOutput) {
-    const previous = cache.get(record);
-    if (previous) {
-      return previous;
-    }
-
-    const output = item();
-    cache.set(record, output);
-    return output;
-  }
-
   const cellId = result.execution.value.cell_id;
   const entries = Array.from(HashMap.values(result.consoles)).sort(
     (a, b) => a.seq - b.seq,
   );
-  const outputs = entries.map((entry) =>
-    render(entry, () => {
-      const { content } = entry;
-      return content.kind === "media"
-        ? mediaItem(output, content.media, cellId)
-        : output[content.stream](content.text);
-    }),
-  );
 
-  const media = Option.flatMapNullishOr(result.output, ({ media }) => media);
-  if (Option.isSome(media)) {
-    outputs.push(
-      render(media.value, () => mediaItem(output, media.value, cellId)),
-    );
+  // Reuse unchanged output objects so the editor can skip their slots.
+  const outputs: vscode.NotebookCellOutput[] = [];
+  for (const entry of entries) {
+    let rendered = cache.get(entry);
+    if (!rendered) {
+      const { content } = entry;
+      if (content.kind === "media") {
+        rendered = mediaItem(output, content.media, cellId);
+      } else {
+        rendered = output[content.stream](content.text);
+      }
+      cache.set(entry, rendered);
+    }
+    outputs.push(rendered);
+  }
+
+  const media = Option.getOrUndefined(result.output)?.media;
+  if (media) {
+    let rendered = cache.get(media);
+    if (!rendered) {
+      rendered = mediaItem(output, media, cellId);
+      cache.set(media, rendered);
+    }
+    outputs.push(rendered);
   }
 
   const state = result.execution.value.state;
@@ -120,14 +119,14 @@ function renderOutputs(
     }
 
     const { name, message, traceback } = outcome.error;
-    const error = new Error(message);
-    error.name = name ?? "Error";
-    error.stack = traceback?.mimetype === "text/plain" ? traceback.data : "";
-    outputs.push(
-      traceback && traceback.mimetype !== "text/plain"
-        ? mediaItem(output, traceback)
-        : output.error(error),
-    );
+    if (traceback && traceback.mimetype !== "text/plain") {
+      outputs.push(mediaItem(output, traceback));
+    } else {
+      const error = new Error(message);
+      error.name = name ?? "Error";
+      error.stack = traceback?.data ?? "";
+      outputs.push(output.error(error));
+    }
   } else if (outcome.kind === "skipped") {
     outputs.push(output.text(outcome.message));
   }
@@ -155,11 +154,17 @@ const successByOutcome = {
 };
 
 function executionState(
-  state: Notebook.CellResult["execution"]["value"]["state"],
+  state: (typeof Schemas.Execution.Type)["state"],
 ): CellExecution.State {
-  if (state.status === "queued") return { status: "queued" };
+  if (state.status === "queued") {
+    return { status: "queued" };
+  }
+
   const startedAt = state.started_at ? Date.parse(state.started_at) : undefined;
-  if (state.status !== "completed") return { status: "running", startedAt };
+  if (state.status !== "completed") {
+    return { status: "running", startedAt };
+  }
+
   return {
     status: "completed",
     startedAt,
@@ -186,11 +191,14 @@ const updateCell = Effect.fnUntraced(function* (
     const { state, created_at } = result.execution.value;
     if (state.status !== "completed") {
       pending = result;
-    } else if (
-      Notebook.canRetainResult(result) &&
-      (!completed ||
-        (created_at ?? "") >= (completed.execution.value.created_at ?? ""))
-    ) {
+      continue;
+    }
+    if (!Notebook.canRetainResult(result)) {
+      continue;
+    }
+
+    const latestCreatedAt = completed?.execution.value.created_at ?? "";
+    if ((created_at ?? "") >= latestCreatedAt) {
       completed = result;
     }
   }
@@ -206,13 +214,13 @@ const updateCell = Effect.fnUntraced(function* (
   let outputs: readonly vscode.NotebookCellOutput[] | undefined;
   if (visible && display.displayedResult !== visible) {
     const next = renderOutputs(controller.outputs, visible, cache);
-    if (
-      next.length ||
-      Option.exists(visible.output, ({ media }) => media === null) ||
+    const cleared = Option.getOrUndefined(visible.output)?.media === null;
+    const sameRun =
       display.displayedResult?.execution.value.id ===
-        visible.execution.value.id ||
-      state.status === "completed"
-    ) {
+      visible.execution.value.id;
+
+    // Keep the previous run visible while the new run waits for its first output.
+    if (next.length > 0 || cleared || sameRun || state.status === "completed") {
       outputs = next;
     }
   }
@@ -222,7 +230,9 @@ const updateCell = Effect.fnUntraced(function* (
     state: executionState(state),
     outputs,
   });
-  if (outputs) display.displayedResult = visible;
+  if (outputs) {
+    display.displayedResult = visible;
+  }
 });
 
 /**
@@ -292,7 +302,9 @@ export const renderChanges = Effect.fn("CellOutputs.renderChanges")(function* (
     ),
     Effect.ensuring(
       Effect.gen(function* () {
-        for (const display of displays.values()) yield* display.execution.end;
+        for (const display of displays.values()) {
+          yield* display.execution.end;
+        }
       }),
     ),
   );

@@ -57,13 +57,13 @@ const sameOutputs = Equivalence.Array(
 );
 
 /** Keeps one VS Code task per cell and replaces it when the run ID changes. */
-export function make(create: () => Task) {
+export function make(createTask: () => Task) {
   let executionId: string | undefined;
   let task: Task | undefined;
   let started = false;
   let rendered: readonly vscode.NotebookCellOutput[] | undefined;
 
-  function finish(success?: boolean, time?: number) {
+  function finishTask(success?: boolean, time?: number) {
     const current = task;
     task = undefined;
     started = false;
@@ -72,58 +72,72 @@ export function make(create: () => Task) {
 
   const end = Effect.sync(() => {
     executionId = undefined;
-    finish();
+    finishTask();
   });
 
-  // Keep stable slots so the webview can preserve their heights.
   const setOutputs = Effect.fnUntraced(function* (
     current: Task,
     next: readonly vscode.NotebookCellOutput[],
   ) {
     const slots = current.cell.outputs;
+    // Replace everything on the first render, if the editor changed the slot
+    // count, or if we need to remove old outputs.
     if (slots.length !== rendered?.length || next.length < slots.length) {
       yield* Effect.tryPromise(() => current.replaceOutput(next));
-    } else {
-      for (const [index, slot] of slots.entries()) {
-        if (rendered[index] !== next[index]) {
-          yield* Effect.tryPromise(() =>
-            current.replaceOutputItems(next[index].items, slot),
-          );
-        }
-      }
-      if (next.length > slots.length) {
-        yield* Effect.tryPromise(() =>
-          current.appendOutput(next.slice(slots.length)),
-        );
-      }
+      return;
     }
-    rendered = next;
+
+    // Reuse existing slots so the webview can preserve their heights.
+    for (const [index, slot] of slots.entries()) {
+      if (rendered[index] === next[index]) {
+        continue;
+      }
+      yield* Effect.tryPromise(() =>
+        current.replaceOutputItems(next[index].items, slot),
+      );
+    }
+
+    if (next.length > slots.length) {
+      const added = next.slice(slots.length);
+      yield* Effect.tryPromise(() => current.appendOutput(added));
+    }
   });
 
   const update = Effect.fn("CellExecution.update")(
     function* ({ id, state, outputs }: Update) {
       if (executionId !== id) {
-        finish();
+        finishTask();
         executionId = id;
       } else if (!task && state.status === "completed") {
-        // Late output needs a new task, but replaying the same result does not.
-        if (!outputs || (rendered && sameOutputs(rendered, outputs))) return;
+        // Only reopen a completed run if new output arrived.
+        if (!outputs || (rendered && sameOutputs(rendered, outputs))) {
+          return;
+        }
       }
 
-      const current = (task ??= create());
-      if (state.status !== "queued" && !started) {
-        current.start(state.startedAt);
+      if (!task) {
+        task = createTask();
+      }
+      if (!started && state.status !== "queued") {
+        task.start(state.startedAt);
         started = true;
       }
-      if (outputs) yield* setOutputs(current, outputs);
+
+      if (outputs) {
+        yield* setOutputs(task, outputs);
+        rendered = outputs;
+      }
     },
-    (effect, { state }) =>
-      state.status === "completed"
-        ? Effect.ensuring(
-            effect,
-            Effect.sync(() => finish(state.success, state.completedAt)),
-          )
-        : effect,
+    (effect, { state }) => {
+      if (state.status !== "completed") {
+        return effect;
+      }
+      // End the task even if writing the last output fails.
+      return Effect.ensuring(
+        effect,
+        Effect.sync(() => finishTask(state.success, state.completedAt)),
+      );
+    },
   );
 
   return { update, end };

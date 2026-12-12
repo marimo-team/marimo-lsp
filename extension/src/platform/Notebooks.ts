@@ -155,7 +155,9 @@ export const makeRegisterController = (
         >();
         yield* Stream.runForEach(changes, ({ notebook, selected }) => {
           const key = Equal.byReferenceUnsafe(notebook);
-          if (!selected) return FiberMap.remove(selections, key);
+          if (!selected) {
+            return FiberMap.remove(selections, key);
+          }
           return FiberMap.run(
             selections,
             key,
