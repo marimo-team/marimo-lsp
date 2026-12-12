@@ -107,18 +107,20 @@
   background: var(--vscode-list-hoverBackground, #2a2d2e);
 }
 
-/**
- * Set minimum height for cell outputs containing elements with large popovers
- * This prevents popovers from being cut off in VS Code's output rendering
- */
-.marimo-cell-output:has(
-  marimo-date,
-  marimo-date-range,
-  marimo-datetime,
-  marimo-dropdown[data-searchable="true"],
-  marimo-multiselect
+/* VS Code draws the next editor over popups that extend beyond the output.
+ * Selects mount a dialog inside the output, so reserve space only while open. */
+.marimo-cell-output:where(
+  :has(marimo-dropdown[data-searchable="true"], marimo-multiselect):has(
+    [role="dialog"]
+  )
 ) {
   min-height: 350px;
+}
+
+/* Calendars mount outside the output. Always leave room for a six-week month,
+ * which reaches about 406px from the top of a single-control output. */
+.marimo-cell-output:has(marimo-date, marimo-date-range, marimo-datetime) {
+  min-height: 410px;
 }
 
 [data-vscode-theme-kind="vscode-dark"] .codehilite,
