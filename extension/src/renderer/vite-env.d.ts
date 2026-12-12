@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 /// <reference types="vite/client" />
 
 declare module "virtual:stylesheet" {

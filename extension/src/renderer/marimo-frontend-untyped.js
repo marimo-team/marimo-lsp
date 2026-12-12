@@ -5,7 +5,7 @@
  *
  * Vite bundles these JavaScript exports without asking TypeScript to check
  * marimo's editor under the extension's compiler settings. Keep the types
- * used by the renderer in `MarimoFrontend.ts`. Import small, independent
+ * used by the renderer in `MarimoFrontend.tsx`. Import small, independent
  * frontend modules directly there whenever possible.
  */
 
