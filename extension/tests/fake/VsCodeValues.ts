@@ -157,21 +157,6 @@ export class NotebookEdit implements vscode.NotebookEdit {
   }
 }
 
-export class NotebookCellStatusBarItem
-  implements vscode.NotebookCellStatusBarItem
-{
-  text: string;
-  alignment: vscode.NotebookCellStatusBarAlignment;
-  command?: string | vscode.Command;
-  tooltip?: string;
-  priority?: number;
-  accessibilityInformation?: vscode.AccessibilityInformation;
-  constructor(text: string, alignment: vscode.NotebookCellStatusBarAlignment) {
-    this.text = text;
-    this.alignment = alignment;
-  }
-}
-
 export class Uri implements vscode.Uri {
   static parse(value: string, _strict?: boolean): Uri {
     const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value);
@@ -329,7 +314,7 @@ export function createNotebookUri(path: string): Uri {
   return Uri.file(path);
 }
 
-export class Position implements vscode.Position {
+class Position implements vscode.Position {
   readonly line: number;
   readonly character: number;
 
@@ -410,7 +395,7 @@ export class Position implements vscode.Position {
   }
 }
 
-export class Range implements vscode.Range {
+class Range implements vscode.Range {
   readonly start: Position;
   readonly end: Position;
 
@@ -510,60 +495,7 @@ export class Range implements vscode.Range {
   }
 }
 
-export class RelativePattern implements vscode.RelativePattern {
-  baseUri: vscode.Uri;
-  base: string;
-  pattern: string;
-
-  constructor(
-    base: vscode.WorkspaceFolder | vscode.Uri | string,
-    pattern: string,
-  ) {
-    if (typeof base === "string") {
-      this.baseUri = Uri.file(base);
-    } else if ("uri" in base) {
-      this.baseUri = base.uri;
-    } else {
-      this.baseUri = base;
-    }
-    this.base = this.baseUri.fsPath;
-    this.pattern = pattern;
-  }
-}
-
-export class CodeLens implements vscode.CodeLens {
-  readonly range: Range;
-  command?: vscode.Command;
-  readonly isResolved: boolean;
-
-  constructor(range: Range, command?: vscode.Command) {
-    this.range = range;
-    this.command = command;
-    this.isResolved = command !== undefined;
-  }
-}
-
-export class SemanticTokensLegend implements vscode.SemanticTokensLegend {
-  readonly tokenTypes: string[];
-  readonly tokenModifiers: string[];
-
-  constructor(tokenTypes: string[], tokenModifiers: string[] = []) {
-    this.tokenTypes = tokenTypes;
-    this.tokenModifiers = tokenModifiers;
-  }
-}
-
-export class SemanticTokens implements vscode.SemanticTokens {
-  readonly resultId: string | undefined;
-  readonly data: Uint32Array;
-
-  constructor(data: Uint32Array, resultId?: string) {
-    this.data = data;
-    this.resultId = resultId;
-  }
-}
-
-export class Selection extends Range implements vscode.Selection {
+class Selection extends Range implements vscode.Selection {
   readonly anchor: Position;
   readonly active: Position;
 
@@ -611,7 +543,7 @@ export class Selection extends Range implements vscode.Selection {
   }
 }
 
-export class TextEdit implements vscode.TextEdit {
+class TextEdit implements vscode.TextEdit {
   static replace(range: Range, newText: string): TextEdit {
     return new TextEdit(range, newText);
   }
@@ -768,107 +700,6 @@ export class EventEmitter<T> implements vscode.EventEmitter<T> {
   dispose(): void {
     this.#disposed = true;
     this.#emitter.removeAllListeners();
-  }
-}
-
-export class ThemeColor implements vscode.ThemeColor {
-  readonly id: string;
-  constructor(id: string) {
-    this.id = id;
-  }
-}
-
-export class ThemeIcon implements vscode.ThemeIcon {
-  static readonly File = new ThemeIcon("file");
-  static readonly Folder = new ThemeIcon("folder");
-  readonly id: string;
-  readonly color?: ThemeColor | undefined;
-  constructor(id: string, color?: ThemeColor) {
-    this.id = id;
-    this.color = color;
-  }
-}
-
-export class MarkdownString implements vscode.MarkdownString {
-  value: string;
-  isTrusted?: boolean | { readonly enabledCommands: readonly string[] };
-  supportThemeIcons?: boolean;
-  supportHtml?: boolean;
-  baseUri?: Uri;
-  constructor(value?: string, supportThemeIcons?: boolean) {
-    this.value = value ?? "";
-    this.supportThemeIcons = supportThemeIcons;
-  }
-  appendText(value: string): MarkdownString {
-    // Escape markdown special characters
-    const escaped = value
-      .replace(/\\/g, "\\\\")
-      .replace(/`/g, "\\`")
-      .replace(/\*/g, "\\*")
-      .replace(/_/g, "\\_")
-      .replace(/\{/g, "\\{")
-      .replace(/\}/g, "\\}")
-      .replace(/\[/g, "\\[")
-      .replace(/\]/g, "\\]")
-      .replace(/\(/g, "\\(")
-      .replace(/\)/g, "\\)")
-      .replace(/#/g, "\\#")
-      .replace(/\+/g, "\\+")
-      .replace(/-/g, "\\-")
-      .replace(/\./g, "\\.")
-      .replace(/!/g, "\\!");
-    this.value += escaped;
-    return this;
-  }
-  appendMarkdown(value: string): MarkdownString {
-    this.value += value;
-    return this;
-  }
-  appendCodeblock(value: string, language?: string): MarkdownString {
-    this.value += `\n\`\`\`${language ?? ""}\n`;
-    this.value += value;
-    this.value += "\n```\n";
-    return this;
-  }
-}
-
-export class TreeItem implements vscode.TreeItem {
-  label?: string | vscode.TreeItemLabel;
-  id?: string;
-  iconPath?: string | vscode.IconPath;
-  description?: string | boolean;
-  resourceUri?: Uri;
-  tooltip?: string | vscode.MarkdownString | undefined;
-  command?: vscode.Command;
-  collapsibleState?: vscode.TreeItemCollapsibleState;
-  contextValue?: string;
-  accessibilityInformation?: vscode.AccessibilityInformation;
-  checkboxState?:
-    | vscode.TreeItemCheckboxState
-    | {
-        readonly state: vscode.TreeItemCheckboxState;
-        readonly tooltip?: string;
-        readonly accessibilityInformation?: vscode.AccessibilityInformation;
-      };
-
-  constructor(
-    label: string | vscode.TreeItemLabel,
-    collapsibleState?: vscode.TreeItemCollapsibleState,
-  );
-  constructor(
-    resourceUri: Uri,
-    collapsibleState?: vscode.TreeItemCollapsibleState,
-  );
-  constructor(
-    labelOrResourceUri: string | vscode.TreeItemLabel | Uri,
-    collapsibleState?: vscode.TreeItemCollapsibleState,
-  ) {
-    if (labelOrResourceUri instanceof Uri) {
-      this.resourceUri = labelOrResourceUri;
-    } else {
-      this.label = labelOrResourceUri;
-    }
-    this.collapsibleState = collapsibleState;
   }
 }
 
@@ -1167,268 +998,6 @@ export class NotebookEditor implements vscode.NotebookEditor {
     this.selections = [];
     this.viewColumn = undefined;
     this.revealRange = () => Promise.resolve();
-  }
-}
-
-export class CompletionItem implements vscode.CompletionItem {
-  label: string | vscode.CompletionItemLabel;
-  kind?: vscode.CompletionItemKind;
-  tags?: readonly vscode.CompletionItemTag[];
-  detail?: string;
-  documentation?: string | vscode.MarkdownString;
-  sortText?: string;
-  filterText?: string;
-  preselect?: boolean;
-  insertText?: string | vscode.SnippetString;
-  range?: Range | { inserting: vscode.Range; replacing: vscode.Range };
-  commitCharacters?: string[];
-  keepWhitespace?: boolean;
-  textEdit?: vscode.TextEdit;
-  additionalTextEdits?: vscode.TextEdit[];
-  command?: vscode.Command;
-  constructor(
-    label: string | vscode.CompletionItemLabel,
-    kind?: vscode.CompletionItemKind,
-  ) {
-    this.label = label;
-    this.kind = kind;
-  }
-}
-
-export class CompletionList<
-  T extends CompletionItem = CompletionItem,
-> implements vscode.CompletionList<T> {
-  isIncomplete: boolean;
-  items: T[];
-  constructor(items: T[], isIncomplete = false) {
-    this.items = items;
-    this.isIncomplete = isIncomplete;
-  }
-}
-
-export class Location implements vscode.Location {
-  uri: Uri;
-  range: vscode.Range;
-  constructor(uri: Uri, range: vscode.Range) {
-    this.uri = uri;
-    this.range = range;
-  }
-}
-/**
- * A hover represents additional information for a symbol or word. Hovers are
- * rendered in a tooltip-like widget.
- */
-export class Hover implements vscode.Hover {
-  contents: Array<MarkdownString | vscode.MarkedString>;
-  range?: Range;
-  constructor(
-    contents:
-      | MarkdownString
-      | vscode.MarkedString
-      | Array<MarkdownString | vscode.MarkedString>,
-    range?: Range,
-  ) {
-    this.contents = Array.isArray(contents) ? contents : [contents];
-    this.range = range;
-  }
-}
-
-export class DocumentHighlight implements vscode.DocumentHighlight {
-  range: Range;
-  kind?: vscode.DocumentHighlightKind;
-  constructor(range: Range, kind?: vscode.DocumentHighlightKind) {
-    this.range = range;
-    this.kind = kind;
-  }
-}
-
-export class DocumentSymbol implements vscode.DocumentSymbol {
-  name: string;
-  detail: string;
-  kind: vscode.SymbolKind;
-  tags?: readonly vscode.SymbolTag[];
-  range: Range;
-  selectionRange: Range;
-  children: DocumentSymbol[] = [];
-  constructor(
-    name: string,
-    detail: string,
-    kind: vscode.SymbolKind,
-    range: Range,
-    selectionRange: Range,
-  ) {
-    this.name = name;
-    this.detail = detail;
-    this.kind = kind;
-    this.range = range;
-    this.selectionRange = selectionRange;
-  }
-}
-
-export class FoldingRange implements vscode.FoldingRange {
-  start: number;
-  end: number;
-  kind?: vscode.FoldingRangeKind;
-  constructor(start: number, end: number, kind?: vscode.FoldingRangeKind) {
-    this.start = start;
-    this.end = end;
-    this.kind = kind;
-  }
-}
-
-export class SelectionRange implements vscode.SelectionRange {
-  range: Range;
-  parent?: SelectionRange;
-  constructor(range: Range, parent?: SelectionRange) {
-    this.range = range;
-    this.parent = parent;
-  }
-}
-
-export class CodeActionKind {
-  readonly value: string;
-  private constructor(value: string) {
-    this.value = value;
-  }
-  static readonly Empty = new CodeActionKind("");
-  static readonly QuickFix = new CodeActionKind("quickfix");
-  static readonly Refactor = new CodeActionKind("refactor");
-  static readonly Source = new CodeActionKind("source");
-  static readonly RefactorExtract = new CodeActionKind("refactor.extract");
-  static readonly RefactorInline = new CodeActionKind("refactor.inline");
-  static readonly RefactorMove = new CodeActionKind("refactor.move");
-  static readonly RefactorRewrite = new CodeActionKind("refactor.rewrite");
-  static readonly SourceFixAll = new CodeActionKind("source.fixAll");
-  static readonly SourceOrganizeImports = new CodeActionKind(
-    "source.organizeImports",
-  );
-  static readonly Notebook = new CodeActionKind("notebook");
-  append(part: string): CodeActionKind {
-    const value = this.value ? `${this.value}.${part}` : part;
-    return new CodeActionKind(value);
-  }
-  intersects(other: CodeActionKind): boolean {
-    return this.contains(other) || other.contains(this);
-  }
-  contains(other: CodeActionKind): boolean {
-    return (
-      other.value === this.value || other.value.startsWith(`${this.value}.`)
-    );
-  }
-}
-
-export class CodeAction {
-  title: string;
-  edit?: WorkspaceEdit;
-  diagnostics?: Diagnostic[];
-  command?: vscode.Command;
-  kind?: CodeActionKind;
-  isPreferred?: boolean;
-  disabled?: { readonly reason: string };
-  constructor(title: string, kind?: CodeActionKind) {
-    this.title = title;
-    this.kind = kind;
-  }
-}
-
-export class SnippetString implements vscode.SnippetString {
-  value: string;
-  constructor(value?: string) {
-    this.value = value ?? "";
-  }
-  appendText(): SnippetString {
-    return this;
-  }
-  appendTabstop(): SnippetString {
-    return this;
-  }
-  appendPlaceholder(): SnippetString {
-    return this;
-  }
-  appendChoice(): SnippetString {
-    return this;
-  }
-  appendVariable(): SnippetString {
-    return this;
-  }
-}
-
-export class InlayHintLabelPart implements vscode.InlayHintLabelPart {
-  value: string;
-  tooltip?: string | MarkdownString;
-  location?: Location;
-  command?: vscode.Command;
-  constructor(value: string) {
-    this.value = value;
-  }
-}
-
-export class InlayHint implements vscode.InlayHint {
-  position: Position;
-  label: string | InlayHintLabelPart[];
-  kind?: vscode.InlayHintKind;
-  textEdits?: TextEdit[];
-  tooltip?: string | MarkdownString;
-  paddingLeft?: boolean;
-  paddingRight?: boolean;
-  constructor(
-    position: Position,
-    label: string | InlayHintLabelPart[],
-    kind?: vscode.InlayHintKind,
-  ) {
-    this.position = position;
-    this.label = label;
-    this.kind = kind;
-  }
-}
-
-export class SignatureHelp implements vscode.SignatureHelp {
-  signatures: SignatureInformation[] = [];
-  activeSignature = 0;
-  activeParameter = 0;
-}
-
-export class SignatureInformation implements vscode.SignatureInformation {
-  label: string;
-  documentation?: string | MarkdownString;
-  parameters: vscode.ParameterInformation[];
-  activeParameter?: number;
-  constructor(label: string, documentation?: string | MarkdownString) {
-    this.label = label;
-    this.documentation = documentation;
-    this.parameters = [];
-  }
-}
-
-export class ParameterInformation implements vscode.ParameterInformation {
-  label: string | [number, number];
-  documentation?: string | MarkdownString;
-  constructor(
-    label: string | [number, number],
-    documentation?: string | MarkdownString,
-  ) {
-    this.label = label;
-    this.documentation = documentation;
-  }
-}
-
-export class Diagnostic implements vscode.Diagnostic {
-  range: Range;
-  message: string;
-  severity: vscode.DiagnosticSeverity;
-  source?: string;
-  code?: string | number | { value: string | number; target: vscode.Uri };
-  relatedInformation?: vscode.DiagnosticRelatedInformation[];
-  tags?: vscode.DiagnosticTag[];
-
-  constructor(
-    range: Range,
-    message: string,
-    severity?: vscode.DiagnosticSeverity,
-  ) {
-    this.range = range;
-    this.message = message;
-    this.severity = severity ?? 0; // Error
   }
 }
 
