@@ -83,3 +83,22 @@ Vitest.it.effect("waits for asynchronous disposal on scope exit", () =>
     Vitest.expect(released).toBe(true);
   }),
 );
+
+Vitest.it.effect("keeps changes emitted while reading the snapshot", () =>
+  Effect.gen(function* () {
+    let notify: (value: number) => void = () => {};
+    const events = yield* VsCodeInterop.subscribeEvent<number>(
+      (emit) => {
+        notify = emit;
+        return { dispose() {} };
+      },
+      () => {
+        notify(1);
+        return 2;
+      },
+    );
+    notify(3);
+    const received = yield* events.pipe(Stream.take(3), Stream.runCollect);
+    Vitest.expect(Array.from(received)).toEqual([1, 2, 3]);
+  }),
+);

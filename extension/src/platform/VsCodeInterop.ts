@@ -20,11 +20,13 @@ export function acquireDisposable<T extends Disposable>(
 /**
  * Returns a stream that buffers VS Code events as soon as the effect runs.
  *
+ * An optional snapshot is read after the listener is installed.
  * Subscribe before starting an operation that can emit immediately. Each
  * subscription owns a listener and a queue until the caller's scope closes.
  */
 export const subscribeEvent = Effect.fnUntraced(function* <A>(
   event: vscode.Event<A>,
+  snapshot?: () => A,
 ) {
   const queue = yield* Effect.acquireRelease(
     Queue.unbounded<A>(),
@@ -33,6 +35,7 @@ export const subscribeEvent = Effect.fnUntraced(function* <A>(
   yield* acquireDisposable(() =>
     event((value) => Queue.offerUnsafe(queue, value)),
   );
+  if (snapshot) Queue.offerUnsafe(queue, snapshot());
   return Stream.fromQueue(queue);
 });
 

@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option, Queue, Scope, Stream } from "effect";
+import { Context, Effect, Layer, Option, Scope, Stream } from "effect";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
@@ -134,16 +134,11 @@ export const layer = Layer.effect(
         Option.fromNullishOr(api.activeTextEditor),
       ),
       closeTextEditorTab,
-      visibleNotebookEditorsChanges: Stream.callback<
-        ReadonlyArray<vscode.NotebookEditor>
-      >((queue) =>
-        VsCodeInterop.acquireDisposable(() => {
-          const subscription = api.onDidChangeVisibleNotebookEditors(
-            (editors) => Queue.offerUnsafe(queue, editors),
-          );
-          Queue.offerUnsafe(queue, api.visibleNotebookEditors);
-          return subscription;
-        }),
+      visibleNotebookEditorsChanges: Stream.unwrap(
+        VsCodeInterop.subscribeEvent(
+          api.onDidChangeVisibleNotebookEditors,
+          () => api.visibleNotebookEditors,
+        ),
       ),
     });
   }),
