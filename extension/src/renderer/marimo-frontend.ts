@@ -1,8 +1,18 @@
 /**
- * Adapts marimo's frontend output components for a notebook webview.
+ * Adapts marimo's frontend widgets, registries, and output components for a notebook webview.
  *
  * @module
  */
+import { downloadSizeLimitAtom } from "@marimo-team/frontend/unstable_internal/components/data-table/download-policy/atoms.ts";
+import { FUNCTIONS_REGISTRY } from "@marimo-team/frontend/unstable_internal/core/functions/FunctionRegistry.ts";
+import { initialModeAtom } from "@marimo-team/frontend/unstable_internal/core/mode.ts";
+import type { RequestId } from "@marimo-team/frontend/unstable_internal/core/network/DeferredRequestRegistry.ts";
+import { requestClientAtom } from "@marimo-team/frontend/unstable_internal/core/network/requests.ts";
+import type {
+  EditRequests,
+  RunRequests,
+} from "@marimo-team/frontend/unstable_internal/core/network/types.ts";
+import { store } from "@marimo-team/frontend/unstable_internal/core/state/jotai.ts";
 import type * as Schemas from "@marimo-team/host-protocol/Schemas";
 
 import "@marimo-team/frontend/unstable_internal/css/common.css";
@@ -15,9 +25,127 @@ import "@marimo-team/frontend/unstable_internal/css/md-tooltip.css";
 import "@marimo-team/frontend/unstable_internal/css/table.css";
 // @ts-expect-error The JavaScript module provides runtime imports without declarations.
 import * as untyped from "./marimo-frontend-untyped.js";
+import type { WidgetEvent } from "./Protocol.ts";
 
 /** Returns the light or dark theme marimo resolved for this webview. */
 export const useTheme: () => { theme: "light" | "dark" } = untyped.useTheme;
+
+type RequestClient = Pick<
+  EditRequests & RunRequests,
+  "sendFunctionRequest" | "sendComponentValues" | "sendModelValue"
+>;
+
+const tableExportLimitMiB = 50;
+
+/**
+ * Connects marimo's UI elements and widget models to the renderer client.
+ *
+ * Call once per webview before applying widget events. The returned function
+ * stops listening for input and restores the previous request client.
+ */
+export function initialize(client: RequestClient) {
+  const previousClient = store.get(requestClientAtom);
+  store.set(initialModeAtom, "edit");
+  // The shared frontend atom expects all editor methods. Notebook outputs use these three.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  store.set(requestClientAtom, client as EditRequests & RunRequests);
+  // VS Code renders outputs outside marimo's editor. Enable plugin data URLs
+  // here because marimo's usual run handler never sets this flag.
+  store.set(untyped.hasRunAnyCellAtom, true);
+
+  store.set(downloadSizeLimitAtom, {
+    limitBytes: tableExportLimitMiB * 1024 * 1024,
+    unavailableMessage: `This table is too large to download from a VS Code notebook output (limit: ${tableExportLimitMiB} MiB). Open the notebook in a browser to export it, or filter the data first.`,
+  });
+
+  untyped.initializePlugins();
+  untyped.RuntimeState.INSTANCE.start(client.sendComponentValues);
+  return () => {
+    untyped.RuntimeState.INSTANCE.stop();
+    store.set(requestClientAtom, previousClient);
+  };
+}
+
+/** Converts a model event into the message marimo's widget registry expects. */
+function modelMessage(event: Extract<WidgetEvent, { modelId: string }>) {
+  if (event._tag === "ModelClosed") return { method: "close" };
+  if (event._tag === "ModelMessage") {
+    return {
+      method: "custom",
+      content: event.content,
+      buffers: event.buffers,
+    };
+  }
+  return {
+    method: event._tag === "ModelOpened" ? "open" : "update",
+    state: event.state,
+    buffer_paths: event.bufferPaths,
+    buffers: event.buffers,
+    esm_spec: event.module,
+  };
+}
+
+/**
+ * Applies one event from the notebook's widget stream.
+ *
+ * Await each event before applying the next so that model creation finishes
+ * before any updates or messages for that model.
+ */
+export async function applyWidgetEvent(event: WidgetEvent): Promise<void> {
+  switch (event._tag) {
+    case "ElementValueChanged": {
+      const { elementId, value } = event;
+      const registry = untyped.UI_ELEMENT_REGISTRY;
+      // A split editor can receive a replayed value before its element mounts.
+      if (registry.has(elementId)) {
+        registry.broadcastMessage(
+          elementId,
+          { type: "marimo-ui-value-update", value },
+          [],
+        );
+      } else {
+        registry.set(elementId, value);
+      }
+      return;
+    }
+    case "ElementMessage": {
+      untyped.UI_ELEMENT_REGISTRY.broadcastMessage(
+        event.elementId,
+        event.message,
+        event.buffers.map(
+          (buffer) => new DataView(Uint8Array.fromBase64(buffer).buffer),
+        ),
+      );
+      return;
+    }
+    case "ModelOpened":
+    case "ModelUpdated":
+    case "ModelClosed":
+    case "ModelMessage": {
+      await untyped.handleWidgetMessage(untyped.WIDGET_REGISTRY, {
+        op: "model-lifecycle",
+        model_id: event.modelId,
+        message: modelMessage(event),
+      });
+      return;
+    }
+    case "FunctionResult": {
+      // The kernel echoes the request ID that marimo's frontend generated.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      const id = event.functionCallId as RequestId;
+      FUNCTIONS_REGISTRY.resolve(id, {
+        function_call_id: id,
+        found: event.found,
+        return_value: event.value,
+        status: event.status,
+      });
+      return;
+    }
+    case "ElementsRemoved":
+      untyped.UI_ELEMENT_REGISTRY.removeElementsByCell(event.cellId);
+      return;
+  }
+}
 
 /** Renders host media in the context of its originating cell. */
 export const OutputRenderer: React.FC<{
