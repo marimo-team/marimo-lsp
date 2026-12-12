@@ -106,17 +106,17 @@ export interface ControllerOptions {
   ) => Effect.Effect<void>;
 }
 
-/** Adapts scoped controller acquisition to the same callbacks in VS Code and tests. */
+/** Registers handlers and disposes the controller when the caller's scope closes. */
 export const makeRegisterController = (
   outputs: CellExecution.Outputs,
-  create: (
-    options: ControllerOptions,
-  ) => Effect.Effect<vscode.NotebookController, never, Scope.Scope>,
+  create: (options: ControllerOptions) => vscode.NotebookController,
 ) =>
   Effect.fn("Notebooks.registerController")(function* (
     options: ControllerOptions,
   ) {
-    const controller = yield* create(options);
+    const controller = yield* VsCodeInterop.acquireDisposable(() =>
+      create(options),
+    );
     controller.description = options.description;
     controller.supportedLanguages = [...options.supportedLanguages];
     const context = yield* Effect.context();
@@ -198,9 +198,7 @@ export const layer = Layer.effect(
     const registerController = makeRegisterController(
       CellExecution.makeOutputs(vscode),
       ({ id, notebookType, label }) =>
-        VsCodeInterop.acquireDisposable(() =>
-          api.createNotebookController(id, notebookType, label),
-        ),
+        api.createNotebookController(id, notebookType, label),
     );
 
     return Service.of({

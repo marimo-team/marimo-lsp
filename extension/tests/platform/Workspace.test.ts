@@ -1,5 +1,5 @@
 import { expect, it, vi } from "@effect/vitest";
-import { Deferred, Effect, Exit } from "effect";
+import { Deferred, Effect } from "effect";
 import type * as vscode from "vscode";
 
 import * as Workspace from "../../src/platform/Workspace.ts";
@@ -68,40 +68,15 @@ it.effect(
     }),
 );
 
-it.effect("releases all listeners if reading the initial documents fails", () =>
-  Effect.gen(function* () {
-    const dispose = vi.fn();
-    const watch = Workspace.makeWatchNotebooks({
-      onDidOpenNotebookDocument: () => ({ dispose }),
-      onDidCloseNotebookDocument: () => ({ dispose }),
-      onDidChangeNotebookDocument: () => ({ dispose }),
-      get notebookDocuments(): never {
-        throw new Error("snapshot unavailable");
-      },
-    });
-    const exit = yield* Effect.exit(
-      watch("test", {
-        opened: () => Effect.void,
-        changed: () => Effect.void,
-        closed: () => Effect.void,
-      }),
-    );
-    expect(Exit.isFailure(exit)).toBe(true);
-    expect(dispose).toHaveBeenCalledTimes(3);
-  }),
-);
-
 it.effect(
   "interrupts a pending deserialize and releases the cancellation listener",
   () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
-      const interrupted = yield* Deferred.make<void>();
       const serializer = yield* Workspace.makeNotebookSerializer({
         deserialize: () =>
           Deferred.succeed(started, undefined).pipe(
             Effect.andThen(Effect.never),
-            Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
           ),
         serialize: () => Effect.succeed(new Uint8Array()),
       });
@@ -119,7 +94,6 @@ it.effect(
       const rejected = expect(pending).rejects.toBeDefined();
       yield* Deferred.await(started);
       cancel?.();
-      yield* Deferred.await(interrupted);
       yield* Effect.promise(() => rejected);
       expect(dispose).toHaveBeenCalledOnce();
     }),

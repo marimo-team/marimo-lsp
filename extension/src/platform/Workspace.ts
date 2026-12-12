@@ -7,7 +7,6 @@ import {
   Context,
   Data,
   Effect,
-  Exit,
   FiberSet,
   Layer,
   Queue,
@@ -51,68 +50,59 @@ export const makeWatchNotebooks = (source: NotebookSource) =>
     notebookType: string,
     handlers: NotebookHandlers,
   ) {
-    const scope = yield* Scope.fork(yield* Effect.scope);
-    yield* Effect.gen(function* () {
-      const events = yield* Effect.acquireRelease(
-        Queue.unbounded<{
-          type: keyof NotebookHandlers;
-          document: vscode.NotebookDocument;
-        }>(),
-        Queue.shutdown,
-      );
-      const enqueue = (
-        type: keyof NotebookHandlers,
-        document: vscode.NotebookDocument,
-      ) => {
-        if (document.notebookType === notebookType)
-          Queue.offerUnsafe(events, { type, document });
-      };
-      yield* VsCodeInterop.acquireDisposable(() =>
-        source.onDidOpenNotebookDocument((doc) => enqueue("opened", doc)),
-      );
-      yield* VsCodeInterop.acquireDisposable(() =>
-        source.onDidCloseNotebookDocument((doc) => enqueue("closed", doc)),
-      );
-      yield* VsCodeInterop.acquireDisposable(() =>
-        source.onDidChangeNotebookDocument((event) => {
-          // Rendering outputs and execution summaries must not trigger a refresh.
-          if (
-            event.contentChanges.length ||
-            event.metadata !== undefined ||
-            event.cellChanges.some(
-              (change) =>
-                change.document !== undefined || change.metadata !== undefined,
-            )
-          ) {
-            enqueue("changed", event.notebook);
-          }
-        }),
-      );
+    const events = yield* Effect.acquireRelease(
+      Queue.unbounded<{
+        type: keyof NotebookHandlers;
+        document: vscode.NotebookDocument;
+      }>(),
+      Queue.shutdown,
+    );
+    const enqueue = (
+      type: keyof NotebookHandlers,
+      document: vscode.NotebookDocument,
+    ) => {
+      if (document.notebookType === notebookType)
+        Queue.offerUnsafe(events, { type, document });
+    };
+    yield* VsCodeInterop.acquireDisposable(() =>
+      source.onDidOpenNotebookDocument((doc) => enqueue("opened", doc)),
+    );
+    yield* VsCodeInterop.acquireDisposable(() =>
+      source.onDidCloseNotebookDocument((doc) => enqueue("closed", doc)),
+    );
+    yield* VsCodeInterop.acquireDisposable(() =>
+      source.onDidChangeNotebookDocument((event) => {
+        // Rendering outputs and execution summaries must not trigger a refresh.
+        if (
+          event.contentChanges.length ||
+          event.metadata !== undefined ||
+          event.cellChanges.some(
+            (change) =>
+              change.document !== undefined || change.metadata !== undefined,
+          )
+        ) {
+          enqueue("changed", event.notebook);
+        }
+      }),
+    );
 
-      // A document can appear in both the snapshot and the open queue.
-      const opened = new WeakSet<vscode.NotebookDocument>();
-      const open = (document: vscode.NotebookDocument) => {
-        if (document.isClosed || opened.has(document)) return Effect.void;
-        opened.add(document);
-        return handlers.opened(document);
-      };
-      for (const document of source.notebookDocuments) {
-        if (document.notebookType === notebookType) yield* open(document);
-      }
-      yield* Stream.fromQueue(events).pipe(
-        Stream.runForEach(({ type, document }) => {
-          if (type === "opened") return open(document);
-          if (type === "closed") {
-            opened.delete(document);
-            return handlers.closed(document);
-          }
-          return document.isClosed ? Effect.void : handlers.changed(document);
-        }),
-        Effect.forkScoped,
-      );
-    }).pipe(
-      Scope.provide(scope),
-      Effect.onError(() => Scope.close(scope, Exit.void)),
+    // A document can appear in both the snapshot and the open queue.
+    const opened = new WeakSet<vscode.NotebookDocument>();
+    const open = (document: vscode.NotebookDocument) => {
+      if (document.isClosed || opened.has(document)) return Effect.void;
+      opened.add(document);
+      return handlers.opened(document);
+    };
+    for (const document of source.notebookDocuments) {
+      if (document.notebookType === notebookType) yield* open(document);
+    }
+    yield* Stream.fromQueue(events).pipe(
+      Stream.runForEach(({ type, document }) => {
+        if (type === "opened") return open(document);
+        if (type === "closed") return handlers.closed(document);
+        return document.isClosed ? Effect.void : handlers.changed(document);
+      }),
+      Effect.forkScoped,
     );
   });
 

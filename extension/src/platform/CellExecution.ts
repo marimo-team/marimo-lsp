@@ -84,24 +84,20 @@ export function make(create: () => Task) {
     rendered = next;
   });
 
-  const update = Effect.fn("CellExecution.update")(function* (
-    state: State,
-    outputs?: readonly vscode.NotebookCellOutput[],
-  ) {
-    const current = (task ??= create());
-    const apply = Effect.gen(function* () {
+  const update = Effect.fn("CellExecution.update")(
+    function* (state: State, outputs?: readonly vscode.NotebookCellOutput[]) {
+      const current = (task ??= create());
       if (state.status !== "queued" && !started) {
         current.start(state.startedAt);
         started = true;
       }
       if (outputs) yield* setOutputs(current, outputs);
-    });
-    if (state.status === "completed") {
-      yield* apply.pipe(Effect.ensuring(end(state.success, state.completedAt)));
-    } else {
-      yield* apply;
-    }
-  });
+    },
+    (effect, state, _outputs?) =>
+      state.status === "completed"
+        ? Effect.ensuring(effect, end(state.success, state.completedAt))
+        : effect,
+  );
 
   return {
     get active() {
