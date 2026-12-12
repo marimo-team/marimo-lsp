@@ -7,7 +7,6 @@
  * to confirm the editor's cell contents and order. Cells created in Python
  * flow back to the editor through `codeModeChanges`.
  */
-import type * as Protocol from "@marimo-team/host-protocol/Notebook";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import {
   Data,
@@ -30,6 +29,8 @@ import {
   LocalCell,
 } from "../../binding/notebook/planCellEdit.ts";
 import type * as ExtensionContext from "../../platform/ExtensionContext.ts";
+import type { WidgetEvent } from "../../RendererProtocol.ts";
+import type * as WidgetHost from "../../widgets/Host.ts";
 import * as Launcher from "../Launcher.ts";
 
 type CellId = typeof Schemas.CellId.Type;
@@ -51,6 +52,7 @@ export type Event = Data.TaggedEnum<{
   Output: { output: typeof Schemas.Output.Type };
   Console: { console: typeof Schemas.Console.Type };
   ConsoleRemoved: { id: typeof Schemas.ItemId.Type };
+  Widget: { widget: WidgetEvent };
   Reset: {};
   Exited: {};
 }>;
@@ -75,6 +77,8 @@ export function asError(cause: unknown) {
 
 /** Closing the owning scope stops this notebook's kernel. */
 export interface Interface {
+  /** Sends widget requests from renderers to this notebook's kernel. */
+  readonly widgetClient: WidgetHost.Client;
   /** Bring the host up to date with the editor's `cells`, then run `targets`. */
   readonly run: (
     cells: readonly LocalCell[],
@@ -133,7 +137,7 @@ function confirmRevision(model: KernelDocument): KernelDocument {
 /** Stages cell records until `ready` closes a snapshot or `document` closes a live edit. */
 function updateKernelDocument(
   model: KernelDocument,
-  event: Protocol.StreamEvent,
+  event: Launcher.StreamEvent,
 ): KernelDocument {
   const { staged } = model;
   switch (event.event) {
@@ -176,11 +180,18 @@ function updateKernelDocument(
   }
 }
 
-function kernelEvent(
-  event: Protocol.StreamEvent,
+const kernelEvent = Effect.fnUntraced(function* (
+  event: Launcher.StreamEvent,
   notebookId: typeof Schemas.NotebookId.Type,
-): Event | undefined {
+  widgets: ReturnType<typeof WidgetHost.make>,
+) {
   switch (event.event) {
+    case "marimo": {
+      const widget = yield* widgets.decodeEvent(event.data.marimo);
+      return Option.isSome(widget)
+        ? Event.Widget({ widget: widget.value })
+        : undefined;
+    }
     case "runtime":
       return Event.Runtime({
         runtime: { ...event.data.runtime, notebook_id: notebookId },
@@ -207,7 +218,7 @@ function kernelEvent(
     default:
       return undefined;
   }
-}
+});
 
 /** Acquire the kernel for as long as the notebook connection's scope stays open. */
 export const make: (
@@ -241,14 +252,15 @@ export const make: (
       params: host.params,
       headers: cursor === undefined ? {} : { cursor },
       query: {
-        kinds: "notebook,document,cell,runtime,run,execution,output,console",
+        kinds:
+          "notebook,document,cell,runtime,run,execution,output,console,marimo",
       },
     });
     yield* Stream.runForEach(hostEvents, (event) =>
       Effect.gen(function* () {
         const before = kernelDocument;
         kernelDocument = updateKernelDocument(kernelDocument, event);
-        const record = kernelEvent(event, notebookId);
+        const record = yield* kernelEvent(event, notebookId, host.widgets);
         if (record) {
           if (record._tag === "Reset") replay = [];
           if (kernelDocument.live) yield* Queue.offer(events, [record]);
@@ -443,6 +455,7 @@ export const make: (
     );
   });
   return {
+    widgetClient: host.widgets.client,
     run,
     cancel,
     interrupt,

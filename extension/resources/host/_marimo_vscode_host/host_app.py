@@ -47,6 +47,13 @@ if TYPE_CHECKING:
 class _EditorBridge(SessionBridge):
     """Use the adopted session as the sole source of the host document."""
 
+    async def on_session_created(self, session: Session) -> None:
+        # The first session already has the editor consumer. When the kernel
+        # restarts, marimo creates a new session without it, so attach it here.
+        if self._manager.get_session(SessionId("vscode")) is not session:
+            session.connect_consumer(_EditorConsumer(), main=False)
+        await super().on_session_created(session)
+
     async def _load(self, file: Path) -> None:
         # The usual bridge parses the file even with a session, for its saved etag.
         del file
