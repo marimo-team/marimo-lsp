@@ -1,13 +1,10 @@
 import { Effect, Option, Schema } from "effect";
 import type * as vscode from "vscode";
 
-import {
-  type CommandArguments,
-  type CommandInvocation,
-  VscodeUriSchema,
-} from "../commands.ts";
+import { type CommandArguments, type CommandInvocation } from "../commands.ts";
 import { NOTEBOOK_TYPE } from "../constants.ts";
 import * as VsCode from "../platform/VsCode.ts";
+import * as VsCodeSchema from "../platform/VsCodeSchema.ts";
 
 type Concat<Left extends CommandArguments, Right extends CommandArguments> = [
   ...Left,
@@ -58,32 +55,15 @@ const decodeOptional = <A, I>(schema: Schema.Codec<A, I>) =>
 const optionalArgument = <A>(value: A | undefined): [argument?: A] =>
   value === undefined ? [] : [value];
 
-export const VscodeNotebookCellSchema = Schema.declare<vscode.NotebookCell>(
-  (value): value is vscode.NotebookCell =>
-    typeof value === "object" &&
-    value !== null &&
-    "index" in value &&
-    typeof value.index === "number" &&
-    "notebook" in value &&
-    typeof value.notebook === "object" &&
-    value.notebook !== null &&
-    "uri" in value.notebook &&
-    Schema.is(VscodeUriSchema)(value.notebook.uri) &&
-    "document" in value &&
-    typeof value.document === "object" &&
-    value.document !== null,
-  { identifier: "vscode.NotebookCell" },
-);
-
 const NotebookToolbarTargetShape = Schema.Struct({
-  notebookEditor: Schema.Struct({ notebookUri: VscodeUriSchema }),
+  notebookEditor: Schema.Struct({ notebookUri: VsCodeSchema.Uri }),
 });
 
 const NotebookToolbarInvocationShape = Schema.Struct({
   ui: Schema.Literal(true),
   source: Schema.Literal("notebookToolbar"),
   notebookEditor: Schema.Struct({
-    notebookUri: Schema.optional(VscodeUriSchema),
+    notebookUri: Schema.optional(VsCodeSchema.Uri),
   }),
 });
 
@@ -165,7 +145,7 @@ const activeNotebookCell = Effect.gen(function* () {
 });
 
 const notebookCellFromTitle = Effect.fn(function* (value: unknown) {
-  const cell = Schema.decodeUnknownOption(VscodeNotebookCellSchema)(value);
+  const cell = Schema.decodeUnknownOption(VsCodeSchema.NotebookCell)(value);
   if (Option.isSome(cell)) {
     return Option.some(cell.value);
   }
@@ -253,7 +233,7 @@ const notebookCellStatusBar = {
     [notebook: Option.Option<NotebookTarget>],
     VsCode.Service
   >("notebookCellStatusBar", false, 1, (args) =>
-    Schema.decodeUnknownEffect(VscodeNotebookCellSchema)(args[0]).pipe(
+    Schema.decodeUnknownEffect(VsCodeSchema.NotebookCell)(args[0]).pipe(
       Effect.flatMap(notebookFromCell),
       Effect.map((notebook) => [notebook]),
     ),
@@ -263,7 +243,7 @@ const notebookCellStatusBar = {
     [cell: Option.Option<vscode.NotebookCell>],
     never
   >("notebookCellStatusBar", false, 1, (args) =>
-    Schema.decodeUnknownEffect(VscodeNotebookCellSchema)(args[0]).pipe(
+    Schema.decodeUnknownEffect(VsCodeSchema.NotebookCell)(args[0]).pipe(
       Effect.map((cell) => [Option.some(cell)]),
     ),
   ),
@@ -279,7 +259,7 @@ const optionalResource = (
     [resource?: string | vscode.Uri],
     never
   >(surface, contributed, consumedArguments, (args) =>
-    decodeOptional(Schema.Union([Schema.String, VscodeUriSchema]))(
+    decodeOptional(Schema.Union([Schema.String, VsCodeSchema.Uri]))(
       args[0],
     ).pipe(Effect.map(optionalArgument)),
   );
