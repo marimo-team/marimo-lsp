@@ -22,6 +22,13 @@ export const rendererId = "marimo-renderer";
 /** Tells VS Code to send a JSON output item to the marimo renderer. */
 export const mimeType = "application/vnd.marimo.ui+json";
 
+/** The media and originating cell passed to marimo's output renderer. */
+export const MediaItem = Schema.Struct({
+  cell_id: Schemas.CellId,
+  media: Schemas.Media,
+});
+export type MediaItem = typeof MediaItem.Type;
+
 /**
  * Describes one interactive output or a list of related cells.
  *
@@ -30,7 +37,7 @@ export const mimeType = "application/vnd.marimo.ui+json";
  * forms use the host protocol's field names and values.
  */
 export const OutputItem = Schema.Union([
-  Schema.Struct({ cell_id: Schemas.CellId, media: Schemas.Media }),
+  MediaItem,
   Schema.Struct({ related: Schema.Array(Schemas.Related) }),
 ]);
 export type OutputItem = typeof OutputItem.Type;

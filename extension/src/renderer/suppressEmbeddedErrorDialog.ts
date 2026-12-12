@@ -5,7 +5,7 @@ interface ClickCaptureEvent {
 }
 
 // ErrorBanner does not expose a semantic hook, so match its danger + clickable
-// style combination. The selector is scoped to CellOutput by the capture
+// style combination. The selector is scoped to one output by the capture
 // handler and the corresponding renderer CSS rule.
 const ERROR_BANNER_SELECTOR = ".cursor-pointer.shadow-error";
 

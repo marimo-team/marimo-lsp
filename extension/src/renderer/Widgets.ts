@@ -6,7 +6,7 @@
 import { Effect, Layer, Stream } from "effect";
 
 import * as Client from "./Client.ts";
-import * as MarimoFrontend from "./MarimoFrontend.ts";
+import * as MarimoFrontend from "./MarimoFrontend.tsx";
 
 /**
  * Applies the initial widget snapshot and subsequent updates in order.

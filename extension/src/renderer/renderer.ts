@@ -1,5 +1,5 @@
 /**
- * Owns the Effect services and React roots for the lifetime of one notebook webview.
+ * Owns the Effect services and output components for the lifetime of one notebook webview.
  *
  * @module
  */
@@ -9,7 +9,8 @@ import styleText from "virtual:stylesheet";
 import type * as vscode from "vscode-notebook-renderer";
 
 import * as Client from "./Client.ts";
-import * as View from "./View.tsx";
+import * as MarimoFrontend from "./MarimoFrontend.tsx";
+import * as Webview from "./Webview.ts";
 import * as Widgets from "./Widgets.ts";
 
 const mount = Effect.fn("Renderer.mount")(function* (
@@ -26,7 +27,9 @@ const mount = Effect.fn("Renderer.mount")(function* (
   document.head.appendChild(style);
   yield* Effect.addFinalizer(() => Effect.sync(() => style.remove()));
 
-  return yield* View.make.pipe(Effect.provideContext(services));
+  return yield* Webview.make(MarimoFrontend.renderMedia).pipe(
+    Effect.provideContext(services),
+  );
 });
 
 /**
