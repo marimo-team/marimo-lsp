@@ -15,9 +15,13 @@ import * as ExtensionContext from "../../src/platform/ExtensionContext.ts";
 import * as ExtensionContextTest from "../fake/ExtensionContext.ts";
 import { Uri } from "../fake/VsCode.ts";
 import * as EffectTest from "../lib/EffectTest.ts";
-import { extensionDir, pythonExecutable, layer } from "../lib/hostLayer.ts";
+import {
+  dependencies,
+  extensionDir,
+  pythonExecutable,
+} from "../lib/hostLayer.ts";
 
-const it = EffectTest.make(layer);
+const it = EffectTest.make(dependencies);
 const startTestHost = (notebookPath: string) =>
   Launcher.start({ notebookPath, pythonExecutable });
 

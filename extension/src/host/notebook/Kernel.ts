@@ -9,9 +9,11 @@
  */
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import {
+  Context,
   Data,
   Effect,
   HashMap,
+  Layer,
   Queue,
   Option,
   Result,
@@ -21,14 +23,14 @@ import {
   Stream,
   SubscriptionRef,
 } from "effect";
-import type { HttpClient } from "effect/http";
-import type { ChildProcessSpawner } from "effect/process";
+import { HttpClient } from "effect/http";
+import { ChildProcessSpawner } from "effect/process";
 
 import {
   planCellEdit,
   LocalCell,
 } from "../../binding/notebook/planCellEdit.ts";
-import type * as ExtensionContext from "../../platform/ExtensionContext.ts";
+import * as ExtensionContext from "../../platform/ExtensionContext.ts";
 import type { WidgetEvent } from "../../renderer/Protocol.ts";
 import type * as WidgetHost from "../../widgets/Host.ts";
 import * as Launcher from "../Launcher.ts";
@@ -76,7 +78,7 @@ export function asError(cause: unknown) {
 }
 
 /** Closing the owning scope stops this notebook's kernel. */
-export interface Interface {
+export interface Connection {
   /** Sends widget requests from renderers to this notebook's kernel. */
   readonly widgetClient: WidgetHost.Client;
   /** Bring the host up to date with the editor's `cells`, then run `targets`. */
@@ -96,7 +98,7 @@ export interface Interface {
   readonly codeModeChanges: Stream.Stream<CodeModeChange>;
 }
 
-interface Options {
+export interface Options {
   readonly notebookPath: string;
   readonly pythonExecutable: string;
   /** The editor's id for the notebook, stamped on the runs and runtimes it sees. */
@@ -220,17 +222,7 @@ const kernelEvent = Effect.fnUntraced(function* (
   }
 });
 
-/** Acquire the kernel for as long as the notebook connection's scope stays open. */
-export const make: (
-  options: Options,
-) => Effect.Effect<
-  Interface,
-  Error,
-  | Scope.Scope
-  | ExtensionContext.Service
-  | HttpClient.HttpClient
-  | ChildProcessSpawner.ChildProcessSpawner
-> = Effect.fn("Kernel.make")(function* (options: Options) {
+const connect = Effect.fnUntraced(function* (options: Options) {
   const { notebookId } = options;
   const host = yield* Launcher.start(options);
   const mutation = () => ({
@@ -505,3 +497,34 @@ export const make: (
     codeModeChanges: Stream.fromQueue(edits),
   };
 }, Effect.mapError(asError));
+
+/** Opens a Python kernel in the caller's connection scope. */
+export interface Interface {
+  readonly open: (
+    options: Options,
+  ) => Effect.Effect<Connection, Error, Scope.Scope>;
+}
+
+export class Service extends Context.Service<Service, Interface>()(
+  "@marimo/Kernel",
+) {}
+
+/** Shares the host dependencies across notebooks while each connection owns its process. */
+export const layer = Layer.effect(
+  Service,
+  Effect.gen(function* () {
+    const extension = yield* ExtensionContext.Service;
+    const http = yield* HttpClient.HttpClient;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
+    const open = Effect.fn("Kernel.open")((options: Options) =>
+      connect(options).pipe(
+        Effect.provideService(ExtensionContext.Service, extension),
+        Effect.provideService(HttpClient.HttpClient, http),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      ),
+    );
+
+    return Service.of({ open });
+  }),
+);
