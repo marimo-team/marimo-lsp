@@ -164,27 +164,24 @@ Vitest.describe("VsCodeTest", () => {
       const vscode = yield* VsCodeTest.Service;
       const code = yield* VsCode.Service;
 
-      // Open before subscribing: the document must still appear in the
-      // lifecycle snapshot instead of being lost between independent stores.
       yield* vscode.openNotebook(editor.notebook);
-      const lifecycle = yield* code.workspace.subscribeNotebookLifecycle;
-      const opened = yield* Stream.runHead(lifecycle);
-      Vitest.expect(Option.map(opened, (event) => event.type)).toEqual(
-        Option.some("opened"),
-      );
+      const opened: string[] = [];
+      yield* code.workspace.watchNotebooks(editor.notebook.notebookType, {
+        opened: (doc) =>
+          Effect.sync(() => {
+            opened.push(doc.uri.toString());
+          }),
+        changed: () => Effect.void,
+        closed: () => Effect.void,
+      });
+      Vitest.expect(opened).toEqual([editor.notebook.uri.toString()]);
       Vitest.expect(yield* code.workspace.getNotebookDocuments).toContain(
         editor.notebook,
       );
 
-      const closeLifecycle = yield* code.workspace.subscribeNotebookLifecycle;
-      const closedFiber = yield* closeLifecycle.pipe(
-        Stream.filter((event) => event.type === "closed"),
-        Stream.runHead,
-        Effect.forkChild,
-      );
+      const closes = yield* code.workspace.subscribeNotebookCloses;
       yield* vscode.closeNotebook(editor.notebook);
-      const closed = yield* Fiber.join(closedFiber);
-      Vitest.expect(Option.map(closed, (event) => event.document)).toEqual(
+      Vitest.expect(yield* Stream.runHead(closes)).toEqual(
         Option.some(editor.notebook),
       );
       Vitest.expect(yield* code.workspace.getNotebookDocuments).not.toContain(
@@ -222,9 +219,8 @@ Vitest.describe("VsCodeTest", () => {
         editor,
       ]);
 
-      const lifecycle = yield* code.workspace.subscribeNotebookLifecycle;
+      const lifecycle = yield* code.workspace.subscribeNotebookCloses;
       const closed = yield* lifecycle.pipe(
-        Stream.filter((event) => event.type === "closed"),
         Stream.mapEffect(() => test.snapshot),
         Stream.runHead,
         Effect.forkChild,

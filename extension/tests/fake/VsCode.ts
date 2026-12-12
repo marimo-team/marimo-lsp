@@ -110,7 +110,7 @@ export interface Interface {
   ) => Effect.Effect<void>;
   readonly notebookChange: (
     event: vscode.NotebookDocumentChangeEvent,
-  ) => Effect.Effect<boolean>;
+  ) => Effect.Effect<void>;
   readonly setActiveNotebookEditor: (
     editor: Option.Option<vscode.NotebookEditor>,
   ) => Effect.Effect<void>;
@@ -174,11 +174,9 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     visible: initialVisible,
   });
 
-  const documentChanges =
-    yield* PubSub.unbounded<vscode.NotebookDocumentChangeEvent>();
-
-  const documentLifecycle =
-    yield* PubSub.unbounded<Workspace.NotebookLifecycleEvent>();
+  const opens = new EventEmitter<vscode.NotebookDocument>();
+  const changes = new EventEmitter<vscode.NotebookDocumentChangeEvent>();
+  const closes = new EventEmitter<vscode.NotebookDocument>();
 
   const commands = yield* Ref.make(HashSet.empty<string>());
   const controllers = yield* SubscriptionRef.make(
@@ -401,26 +399,16 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           (serializer) => Ref.update(serializers, HashSet.remove(serializer)),
         );
       },
-      subscribeNotebookChanges: Effect.map(
-        PubSub.subscribe(documentChanges),
-        Stream.fromSubscription,
-      ),
-      // Mirrors the real implementation's guarantee: the subscription is
-      // live and the snapshot captured before the effect completes, so an
-      // open or close published afterwards cannot be lost.
-      subscribeNotebookLifecycle: Effect.gen(function* () {
-        const subscription = yield* PubSub.subscribe(documentLifecycle);
-        const { documents } = yield* SubscriptionRef.get(notebooks);
-        return Stream.concat(
-          Stream.fromIterable(
-            Array.from(documents, (document) => ({
-              type: "opened" as const,
-              document,
-            })),
-          ),
-          Stream.fromSubscription(subscription),
-        );
+      watchNotebooks: Workspace.makeWatchNotebooks({
+        get notebookDocuments() {
+          return SubscriptionRef.getUnsafe(notebooks).documents;
+        },
+        onDidOpenNotebookDocument: opens.event,
+        onDidChangeNotebookDocument: changes.event,
+        onDidCloseNotebookDocument: closes.event,
       }),
+      subscribeNotebookCloses:
+        VsCodeInterop.subscribeEvent<vscode.NotebookDocument>(closes.event),
       applyEdit(edit) {
         return Ref.update(workspaceEdits, (current) => [...current, edit]).pipe(
           Effect.as(true),
@@ -631,28 +619,16 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       visible: state.visible.filter((editor) => editor.notebook !== doc),
     }));
   const notebookChange: Interface["notebookChange"] = (event) =>
-    PubSub.publish(documentChanges, event);
+    Effect.sync(() => changes.fire(event));
   const openNotebook: Interface["openNotebook"] = (doc) =>
     addNotebookDocument(doc).pipe(
-      Effect.andThen(
-        PubSub.publish(documentLifecycle, {
-          type: "opened" as const,
-          document: doc,
-        }),
-      ),
-      Effect.asVoid,
+      Effect.andThen(Effect.sync(() => opens.fire(doc))),
       Effect.uninterruptible,
     );
   const closeNotebook: Interface["closeNotebook"] = (doc) =>
     Effect.sync(() => closeNotebookDocument(doc)).pipe(
       Effect.andThen(removeNotebookDocument(doc)),
-      Effect.andThen(
-        PubSub.publish(documentLifecycle, {
-          type: "closed" as const,
-          document: doc,
-        }),
-      ),
-      Effect.asVoid,
+      Effect.andThen(Effect.sync(() => closes.fire(doc))),
       Effect.uninterruptible,
     );
 

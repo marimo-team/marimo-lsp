@@ -31,54 +31,90 @@ export class EditError extends Data.TaggedError("Workspace.EditError")<{
   readonly cause: unknown;
 }> {}
 
-export interface NotebookLifecycleEvent {
-  readonly type: "opened" | "closed";
-  readonly document: vscode.NotebookDocument;
+interface NotebookHandlers {
+  readonly opened: (document: vscode.NotebookDocument) => Effect.Effect<void>;
+  readonly changed: (document: vscode.NotebookDocument) => Effect.Effect<void>;
+  readonly closed: (document: vscode.NotebookDocument) => Effect.Effect<void>;
 }
 
-type NotebookLifecycleSource = Pick<
+type NotebookSource = Pick<
   typeof vscode.workspace,
   | "notebookDocuments"
   | "onDidOpenNotebookDocument"
+  | "onDidChangeNotebookDocument"
   | "onDidCloseNotebookDocument"
 >;
 
-/**
- * Reports documents that are already open and subsequent open and close events.
- *
- * The listeners are installed before the snapshot is taken. A document opened
- * during setup can appear twice, so handle repeated opens for the same document.
- */
-export const makeNotebookLifecycle = Effect.fn(
-  "Workspace.makeNotebookLifecycle",
-)(function* (source: NotebookLifecycleSource) {
-  // The stream can finish before the registration scope closes.
-  const scope = yield* Scope.fork(yield* Effect.scope);
-  const stop = Scope.close(scope, Exit.void);
-  return yield* Effect.gen(function* () {
-    const queue = yield* Effect.acquireRelease(
-      Queue.unbounded<NotebookLifecycleEvent>(),
-      Queue.shutdown,
+/** Installs listeners before opening the initial documents, then drains events in VS Code order. */
+export const makeWatchNotebooks = (source: NotebookSource) =>
+  Effect.fn("Workspace.watchNotebooks")(function* (
+    notebookType: string,
+    handlers: NotebookHandlers,
+  ) {
+    const scope = yield* Scope.fork(yield* Effect.scope);
+    yield* Effect.gen(function* () {
+      const events = yield* Effect.acquireRelease(
+        Queue.unbounded<{
+          type: keyof NotebookHandlers;
+          document: vscode.NotebookDocument;
+        }>(),
+        Queue.shutdown,
+      );
+      const enqueue = (
+        type: keyof NotebookHandlers,
+        document: vscode.NotebookDocument,
+      ) => {
+        if (document.notebookType === notebookType)
+          Queue.offerUnsafe(events, { type, document });
+      };
+      yield* VsCodeInterop.acquireDisposable(() =>
+        source.onDidOpenNotebookDocument((doc) => enqueue("opened", doc)),
+      );
+      yield* VsCodeInterop.acquireDisposable(() =>
+        source.onDidCloseNotebookDocument((doc) => enqueue("closed", doc)),
+      );
+      yield* VsCodeInterop.acquireDisposable(() =>
+        source.onDidChangeNotebookDocument((event) => {
+          // Rendering outputs and execution summaries must not trigger a refresh.
+          if (
+            event.contentChanges.length ||
+            event.metadata !== undefined ||
+            event.cellChanges.some(
+              (change) =>
+                change.document !== undefined || change.metadata !== undefined,
+            )
+          ) {
+            enqueue("changed", event.notebook);
+          }
+        }),
+      );
+
+      // A document can appear in both the snapshot and the open queue.
+      const opened = new WeakSet<vscode.NotebookDocument>();
+      const open = (document: vscode.NotebookDocument) => {
+        if (document.isClosed || opened.has(document)) return Effect.void;
+        opened.add(document);
+        return handlers.opened(document);
+      };
+      for (const document of source.notebookDocuments) {
+        if (document.notebookType === notebookType) yield* open(document);
+      }
+      yield* Stream.fromQueue(events).pipe(
+        Stream.runForEach(({ type, document }) => {
+          if (type === "opened") return open(document);
+          if (type === "closed") {
+            opened.delete(document);
+            return handlers.closed(document);
+          }
+          return document.isClosed ? Effect.void : handlers.changed(document);
+        }),
+        Effect.forkScoped,
+      );
+    }).pipe(
+      Scope.provide(scope),
+      Effect.onError(() => Scope.close(scope, Exit.void)),
     );
-    yield* VsCodeInterop.acquireDisposable(() =>
-      source.onDidOpenNotebookDocument((document) =>
-        Queue.offerUnsafe(queue, { type: "opened", document }),
-      ),
-    );
-    yield* VsCodeInterop.acquireDisposable(() =>
-      source.onDidCloseNotebookDocument((document) =>
-        Queue.offerUnsafe(queue, { type: "closed", document }),
-      ),
-    );
-    for (const document of source.notebookDocuments) {
-      Queue.offerUnsafe(queue, { type: "opened", document });
-    }
-    return Stream.fromQueue(queue).pipe(Stream.ensuring(stop));
-  }).pipe(
-    Scope.provide(scope),
-    Effect.onError(() => stop),
-  );
-});
+  });
 
 /** Reads and writes notebook contents for a registered notebook type. */
 export interface NotebookSerializer {
@@ -139,19 +175,13 @@ export interface Interface {
     impl: NotebookSerializer,
     options?: vscode.NotebookDocumentContentOptions,
   ) => Effect.Effect<void, never, Scope.Scope>;
-  /**
-   * Subscribes to notebook changes and buffers events until the stream is read.
-   *
-   * The listener is active when this effect returns. Closing the caller's
-   * scope removes the listener and shuts down its queue.
-   */
-  readonly subscribeNotebookChanges: Effect.Effect<
-    Stream.Stream<vscode.NotebookDocumentChangeEvent>,
-    never,
-    Scope.Scope
-  >;
-  readonly subscribeNotebookLifecycle: Effect.Effect<
-    Stream.Stream<NotebookLifecycleEvent>,
+  /** Opens existing notebooks before returning and watches content changes until disposal. */
+  readonly watchNotebooks: (
+    notebookType: string,
+    handlers: NotebookHandlers,
+  ) => Effect.Effect<void, never, Scope.Scope>;
+  readonly subscribeNotebookCloses: Effect.Effect<
+    Stream.Stream<vscode.NotebookDocument>,
     never,
     Scope.Scope
   >;
@@ -221,10 +251,10 @@ export const layer = Layer.effect(
       getTextDocuments: Effect.sync(() => api.textDocuments),
       getConfiguration,
       registerNotebookSerializer,
-      subscribeNotebookChanges: VsCodeInterop.subscribeEvent(
-        api.onDidChangeNotebookDocument,
+      watchNotebooks: makeWatchNotebooks(api),
+      subscribeNotebookCloses: VsCodeInterop.subscribeEvent(
+        api.onDidCloseNotebookDocument,
       ),
-      subscribeNotebookLifecycle: makeNotebookLifecycle(api),
       applyEdit,
     });
   }),

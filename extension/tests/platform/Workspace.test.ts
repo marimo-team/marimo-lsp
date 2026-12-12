@@ -1,62 +1,93 @@
 import { expect, it, vi } from "@effect/vitest";
-import { Deferred, Effect, Exit, Stream } from "effect";
+import { Deferred, Effect, Exit } from "effect";
+import type * as vscode from "vscode";
 
 import * as Workspace from "../../src/platform/Workspace.ts";
 import { makeNotebookEditor } from "../fake/VsCode.ts";
+import { EventEmitter } from "../fake/VsCodeValues.ts";
 
 it.effect(
-  "listens before reading the snapshot and stops when the consumer ends",
+  "buffers edits during setup, skips output changes and opens each document once",
   () =>
     Effect.gen(function* () {
-      const { notebook } = makeNotebookEditor("/test/a.py");
-      const disposeOpen = vi.fn();
-      const disposeClose = vi.fn();
-      let open: ((doc: typeof notebook) => unknown) | undefined;
-      let close: ((doc: typeof notebook) => unknown) | undefined;
-      const events = yield* Workspace.makeNotebookLifecycle({
-        onDidOpenNotebookDocument(listener) {
-          open = listener;
-          return { dispose: disposeOpen };
-        },
-        onDidCloseNotebookDocument(listener) {
-          close = listener;
-          return { dispose: disposeClose };
-        },
+      const { notebook } = makeNotebookEditor("/test/a.py", {
+        data: { cells: [{ kind: 2, languageId: "python", value: "1" }] },
+      });
+      const opens = new EventEmitter<vscode.NotebookDocument>();
+      const changes = new EventEmitter<vscode.NotebookDocumentChangeEvent>();
+      const closes = new EventEmitter<vscode.NotebookDocument>();
+      const seen: string[] = [];
+      const done = yield* Deferred.make<void>();
+      const watch = Workspace.makeWatchNotebooks({
+        onDidOpenNotebookDocument: opens.event,
+        onDidChangeNotebookDocument: changes.event,
+        onDidCloseNotebookDocument: closes.event,
         get notebookDocuments() {
-          expect(open).toBeDefined();
-          expect(close).toBeDefined();
+          opens.fire(notebook);
+          const event = {
+            notebook,
+            contentChanges: [],
+            metadata: undefined,
+            cellChanges: [],
+          };
+          changes.fire({
+            ...event,
+            cellChanges: [
+              {
+                cell: notebook.cellAt(0),
+                outputs: [],
+                document: undefined,
+                metadata: undefined,
+                executionSummary: undefined,
+              },
+            ],
+          });
+          changes.fire({ ...event, metadata: {} });
+          closes.fire(notebook);
           return [notebook];
         },
       });
-      close?.(notebook);
-      open?.(notebook);
-      const result = yield* events.pipe(Stream.take(3), Stream.runCollect);
-      expect(Array.from(result)).toEqual([
-        { type: "opened", document: notebook },
-        { type: "closed", document: notebook },
-        { type: "opened", document: notebook },
-      ]);
-      expect(disposeOpen).toHaveBeenCalledOnce();
-      expect(disposeClose).toHaveBeenCalledOnce();
+      yield* watch(notebook.notebookType, {
+        opened: () =>
+          Effect.sync(() => {
+            seen.push("opened");
+          }),
+        changed: () =>
+          Effect.sync(() => {
+            seen.push("changed");
+          }),
+        closed: () =>
+          Effect.gen(function* () {
+            seen.push("closed");
+            yield* Deferred.succeed(done, undefined);
+          }),
+      });
+      expect(seen[0]).toBe("opened");
+      yield* Deferred.await(done);
+      expect(seen).toEqual(["opened", "changed", "closed"]);
     }),
 );
 
-it.effect("releases listeners if reading the initial documents fails", () =>
+it.effect("releases all listeners if reading the initial documents fails", () =>
   Effect.gen(function* () {
-    const disposeOpen = vi.fn();
-    const disposeClose = vi.fn();
+    const dispose = vi.fn();
+    const watch = Workspace.makeWatchNotebooks({
+      onDidOpenNotebookDocument: () => ({ dispose }),
+      onDidCloseNotebookDocument: () => ({ dispose }),
+      onDidChangeNotebookDocument: () => ({ dispose }),
+      get notebookDocuments(): never {
+        throw new Error("snapshot unavailable");
+      },
+    });
     const exit = yield* Effect.exit(
-      Workspace.makeNotebookLifecycle({
-        onDidOpenNotebookDocument: () => ({ dispose: disposeOpen }),
-        onDidCloseNotebookDocument: () => ({ dispose: disposeClose }),
-        get notebookDocuments(): never {
-          throw new Error("snapshot unavailable");
-        },
+      watch("test", {
+        opened: () => Effect.void,
+        changed: () => Effect.void,
+        closed: () => Effect.void,
       }),
     );
     expect(Exit.isFailure(exit)).toBe(true);
-    expect(disposeOpen).toHaveBeenCalledOnce();
-    expect(disposeClose).toHaveBeenCalledOnce();
+    expect(dispose).toHaveBeenCalledTimes(3);
   }),
 );
 
