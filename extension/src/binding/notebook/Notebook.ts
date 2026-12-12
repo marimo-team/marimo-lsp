@@ -32,7 +32,7 @@ import { LanguageId } from "../../constants.ts";
 import * as Kernel from "../../host/notebook/Kernel.ts";
 import { LocalCell } from "../../host/notebook/planCellEdit.ts";
 import * as VsCode from "../../platform/VsCode.ts";
-import * as VsCodeSchema from "../../platform/VsCodeSchema.ts";
+import type * as Workspace from "../../platform/Workspace.ts";
 import type {
   Client as WidgetClient,
   WidgetEvent,
@@ -91,7 +91,7 @@ const Metadata = Schema.Record(Schema.String, Schema.Unknown);
 const CellSnapshot = Schema.Struct({
   id: S.CellId,
   /** The live VS Code cell. Read `code` for the text captured in this snapshot. */
-  cell: VsCodeSchema.NotebookCell,
+  cell: VsCode.Schema.NotebookCell,
   code: Schema.String,
   metadata: Metadata,
   /** The text document version when the source was read. */
@@ -490,7 +490,7 @@ const makeNotebookState = Effect.fnUntraced(function* (
   notebookId: typeof S.NotebookId.Type,
 ) {
   const cellIds = yield* CellIds;
-  const code = yield* VsCode.Service;
+  const { workspace } = yield* VsCode.Service;
   const pendingCellIds = new Set<CellId>();
 
   const state = yield* SubscriptionRef.make(
@@ -550,7 +550,7 @@ const makeNotebookState = Effect.fnUntraced(function* (
       const positions = new Map(existing.map((source, i) => [source.id, i]));
       // Walk backward so each new cell is inserted before the next cell still in the editor.
       let index = existing.length;
-      const groups = new Map<number, vscode.NotebookCellData[]>();
+      const groups = new Map<number, Workspace.CodeCell[]>();
       const added = new Set<CellId>();
       for (let i = order.length - 1; i >= 0; --i) {
         const id = order[i];
@@ -559,14 +559,12 @@ const makeNotebookState = Effect.fnUntraced(function* (
           index = positions.get(id) ?? index;
           continue;
         }
-        const data = new code.NotebookCellData(
-          code.NotebookCellKind.Code,
-          cell.code,
-          LanguageId.Python,
-        );
-        data.metadata = { id, name: cell.name, config: cell.config };
         const group = groups.get(index) ?? [];
-        group.push(data);
+        group.push({
+          value: cell.code,
+          languageId: LanguageId.Python,
+          metadata: { id, name: cell.name, config: cell.config },
+        });
         groups.set(index, group);
         added.add(id);
       }
@@ -574,20 +572,17 @@ const makeNotebookState = Effect.fnUntraced(function* (
         return;
       }
 
-      const edit = new code.WorkspaceEdit();
-      edit.set(
-        doc.uri,
-        Array.from(groups, ([index, cells]) =>
-          code.NotebookEdit.insertCells(index, cells.reverse()),
-        ),
-      );
+      const insertions = Array.from(groups, ([index, cells]) => ({
+        index,
+        cells: cells.reverse(),
+      }));
 
-      // Accept these kernel IDs when VS Code reports the insertion, even during applyEdit.
+      // VS Code may report the inserted cells before the edit promise resolves.
       for (const id of added) {
         pendingCellIds.add(id);
       }
 
-      yield* code.workspace.applyEdit(edit).pipe(
+      yield* workspace.insertNotebookCells(doc, insertions).pipe(
         Effect.flatMap((applied) =>
           applied
             ? refreshFromEditor

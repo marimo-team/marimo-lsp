@@ -608,14 +608,11 @@ EffectTest.make(layer).live(
       {},
       {
         workspace: {
-          applyEdit: (edit) =>
+          insertNotebookCells: (doc, insertions) =>
             Effect.gen(function* () {
               yield* Deferred.succeed(inserting, undefined);
               yield* Deferred.await(release);
-              for (const change of Fake.getNotebookEdits(edit, document.uri)) {
-                document.insertCells(change.range.start, change.newCells);
-              }
-              return true;
+              return yield* Fake.insertNotebookCells(doc, insertions);
             }),
         },
       },

@@ -10,23 +10,10 @@
 import * as NodePath from "node:path";
 
 import type * as py from "@vscode/python-extension";
-import {
-  Cause,
-  Effect,
-  Equal,
-  Exit,
-  Fiber,
-  FiberMap,
-  Layer,
-  Option,
-  Scope,
-  Stream,
-} from "effect";
-import type * as vscode from "vscode";
+import { Effect, Exit, Layer, Option, Scope, Stream } from "effect";
 
 import { LanguageId, NOTEBOOK_TYPE } from "../../constants.ts";
 import * as VsCode from "../../platform/VsCode.ts";
-import * as VsCodeInterop from "../../platform/VsCodeInterop.ts";
 import * as PythonExtension from "../../python/PythonExtension.ts";
 import * as CellOutputs from "./CellOutputs.ts";
 import * as OpenNotebooks from "./OpenNotebooks.ts";
@@ -35,57 +22,17 @@ const registerController = Effect.fnUntraced(function* (env: py.Environment) {
   const code = yield* VsCode.Service;
   const notebooks = yield* OpenNotebooks.Service;
   const python = yield* PythonExtension.Service;
-  const context = yield* Effect.context();
-  const runFork = Effect.runForkWith(context);
-  const scope = yield* Effect.scope;
-  // Removing the environment cancels the handler. VS Code should see a
-  // completed callback on cancellation, while defects still reject it.
-  const runHandler = (handler: Effect.Effect<void>) =>
-    handler.pipe(
-      Effect.forkIn(scope),
-      Effect.flatMap(Fiber.join),
-      Effect.catchCauseIf(Cause.hasInterruptsOnly, () => Effect.void),
-      Effect.runPromiseWith(context),
-    );
-  const label =
-    env.environment?.name ??
-    NodePath.basename(env.environment?.folderUri.fsPath ?? env.path);
-  const controller = yield* code.notebooks.createNotebookController(
-    `marimo-${env.path}`,
-    NOTEBOOK_TYPE,
-    label,
-  );
-  controller.description = env.path;
-  controller.supportedLanguages = [LanguageId.Python];
-  const outputSubscriptions = yield* FiberMap.make<
-    vscode.NotebookDocument,
-    void,
-    never
-  >();
-  yield* VsCodeInterop.acquireDisposable(() =>
-    controller.onDidChangeSelectedNotebooks(({ notebook, selected }) => {
-      const key = Equal.byReferenceUnsafe(notebook);
-      if (selected) {
-        runFork(
-          FiberMap.run(
-            outputSubscriptions,
-            key,
-            CellOutputs.renderChanges(
-              code,
-              controller,
-              notebooks.observe(notebook),
-            ),
-          ),
-        );
-      } else {
-        runFork(FiberMap.remove(outputSubscriptions, key));
-      }
-    }),
-  );
-  controller.interruptHandler = (document) =>
-    runHandler(notebooks.interrupt(document));
-  controller.executeHandler = (cells) =>
-    runHandler(
+  const id = `marimo-${env.path}`;
+  const controller = yield* code.notebooks.registerController({
+    id,
+    notebookType: NOTEBOOK_TYPE,
+    label:
+      env.environment?.name ??
+      NodePath.basename(env.environment?.folderUri.fsPath ?? env.path),
+    description: env.path,
+    supportedLanguages: [LanguageId.Python],
+    interrupt: notebooks.interrupt,
+    execute: (cells) =>
       Effect.gen(function* () {
         const executable =
           env.executable.uri ??
@@ -100,7 +47,7 @@ const registerController = Effect.fnUntraced(function* (env: py.Environment) {
         yield* notebooks
           .run(cells, {
             pythonExecutable: executable.fsPath,
-            controllerId: controller.id,
+            controllerId: id,
           })
           .pipe(
             Effect.catch((error) =>
@@ -108,7 +55,10 @@ const registerController = Effect.fnUntraced(function* (env: py.Environment) {
             ),
           );
       }),
-    );
+  });
+  yield* controller.whileSelected((document) =>
+    CellOutputs.renderChanges(controller, notebooks.observe(document)),
+  );
 });
 
 /** Registers controllers for known environments and tracks additions and removals until the scope closes. */
@@ -128,7 +78,9 @@ export const layer = Layer.effectDiscard(
         }
       }
       for (const env of environments) {
-        if (controllerScopes.has(env.path)) continue;
+        if (controllerScopes.has(env.path)) {
+          continue;
+        }
         const controllerScope = yield* Scope.fork(scope);
         yield* registerController(env).pipe(Scope.provide(controllerScope));
         controllerScopes.set(env.path, controllerScope);

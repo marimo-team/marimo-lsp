@@ -11,7 +11,7 @@ import type * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Effect, HashMap, Option, Stream } from "effect";
 import type * as vscode from "vscode";
 
-import type * as VsCode from "../../platform/VsCode.ts";
+import type * as Notebooks from "../../platform/Notebooks.ts";
 import * as RendererProtocol from "../../renderer/Protocol.ts";
 import * as Notebook from "./Notebook.ts";
 
@@ -21,23 +21,20 @@ const tracebackMime = "application/vnd.marimo+traceback";
 
 // VS Code serializes the item. The renderer validates it before mounting the output.
 function rendererItem(
-  code: VsCode.Interface,
+  output: Notebooks.CellOutput,
   item: typeof RendererProtocol.OutputItem.Encoded,
 ) {
-  return code.NotebookCellOutputItem.json(item, RendererProtocol.mimeType);
+  return output.json(item, RendererProtocol.mimeType);
 }
 
 interface CellDisplay {
   lastResults?: readonly Notebook.CellResult[];
-  executionId?: string;
   displayedResult?: Notebook.CellResult;
-  task?: vscode.NotebookCellExecution;
-  started?: boolean;
-  renderedOutputs?: readonly vscode.NotebookCellOutput[];
+  readonly execution: Notebooks.CellExecution;
 }
 
 function mediaItem(
-  code: VsCode.Interface,
+  output: Notebooks.CellOutput,
   media: Media,
   cellId?: CellId | null,
 ) {
@@ -46,7 +43,7 @@ function mediaItem(
   // Only marimo custom elements need a widget connection. VS Code can render
   // ordinary HTML and the other media types directly.
   if (cellId && mimetype === "text/html" && data.includes("<marimo-")) {
-    return rendererItem(code, { cell_id: cellId, media });
+    return rendererItem(output, { cell_id: cellId, media });
   }
 
   const base64 = /^data:[^,]*;base64,/.exec(data);
@@ -54,55 +51,51 @@ function mediaItem(
     (/^(image|audio|video)\//.test(mimetype) && mimetype !== "image/svg+xml") ||
     mimetype === "application/pdf";
   if (binary || (mimetype === "image/svg+xml" && base64)) {
-    return new code.NotebookCellOutputItem(
+    return output.binary(
       Buffer.from(data.slice(base64?.[0].length ?? 0), "base64"),
       mimetype,
     );
   }
 
   // marimo sends its syntax-highlighted console tracebacks with a private MIME type.
-  return code.NotebookCellOutputItem.text(
-    data,
-    mimetype === tracebackMime ? "text/html" : mimetype,
-  );
+  return output.text(data, mimetype === tracebackMime ? "text/html" : mimetype);
 }
 
 /** Orders console entries, the result, diagnostics, and links to related cells for display. */
 function renderOutputs(
-  code: VsCode.Interface,
+  output: Notebooks.CellOutput,
   result: Notebook.CellResult,
   cache: WeakMap<object, vscode.NotebookCellOutput>,
 ) {
-  // Keep output objects for unchanged records so updateOutputs can skip their slots.
-  function render(record: object, item: () => vscode.NotebookCellOutputItem) {
-    const previous = cache.get(record);
-    if (previous) {
-      return previous;
-    }
-
-    const output = new code.NotebookCellOutput([item()]);
-    cache.set(record, output);
-    return output;
-  }
-
   const cellId = result.execution.value.cell_id;
   const entries = Array.from(HashMap.values(result.consoles)).sort(
     (a, b) => a.seq - b.seq,
   );
-  const outputs = entries.map((entry) =>
-    render(entry, () => {
-      const { content } = entry;
-      return content.kind === "media"
-        ? mediaItem(code, content.media, cellId)
-        : code.NotebookCellOutputItem[content.stream](content.text);
-    }),
-  );
 
-  const media = Option.flatMapNullishOr(result.output, ({ media }) => media);
-  if (Option.isSome(media)) {
-    outputs.push(
-      render(media.value, () => mediaItem(code, media.value, cellId)),
-    );
+  // Reuse unchanged output objects so the editor can skip their slots.
+  const outputs: vscode.NotebookCellOutput[] = [];
+  for (const entry of entries) {
+    let rendered = cache.get(entry);
+    if (!rendered) {
+      const { content } = entry;
+      if (content.kind === "media") {
+        rendered = mediaItem(output, content.media, cellId);
+      } else {
+        rendered = output[content.stream](content.text);
+      }
+      cache.set(entry, rendered);
+    }
+    outputs.push(rendered);
+  }
+
+  const media = Option.getOrUndefined(result.output)?.media;
+  if (media) {
+    let rendered = cache.get(media);
+    if (!rendered) {
+      rendered = mediaItem(output, media, cellId);
+      cache.set(media, rendered);
+    }
+    outputs.push(rendered);
   }
 
   const state = result.execution.value.state;
@@ -125,22 +118,16 @@ function renderOutputs(
     }
 
     const { name, message, traceback } = outcome.error;
-    const error = new Error(message);
-    error.name = name ?? "Error";
-    error.stack = traceback?.mimetype === "text/plain" ? traceback.data : "";
-    outputs.push(
-      new code.NotebookCellOutput([
-        traceback && traceback.mimetype !== "text/plain"
-          ? mediaItem(code, traceback)
-          : code.NotebookCellOutputItem.error(error),
-      ]),
-    );
+    if (traceback && traceback.mimetype !== "text/plain") {
+      outputs.push(mediaItem(output, traceback));
+    } else {
+      const error = new Error(message);
+      error.name = name ?? "Error";
+      error.stack = traceback?.data ?? "";
+      outputs.push(output.error(error));
+    }
   } else if (outcome.kind === "skipped") {
-    outputs.push(
-      new code.NotebookCellOutput([
-        code.NotebookCellOutputItem.text(outcome.message),
-      ]),
-    );
+    outputs.push(output.text(outcome.message));
   }
 
   if (cellId && (outcome.kind === "failed" || outcome.kind === "skipped")) {
@@ -150,9 +137,7 @@ function renderOutputs(
       (entry) => entry.cell_id !== cellId,
     );
     if (related.length) {
-      outputs.push(
-        new code.NotebookCellOutput([rendererItem(code, { related })]),
-      );
+      outputs.push(rendererItem(output, { related }));
     }
   }
 
@@ -167,50 +152,30 @@ const successByOutcome = {
   cancelled: undefined,
 };
 
-function endExecution(
-  display: CellDisplay,
-  success?: boolean,
-  endTime?: number,
-) {
-  display.task?.end(success, endTime);
-  display.task = undefined;
-  display.started = false;
+function executionState(
+  state: (typeof Schemas.Execution.Type)["state"],
+): Notebooks.CellExecutionState {
+  if (state.status === "queued") {
+    return { status: "queued" };
+  }
+
+  const startedAt = state.started_at ? Date.parse(state.started_at) : undefined;
+  if (state.status !== "completed") {
+    return { status: "running", startedAt };
+  }
+
+  return {
+    status: "completed",
+    startedAt,
+    success: successByOutcome[state.outcome.kind],
+    completedAt: state.completed_at
+      ? Date.parse(state.completed_at)
+      : undefined,
+  };
 }
 
-/** Updates existing output slots in place so the webview can preserve their heights. */
-const updateOutputs = Effect.fnUntraced(function* (
-  task: vscode.NotebookCellExecution,
-  display: CellDisplay,
-  next: readonly vscode.NotebookCellOutput[],
-) {
-  const current = task.cell.outputs;
-  if (
-    current.length !== display.renderedOutputs?.length ||
-    next.length < current.length
-  ) {
-    yield* Effect.tryPromise(() => task.replaceOutput(next));
-  } else {
-    for (const [index, slot] of current.entries()) {
-      if (display.renderedOutputs[index] !== next[index]) {
-        yield* Effect.tryPromise(() =>
-          task.replaceOutputItems(next[index].items, slot),
-        );
-      }
-    }
-
-    if (next.length > current.length) {
-      yield* Effect.tryPromise(() =>
-        task.appendOutput(next.slice(current.length)),
-      );
-    }
-  }
-  display.renderedOutputs = next;
-});
-
 const updateCell = Effect.fnUntraced(function* (
-  code: VsCode.Interface,
-  controller: Omit<vscode.NotebookController, "dispose">,
-  cell: vscode.NotebookCell,
+  controller: Notebooks.Controller,
   display: CellDisplay,
   results: readonly Notebook.CellResult[],
   cache: WeakMap<object, vscode.NotebookCellOutput>,
@@ -225,77 +190,48 @@ const updateCell = Effect.fnUntraced(function* (
     const { state, created_at } = result.execution.value;
     if (state.status !== "completed") {
       pending = result;
-    } else if (
-      Notebook.canRetainResult(result) &&
-      (!completed ||
-        (created_at ?? "") >= (completed.execution.value.created_at ?? ""))
-    ) {
+      continue;
+    }
+    if (!Notebook.canRetainResult(result)) {
+      continue;
+    }
+
+    const latestCreatedAt = completed?.execution.value.created_at ?? "";
+    if ((created_at ?? "") >= latestCreatedAt) {
       completed = result;
     }
   }
 
   const active = pending ?? completed;
-  const executionChanged = display.executionId !== active?.execution.value.id;
-  if (executionChanged) {
-    endExecution(display);
-    display.executionId = active?.execution.value.id;
-  }
   if (!active) {
+    yield* display.execution.end;
     return;
   }
 
-  const state = active.execution.value.state;
+  const { id, state } = active.execution.value;
   const visible = state.status === "queued" ? completed : active;
-  const resultChanged = visible && display.displayedResult !== visible;
-  if (
-    !executionChanged &&
-    !resultChanged &&
-    !display.task &&
-    state.status === "completed"
-  ) {
-    return;
-  }
-
-  const task = (display.task ??= controller.createNotebookCellExecution(cell));
-  if (state.status !== "queued" && !display.started) {
-    task.start(state.started_at ? Date.parse(state.started_at) : undefined);
-    display.started = true;
-  }
-
-  const updateDisplay = Effect.gen(function* () {
-    if (!resultChanged) {
-      return;
-    }
-
-    const next = renderOutputs(code, visible, cache);
-    if (
-      next.length ||
-      Option.exists(visible.output, ({ media }) => media === null) ||
+  let outputs: readonly vscode.NotebookCellOutput[] | undefined;
+  if (visible && display.displayedResult !== visible) {
+    const next = renderOutputs(controller.outputs, visible, cache);
+    const cleared = Option.getOrUndefined(visible.output)?.media === null;
+    const sameRun =
       display.displayedResult?.execution.value.id ===
-        visible.execution.value.id ||
-      state.status === "completed"
-    ) {
-      yield* updateOutputs(task, display, next);
-      display.displayedResult = visible;
-    }
-  });
+      visible.execution.value.id;
 
-  if (state.status !== "completed") {
-    yield* updateDisplay;
-    return;
+    // Keep the previous run visible while the new run waits for its first output.
+    if (next.length > 0 || cleared || sameRun || state.status === "completed") {
+      outputs = next;
+    }
   }
 
-  yield* updateDisplay.pipe(
-    Effect.ensuring(
-      Effect.sync(() =>
-        endExecution(
-          display,
-          successByOutcome[state.outcome.kind],
-          state.completed_at ? Date.parse(state.completed_at) : undefined,
-        ),
-      ),
-    ),
-  );
+  yield* display.execution.update({
+    id,
+    state: executionState(state),
+    outputs,
+  });
+  if (outputs) {
+    display.displayedResult = visible;
+  }
 });
 
 /**
@@ -306,8 +242,7 @@ const updateCell = Effect.fnUntraced(function* (
  * cell. Ending or interrupting the stream ends any open VS Code cell executions.
  */
 export const renderChanges = Effect.fn("CellOutputs.renderChanges")(function* (
-  code: VsCode.Interface,
-  controller: Omit<vscode.NotebookController, "dispose">,
+  controller: Notebooks.Controller,
   models: Stream.Stream<Notebook.Model>,
 ) {
   const displays = new Map<vscode.NotebookCell, CellDisplay>();
@@ -338,21 +273,15 @@ export const renderChanges = Effect.fn("CellOutputs.renderChanges")(function* (
             continue;
           }
           if (!display) {
-            displays.set(cell, (display = {}));
+            display = { execution: controller.execution(cell) };
+            displays.set(cell, display);
           }
           display.lastResults = entries;
           if (cell.index < 0 || cell.notebook.isClosed) {
             continue;
           }
 
-          yield* updateCell(
-            code,
-            controller,
-            cell,
-            display,
-            entries,
-            cache,
-          ).pipe(
+          yield* updateCell(controller, display, entries, cache).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not update notebook cell outputs").pipe(
                 Effect.annotateLogs({ cause }),
@@ -365,15 +294,15 @@ export const renderChanges = Effect.fn("CellOutputs.renderChanges")(function* (
           if (cellsWithResults.has(cell)) {
             continue;
           }
-          endExecution(display);
+          yield* display.execution.end;
           displays.delete(cell);
         }
       }),
     ),
     Effect.ensuring(
-      Effect.sync(() => {
+      Effect.gen(function* () {
         for (const display of displays.values()) {
-          endExecution(display);
+          yield* display.execution.end;
         }
       }),
     ),

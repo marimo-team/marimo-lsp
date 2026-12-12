@@ -98,7 +98,7 @@ caller controls concurrency; do not expose partially initialized state.
 
 When a caller can publish immediately after construction, acquire the required
 subscription before returning the layer. Prefer a scoped Effect that returns a
-buffered stream, as in `subscribeNotebookLifecycle`. Starting a consumer with
+buffered stream, as in `Scoped.subscribeEvent`. Starting a consumer with
 `startImmediately` does not guarantee that asynchronous stream setup has
 finished. Acquire first, then fork the consumer.
 

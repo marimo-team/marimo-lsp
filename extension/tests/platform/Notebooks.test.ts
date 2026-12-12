@@ -1,8 +1,10 @@
 import * as Vitest from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Queue } from "effect";
 
 import { makeRendererMessaging } from "../../src/platform/Notebooks.ts";
-import { makeNotebookEditor } from "../fake/VsCode.ts";
+import * as VsCode from "../../src/platform/VsCode.ts";
+import * as Fake from "../fake/VsCode.ts";
+import * as EffectTest from "../lib/EffectTest.ts";
 
 Vitest.it.effect(
   "distinguishes an unavailable renderer from a rejected send",
@@ -18,7 +20,7 @@ Vitest.it.effect(
       });
       const send = channel.postMessage(
         {},
-        makeNotebookEditor("/test/notebook.py"),
+        Fake.makeNotebookEditor("/test/notebook.py"),
       );
       Vitest.expect((yield* Effect.flip(send)).reason).toEqual({
         _tag: "NotDelivered",
@@ -49,5 +51,46 @@ Vitest.it.effect(
         }),
       );
       Vitest.expect(dispose).toHaveBeenCalledOnce();
+    }),
+);
+
+EffectTest.make(Fake.layer).effect(
+  "buffers early selections and scopes work to each selected document",
+  () =>
+    Effect.gen(function* () {
+      const code = yield* VsCode.Service;
+      const fake = yield* Fake.Service;
+      const first = Fake.makeNotebookEditor("/test/first.py").notebook;
+      const second = Fake.makeNotebookEditor("/test/second.py").notebook;
+      const selected = yield* Queue.unbounded<typeof first>();
+      const released = yield* Queue.unbounded<typeof first>();
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const controller = yield* code.notebooks.registerController({
+            id: "controller",
+            notebookType: first.notebookType,
+            label: "test",
+            description: "",
+            supportedLanguages: ["python"],
+            execute: () => Effect.void,
+            interrupt: () => Effect.void,
+          });
+          const [raw] = yield* fake.controllers;
+          raw.select(first, true);
+          yield* controller.whileSelected((doc) =>
+            Effect.acquireRelease(Queue.offer(selected, doc), () =>
+              Queue.offer(released, doc),
+            ).pipe(Effect.andThen(Effect.never)),
+          );
+          Vitest.expect(yield* Queue.take(selected)).toBe(first);
+          raw.select(first, true);
+          raw.select(second, true);
+          Vitest.expect(yield* Queue.take(selected)).toBe(second);
+          raw.select(first, false);
+          Vitest.expect(yield* Queue.take(released)).toBe(first);
+          Vitest.expect(yield* Queue.size(released)).toBe(0);
+        }),
+      );
+      Vitest.expect(yield* Queue.take(released)).toBe(second);
     }),
 );

@@ -1,6 +1,6 @@
 import { expect } from "@effect/vitest";
 import type * as py from "@vscode/python-extension";
-import { Deferred, Effect, Layer, Option, Queue, Stream } from "effect";
+import { Deferred, Effect, Layer, Queue, Stream } from "effect";
 
 import * as Controllers from "../../../src/binding/notebook/Controllers.ts";
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
@@ -27,15 +27,15 @@ it.effect(
     };
     const changes = yield* Queue.unbounded<py.EnvironmentsChangeEvent>();
     const started = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
+    const interrupted = yield* Deferred.make<void>();
     let known = [environment];
     const python = PythonExtension.Service.of({
       knownEnvironments: Effect.sync(() => known),
       subscribeEnvironmentChanges: Effect.succeed(Stream.fromQueue(changes)),
       resolveEnvironment: () =>
         Deferred.succeed(started, undefined).pipe(
-          Effect.andThen(Deferred.await(release)),
-          Effect.as(Option.none()),
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
         ),
     });
     yield* Layer.build(Controllers.layer).pipe(
@@ -52,11 +52,7 @@ it.effect(
     yield* Deferred.await(started);
     known = [];
     yield* Queue.offer(changes, { type: "remove", env: environment });
-    yield* fake.controllerChanges.pipe(
-      Stream.filter((controllers) => controllers.length === 0),
-      Stream.runHead,
-    );
-    yield* Deferred.succeed(release, undefined);
+    yield* Deferred.await(interrupted);
     yield* Effect.promise(() => Promise.resolve(done));
     expect((yield* fake.snapshot).errorMessages).toEqual([]);
   }),

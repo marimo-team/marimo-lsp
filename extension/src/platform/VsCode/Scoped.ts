@@ -1,9 +1,9 @@
 /**
- * Adapts VS Code events, disposables and cancellation to Effect.
+ * Ties VS Code disposables and event listeners to the caller's scope.
  *
  * @module
  */
-import { Cause, Effect, Queue, Scope, Stream } from "effect";
+import { Effect, Queue, Scope, Stream } from "effect";
 import type * as vscode from "vscode";
 
 type Disposable = { dispose(): void | PromiseLike<void> };
@@ -35,25 +35,8 @@ export const subscribeEvent = Effect.fnUntraced(function* <A>(
   yield* acquireDisposable(() =>
     event((value) => Queue.offerUnsafe(queue, value)),
   );
-  if (snapshot) Queue.offerUnsafe(queue, snapshot());
+  if (snapshot) {
+    Queue.offerUnsafe(queue, snapshot());
+  }
   return Stream.fromQueue(queue);
 });
-
-const isCanceledError = (value: unknown): boolean =>
-  value instanceof Error && value.name === "Canceled";
-
-/**
- * Returns whether every reason in a non-empty cause is expected cancellation
- * control flow. A cause that also contains a real failure is never suppressed.
- */
-export function isExpectedCancellation(cause: Cause.Cause<unknown>): boolean {
-  return (
-    cause.reasons.length > 0 &&
-    cause.reasons.every((reason) => {
-      if (Cause.isInterruptReason(reason)) return true;
-      if (Cause.isFailReason(reason)) return isCanceledError(reason.error);
-      if (Cause.isDieReason(reason)) return isCanceledError(reason.defect);
-      return false;
-    })
-  );
-}

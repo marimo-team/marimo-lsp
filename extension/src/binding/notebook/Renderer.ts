@@ -159,22 +159,18 @@ export const layer = Layer.effectDiscard(
       RendererProtocol.rendererId,
     );
     const messages = yield* messaging.subscribeMessages;
-    const notebookEvents = yield* code.workspace.subscribeNotebookLifecycle;
+    const closedNotebooks = yield* code.workspace.subscribeNotebookCloses;
 
     const connections = yield* ScopedCache.make({
       capacity: Infinity,
       lookup: (editor: vscode.NotebookEditor) => connect(editor, messaging),
     });
 
-    yield* notebookEvents.pipe(
+    yield* closedNotebooks.pipe(
       Stream.runForEach(
-        Effect.fnUntraced(function* (event) {
-          if (event.type !== "closed") {
-            return;
-          }
-
+        Effect.fnUntraced(function* (document) {
           for (const editor of yield* ScopedCache.keys(connections)) {
-            if (editor.notebook === event.document) {
+            if (editor.notebook === document) {
               yield* ScopedCache.invalidate(connections, editor);
             }
           }
