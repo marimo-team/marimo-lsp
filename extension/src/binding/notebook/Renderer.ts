@@ -1,0 +1,195 @@
+/**
+ * Routes renderer requests to the notebook editor that sent them.
+ *
+ * @module
+ *
+ * Each split editor has its own RPC server and shares the notebook's widgets.
+ * A webview reload replaces that editor's subscription. Closing the notebook
+ * releases every connection for that document.
+ */
+import {
+  Effect,
+  Equal,
+  Layer,
+  Option,
+  Queue,
+  Schema,
+  ScopedCache,
+  Stream,
+} from "effect";
+import { type RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
+import type * as vscode from "vscode";
+
+import { NOTEBOOK_TYPE } from "../../constants.ts";
+import type * as Kernel from "../../host/notebook/Kernel.ts";
+import type * as Notebooks from "../../platform/Notebooks.ts";
+import * as VsCode from "../../platform/VsCode.ts";
+import * as RendererProtocol from "../../renderer/Protocol.ts";
+import * as OpenNotebooks from "./OpenNotebooks.ts";
+
+// VS Code accepts arbitrary messages. Check the RPC envelope here and let
+// the server validate each method's payload.
+const requestIDSchema = Schema.Union([Schema.String, Schema.Number]);
+const decodeClientFrame = Schema.decodeUnknownOption(
+  Schema.TaggedUnion({
+    Request: {
+      id: requestIDSchema,
+      tag: Schema.String,
+      payload: Schema.Unknown,
+      headers: Schema.Array(
+        Schema.mutable(Schema.Tuple([Schema.String, Schema.String])),
+      ),
+    },
+    Interrupt: { requestId: requestIDSchema },
+  }),
+);
+
+const mapKernelError = Effect.mapError(
+  (error: Kernel.Error) =>
+    new RendererProtocol.RequestError({ message: error.message }),
+);
+
+const connect = Effect.fn("Renderer.connect")(function* (
+  editor: vscode.NotebookEditor,
+  messaging: Notebooks.RendererMessaging,
+) {
+  const code = yield* VsCode.Service;
+  const notebooks = yield* OpenNotebooks.Service;
+  const widgets = yield* notebooks.widgets(editor);
+  const handlers = yield* RendererProtocol.RPCs.toHandlers({
+    NavigateToCell: Effect.fn("Renderer.navigateToCell")(function* ({
+      cellId,
+    }) {
+      // Pasted and moved cells can have stale IDs in their VS Code metadata.
+      const model = yield* Stream.runHead(notebooks.observe(editor.notebook));
+      const cell = Option.getOrUndefined(model)?.cells.find(
+        (entry) => entry.id === cellId,
+      )?.cell;
+      if (!cell || cell.index < 0) return;
+      editor.revealRange(
+        new code.NotebookRange(cell.index, cell.index + 1),
+        code.NotebookEditorRevealType.InCenter,
+      );
+    }),
+    // A retained webview gets a fresh snapshot whenever it becomes visible again.
+    WatchWidgets: () =>
+      code.window.visibleNotebookEditorsChanges.pipe(
+        Stream.map((visible) => visible.includes(editor)),
+        Stream.changes,
+        Stream.switchMap((visible) =>
+          visible ? widgets.events : Stream.empty,
+        ),
+      ),
+    SetUIElementValues: (payload) =>
+      widgets.setUIElementValues(payload).pipe(mapKernelError),
+    SendModelValue: (payload) =>
+      widgets.sendModelValue(payload).pipe(mapKernelError),
+    InvokeFunction: (payload) =>
+      widgets.invokeFunction(payload).pipe(mapKernelError),
+  });
+
+  // Each server has one client, so its ID is local to this editor.
+  const clientID = 0;
+  const frames = yield* Queue.unbounded<RpcMessage.FromClientEncoded>();
+  const protocol = RpcServer.Protocol.of({
+    run: (write) =>
+      Queue.take(frames).pipe(
+        Effect.flatMap((frame) => write(clientID, frame)),
+        Effect.forever,
+      ),
+    disconnects: yield* Queue.unbounded<number>(),
+    send: (_, frame) =>
+      messaging.postMessage(frame, editor).pipe(
+        Effect.catchReasons("Notebooks.RendererMessagingError", {
+          NotDelivered: () => Effect.void,
+          Rejected: ({ cause }) =>
+            Effect.logWarning("VS Code rejected a renderer message", cause),
+        }),
+      ),
+    end: () => Effect.void,
+    clientIds: Effect.succeed(new Set([clientID])),
+    initialMessage: Effect.succeed(Option.none()),
+    supportsAck: false,
+    supportsTransferables: false,
+    supportsSpanPropagation: false,
+    supportsNotifications: false,
+    codecFor: RpcSerialization.json.codecFor,
+  });
+  yield* RpcServer.make(RendererProtocol.RPCs).pipe(
+    Effect.provideContext(handlers),
+    Effect.provideService(RpcServer.Protocol, protocol),
+    Effect.forkScoped,
+  );
+
+  const connection: {
+    watchID?: RpcMessage.RequestEncoded["id"];
+    readonly frames: Queue.Enqueue<RpcMessage.FromClientEncoded>;
+  } = { frames };
+  return connection;
+});
+
+/** Listens for renderer messages and opens a connection on each editor's first request. */
+export const layer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const code = yield* VsCode.Service;
+    const messaging = yield* code.notebooks.createRendererMessaging(
+      RendererProtocol.rendererID,
+    );
+    const messages = yield* messaging.subscribeMessages;
+    const notebookEvents = yield* code.workspace.subscribeNotebookLifecycle;
+    const connections = yield* ScopedCache.make({
+      capacity: Infinity,
+      lookup: (editor: vscode.NotebookEditor) => connect(editor, messaging),
+    });
+
+    yield* notebookEvents.pipe(
+      Stream.runForEach(
+        Effect.fnUntraced(function* (event) {
+          if (event.type !== "closed") return;
+          for (const editor of yield* ScopedCache.keys(connections))
+            if (editor.notebook === event.document)
+              yield* ScopedCache.invalidate(connections, editor);
+        }),
+      ),
+      Effect.forkScoped,
+    );
+    yield* messages.pipe(
+      Stream.runForEach(
+        Effect.fnUntraced(function* ({ editor, message }) {
+          if (
+            editor.notebook.notebookType !== NOTEBOOK_TYPE ||
+            editor.notebook.isClosed
+          )
+            return;
+          const decoded = decodeClientFrame(message);
+          if (Option.isNone(decoded)) return;
+          const frame = decoded.value;
+          const key = Equal.byReferenceUnsafe(editor);
+          if (frame._tag === "Interrupt") {
+            // Only the active watch can close this connection. An old webview
+            // may still send its final interrupt after a reload.
+            const current = yield* ScopedCache.getOption(connections, key);
+            if (Option.isNone(current)) return;
+            if (current.value.watchID === frame.requestId)
+              yield* ScopedCache.invalidate(connections, key);
+            else yield* Queue.offer(current.value.frames, frame);
+            return;
+          }
+          const startsWatch = frame.tag === RendererProtocol.WatchWidgets._tag;
+          if (startsWatch) {
+            // Keep any requests that arrived before the first watch.
+            yield* ScopedCache.invalidateWhen(
+              connections,
+              key,
+              (connection) => connection.watchID !== undefined,
+            );
+          }
+          const connection = yield* ScopedCache.get(connections, key);
+          if (startsWatch) connection.watchID = frame.id;
+          yield* Queue.offer(connection.frames, frame);
+        }),
+      ),
+      Effect.forkScoped,
+    );
+  }),
+);

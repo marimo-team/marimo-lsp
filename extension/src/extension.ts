@@ -10,7 +10,7 @@ import * as ExtensionContext from "./platform/ExtensionContext.ts";
 
 let disposeRuntime: (() => Promise<void>) | undefined;
 
-/** Resolves when the commands, notebook serializer, and available controllers are registered. */
+/** Resolves once the extension has registered its commands, notebook services, and renderer messaging. */
 export async function activate(context: ExtensionContext.Interface) {
   const runtime = ManagedRuntime.make(
     Main.layer.pipe(
