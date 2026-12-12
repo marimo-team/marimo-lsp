@@ -11,6 +11,7 @@ import type * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Effect, HashMap, Option, Stream } from "effect";
 import type * as vscode from "vscode";
 
+import type * as Notebooks from "../../platform/Notebooks.ts";
 import type * as VsCode from "../../platform/VsCode.ts";
 import * as RendererProtocol from "../../renderer/Protocol.ts";
 import * as Notebook from "./Notebook.ts";
@@ -209,7 +210,7 @@ const updateOutputs = Effect.fnUntraced(function* (
 
 const updateCell = Effect.fnUntraced(function* (
   code: VsCode.Interface,
-  controller: Omit<vscode.NotebookController, "dispose">,
+  controller: Notebooks.Controller,
   cell: vscode.NotebookCell,
   display: CellDisplay,
   results: readonly Notebook.CellResult[],
@@ -307,7 +308,7 @@ const updateCell = Effect.fnUntraced(function* (
  */
 export const renderChanges = Effect.fn("CellOutputs.renderChanges")(function* (
   code: VsCode.Interface,
-  controller: Omit<vscode.NotebookController, "dispose">,
+  controller: Notebooks.Controller,
   models: Stream.Stream<Notebook.Model>,
 ) {
   const displays = new Map<vscode.NotebookCell, CellDisplay>();

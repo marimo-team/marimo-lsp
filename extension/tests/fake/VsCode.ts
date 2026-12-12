@@ -457,71 +457,76 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       ...behavior.env,
     },
     notebooks: {
-      createNotebookController(id, notebookType, label) {
-        return Effect.acquireRelease(
-          Effect.gen(function* () {
-            const emitter = new EventEmitter();
-            const controller: vscode.NotebookController = {
-              id,
-              notebookType,
-              label,
-              onDidChangeSelectedNotebooks: emitter.event,
-              dispose: () => emitter.dispose(),
-              createNotebookCellExecution() {
-                return {
-                  start() {},
-                  end() {},
-                  async appendOutput() {},
-                  async clearOutput() {},
-                  async appendOutputItems() {},
-                  executionOrder: undefined,
-                  token: {
-                    isCancellationRequested: false,
-                    onCancellationRequested() {
-                      return { dispose: () => {} };
-                    },
-                  },
-                  async replaceOutput() {},
-                  async replaceOutputItems() {},
-                  get cell(): vscode.NotebookCell {
-                    throw new Error(
-                      "CellExecution.cell not implemented in VsCodeTest.",
-                    );
-                  },
-                };
-              },
-              executeHandler() {},
-              updateNotebookAffinity(
-                notebook: vscode.NotebookDocument,
-                affinity: vscode.NotebookControllerAffinity,
-              ) {
-                Effect.runSyncWith(context)(
-                  SubscriptionRef.update(affinityUpdates, (updates) => [
-                    ...updates,
-                    {
-                      controllerId: id,
-                      notebookUri: notebook.uri.toString(),
-                      affinity,
-                    },
-                  ]),
-                );
-              },
-            };
-            controllerSelectionEmitters.set(id, emitter);
-            yield* SubscriptionRef.update(controllers, HashSet.add(controller));
-            return controller;
-          }),
-          (controller) =>
+      registerController: Notebooks.makeRegisterController(
+        ({ id, notebookType, label }) => {
+          return Effect.acquireRelease(
             Effect.gen(function* () {
-              controllerSelectionEmitters.delete(controller.id);
-              yield* Effect.sync(() => controller.dispose());
+              const emitter = new EventEmitter();
+              const controller: vscode.NotebookController = {
+                id,
+                notebookType,
+                label,
+                onDidChangeSelectedNotebooks: emitter.event,
+                dispose: () => emitter.dispose(),
+                createNotebookCellExecution() {
+                  return {
+                    start() {},
+                    end() {},
+                    async appendOutput() {},
+                    async clearOutput() {},
+                    async appendOutputItems() {},
+                    executionOrder: undefined,
+                    token: {
+                      isCancellationRequested: false,
+                      onCancellationRequested() {
+                        return { dispose: () => {} };
+                      },
+                    },
+                    async replaceOutput() {},
+                    async replaceOutputItems() {},
+                    get cell(): vscode.NotebookCell {
+                      throw new Error(
+                        "CellExecution.cell not implemented in VsCodeTest.",
+                      );
+                    },
+                  };
+                },
+                executeHandler() {},
+                updateNotebookAffinity(
+                  notebook: vscode.NotebookDocument,
+                  affinity: vscode.NotebookControllerAffinity,
+                ) {
+                  Effect.runSyncWith(context)(
+                    SubscriptionRef.update(affinityUpdates, (updates) => [
+                      ...updates,
+                      {
+                        controllerId: id,
+                        notebookUri: notebook.uri.toString(),
+                        affinity,
+                      },
+                    ]),
+                  );
+                },
+              };
+              controllerSelectionEmitters.set(id, emitter);
               yield* SubscriptionRef.update(
                 controllers,
-                HashSet.remove(controller),
+                HashSet.add(controller),
               );
+              return controller;
             }),
-        );
-      },
+            (controller) =>
+              Effect.gen(function* () {
+                controllerSelectionEmitters.delete(controller.id);
+                yield* Effect.sync(() => controller.dispose());
+                yield* SubscriptionRef.update(
+                  controllers,
+                  HashSet.remove(controller),
+                );
+              }),
+          );
+        },
+      ),
       createRendererMessaging() {
         return Effect.succeed(
           Notebooks.makeRendererMessaging({

@@ -52,11 +52,16 @@ Vitest.describe("VsCodeTest", () => {
               (_resource?) => Effect.void,
             ),
           );
-          yield* code.notebooks.createNotebookController(
-            "controller",
-            "test",
-            "Test",
-          );
+          yield* code.notebooks.registerController({
+            id: "controller",
+            notebookType: "test",
+            label: "Test",
+            description: "",
+            supportedLanguages: [],
+            execute: () => Effect.void,
+            interrupt: () => Effect.void,
+            onSelected: () => Effect.void,
+          });
           yield* code.workspace.registerNotebookSerializer("test", {
             deserializeNotebook: () => new code.NotebookData([]),
             serializeNotebook: () => new Uint8Array(),
