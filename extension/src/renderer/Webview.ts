@@ -20,23 +20,24 @@ const decodeOutput = Schema.decodeUnknownSync(Protocol.OutputItem);
  *
  * A cell can produce several outputs. Each output ID keeps its own model
  * and scope until VS Code disposes it or moves it to a different element.
- * Closing the webview releases all remaining outputs.
+ * Closing the webview releases all remaining outputs. VS Code awaits the
+ * returned render promise before measuring the element.
  */
 export const make = Effect.fn("Webview.make")(function* (
-  renderMedia: typeof Output.RenderMedia.Service,
+  renderMedia: Output.RenderMedia,
 ) {
+  const component = Output.make(renderMedia);
   const rpc = yield* Client.Service;
   const services = yield* Layer.build(
     Layer.mergeAll(
       BrowserHost.layer(),
-      Layer.succeed(Output.RenderMedia, renderMedia),
-      Output.Navigate.toLayer((request) =>
+      Output.NavigateToCell.toLayer((request) =>
         rpc.NavigateToCell(request).pipe(Effect.ignore({ log: true })),
       ),
-      Output.Save.toLayer(({ src }) =>
+      Output.SaveImage.toLayer(({ src }) =>
         Images.save(rpc, src).pipe(Effect.ignore({ log: true })),
       ),
-      Output.Copy.toLayer(({ src }) =>
+      Output.CopyImage.toLayer(({ src }) =>
         Images.copy(rpc, src).pipe(
           Effect.tapError((error) =>
             Effect.logError("Could not copy image", error),
@@ -50,11 +51,11 @@ export const make = Effect.fn("Webview.make")(function* (
   const runFork = Effect.runForkWith(services);
   const parent = yield* Effect.scope;
 
-  function mount(key: string, element: HTMLElement, item: Protocol.OutputItem) {
+  function mount(id: string, element: HTMLElement, item: Protocol.OutputItem) {
     const scope = Scope.forkUnsafe(parent);
     const root = runSync(
-      Renderer.mount(Output.component, item, element, {
-        key,
+      Renderer.mount(component, item, element, {
+        key: id,
         head: false,
       }).pipe(Scope.provide(scope)),
     );
@@ -73,6 +74,7 @@ export const make = Effect.fn("Webview.make")(function* (
 
   return {
     renderOutputItem(data: Pick<vscode.OutputItem, "id" | "json">, element) {
+      // Decode before replacing a working output so a malformed update leaves it intact.
       const item = decodeOutput(data.json());
       const current = outputs.get(data.id);
       if (current?.element === element) {
@@ -83,8 +85,7 @@ export const make = Effect.fn("Webview.make")(function* (
         outputs.set(data.id, mount(data.id, element, item));
       }
 
-      // Effect UI flushes prop changes on a microtask. VS Code awaits
-      // the render callback before measuring the updated output.
+      // Let Effect UI flush the new props before VS Code measures the output.
       return Promise.resolve();
     },
     disposeOutputItem(id) {
@@ -92,8 +93,8 @@ export const make = Effect.fn("Webview.make")(function* (
         dispose(id);
         return;
       }
-      for (const key of outputs.keys()) {
-        dispose(key);
+      for (const outputId of outputs.keys()) {
+        dispose(outputId);
       }
     },
   } satisfies vscode.RendererApi;

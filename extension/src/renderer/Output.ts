@@ -3,39 +3,27 @@
  *
  * @module
  */
-import { Context, Effect, Schema, Stream } from "effect";
+import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import * as OutputEvents from "./OutputEvents.ts";
 import * as Protocol from "./Protocol.ts";
 
-/** Renders a stream of media items in the same element until the mount ends. */
-export class RenderMedia extends Context.Service<
-  RenderMedia,
-  (
-    element: HTMLDivElement,
-    items: Stream.Stream<Protocol.MediaItem>,
-  ) => Effect.Effect<void>
->()("@marimo/Output/RenderMedia") {}
-
-const media = Mount.make(
-  "Output.media",
-  { args: Protocol.MediaItem },
-  (element: HTMLDivElement, _, changes) =>
-    RenderMedia.use((render) => render(element, changes)).pipe(
-      Effect.as(Component.noop),
-    ),
-);
+/** Renders the current media item and subsequent updates until the element unmounts. */
+export type RenderMedia = (
+  element: HTMLDivElement,
+  items: Stream.Stream<Protocol.MediaItem>,
+) => Effect.Effect<void>;
 
 const Model = Schema.Struct({
-  image: Schema.NullOr(OutputEvents.Image),
+  image: Schema.NullOr(OutputEvents.HoveredImage),
   copied: Schema.Boolean,
 });
 
-/** Describes user interactions and the results of asynchronous commands. */
+/** Events and command results that update one output's toolbar or follow a cell link. */
 export const Message = UiSchema.TaggedEnum({
-  ShowToolbar: { image: OutputEvents.Image },
+  ShowToolbar: { image: OutputEvents.HoveredImage },
   HideToolbar: {},
   ClickedCopy: { src: Schema.String },
   ClickedSave: Protocol.SaveImage.payloadSchema.fields,
@@ -44,40 +32,42 @@ export const Message = UiSchema.TaggedEnum({
   ClickedCell: Protocol.NavigateToCell.payloadSchema.fields,
 });
 
-export class Navigate extends Command.Service<Navigate>()(
-  "@marimo/Output/Navigate",
-  {
-    args: Protocol.NavigateToCell.payloadSchema,
-  },
+/** Reveals a related cell in the current notebook editor. */
+export class NavigateToCell extends Command.Service<NavigateToCell>()(
+  "@marimo/Output/NavigateToCell",
+  { args: Protocol.NavigateToCell.payloadSchema },
 ) {}
 
-export class Save extends Command.Service<Save>()("@marimo/Output/Save", {
-  args: Protocol.SaveImage.payloadSchema,
-}) {}
+/** Prompts the user to save an image in its original format. */
+export class SaveImage extends Command.Service<SaveImage>()(
+  "@marimo/Output/SaveImage",
+  { args: Protocol.SaveImage.payloadSchema },
+) {}
 
-export class Copy extends Command.Service<Copy>()("@marimo/Output/Copy", {
-  args: { src: Schema.String },
-  success: Schema.Boolean,
-}) {}
+/** Copies the image or its URL and reports whether the clipboard write succeeded. */
+export class CopyImage extends Command.Service<CopyImage>()(
+  "@marimo/Output/CopyImage",
+  { args: { src: Schema.String }, success: Schema.Boolean },
+) {}
 
-const listen = OutputEvents.listen().pipe(
+const events = OutputEvents.listen().pipe(
   Mount.map((image) =>
     image ? Message.ShowToolbar({ image }) : Message.HideToolbar(),
   ),
 );
 
-const initial = { image: null, copied: false };
+const initialModel = { image: null, copied: false };
 
-const Output = Html.component({
+const output = Html.component({
   name: "Output",
   props: Protocol.OutputItem,
   model: Model,
   message: Message,
 });
 
-const toolbar = Output.fragment(
-  (h, image: typeof OutputEvents.Image.Type, copied: boolean) => {
-    const icon = (d: string) =>
+const toolbar = output.fragment(
+  (h, image: typeof OutputEvents.HoveredImage.Type, copied: boolean) => {
+    const icon = (path: string) =>
       h.svg
         .attrs({
           width: "16",
@@ -90,7 +80,7 @@ const toolbar = Output.fragment(
           "stroke-linejoin": "round",
           "aria-hidden": "true",
         })
-        .children(h.path.attr("d", d));
+        .children(h.path.attr("d", path));
 
     return h.div
       .class("image-toolbar")
@@ -118,53 +108,68 @@ const toolbar = Output.fragment(
   },
 );
 
-/** Renders the host output from props and keeps only toolbar state in the model. */
-export const component = Output.make({
-  init: () => initial,
-  update: {
-    ShowToolbar: ($, { image }) => ({
-      image,
-      copied: $.model.image?.src === image.src && $.model.copied,
-    }),
-    HideToolbar: () => initial,
-    ClickedCell: ($, { cellId }) => $.run(Navigate.make({ cellId })),
-    ClickedSave: ($, { src }) => $.run(Save.make({ src })),
-    ClickedCopy: ($, { src }) =>
-      $.run(
-        Copy.make({ src }).pipe(
-          Command.map((copied) => Message.CopyFinished({ src, copied })),
+/**
+ * Creates the component shared by all output mounts in a webview.
+ *
+ * VS Code supplies the content as props. Each mount keeps its own hover and
+ * copy feedback state. Only media outputs call `renderMedia`.
+ */
+export function make(renderMedia: RenderMedia) {
+  const media = Mount.make(
+    "Output.media",
+    { args: Protocol.MediaItem },
+    (element: HTMLDivElement, _, items) =>
+      Effect.as(renderMedia(element, items), Component.noop),
+  );
+
+  return output.make({
+    init: () => initialModel,
+    update: {
+      ShowToolbar: ($, { image }) => ({
+        image,
+        copied: $.model.image?.src === image.src && $.model.copied,
+      }),
+      HideToolbar: () => initialModel,
+      ClickedCell: ($, { cellId }) => $.run(NavigateToCell.make({ cellId })),
+      ClickedSave: ($, { src }) => $.run(SaveImage.make({ src })),
+      ClickedCopy: ($, { src }) =>
+        $.run(
+          CopyImage.make({ src }).pipe(
+            Command.map((copied) => Message.CopyFinished({ src, copied })),
+          ),
         ),
-      ),
-    CopyFinished: ($, { src, copied }) =>
-      $.model.image?.src === src ? { ...$.model, copied } : $.model,
-    FeedbackExpired: ($) => ({ ...$.model, copied: false }),
-  },
-  subscriptions: ({ model }) => [
-    model.copied &&
-      Subscription.make(
-        "copy-feedback",
-        Stream.fromEffect(
-          Effect.as(Effect.sleep("1500 millis"), Message.FeedbackExpired()),
+      // The pointer may have moved to a different image while the copy was pending.
+      CopyFinished: ($, { src, copied }) =>
+        $.model.image?.src === src ? { ...$.model, copied } : $.model,
+      FeedbackExpired: ($) => ({ ...$.model, copied: false }),
+    },
+    subscriptions: ({ model }) => [
+      model.copied &&
+        Subscription.make(
+          "copy-feedback",
+          Stream.fromEffect(
+            Effect.as(Effect.sleep("1500 millis"), Message.FeedbackExpired()),
+          ),
         ),
-      ),
-  ],
-  view: (h, model) =>
-    h.div
-      .class("marimo-cell-output", "p-4", "pb-8")
-      .attr("data-vscode-output-container", "true")
-      .onMount(listen)
-      .children(
-        "related" in h.props
-          ? h.props.related.map((cell) =>
-              h.div.key(cell.cell_id).children(
-                h.button
-                  .class("text-link", "underline")
-                  .attr("type", "button")
-                  .on("click", Message.ClickedCell({ cellId: cell.cell_id }))
-                  .children(cell.message || "Go to related cell"),
-              ),
-            )
-          : h.div.onMount(media(h.props)),
-        model.image && toolbar(h, model.image, model.copied),
-      ),
-});
+    ],
+    view: (h, model) =>
+      h.div
+        .class("marimo-cell-output", "p-4", "pb-8")
+        .attr("data-vscode-output-container", "true")
+        .onMount(events)
+        .children(
+          "related" in h.props
+            ? h.props.related.map((cell) =>
+                h.div.key(cell.cell_id).children(
+                  h.button
+                    .class("text-link", "underline")
+                    .attr("type", "button")
+                    .on("click", Message.ClickedCell({ cellId: cell.cell_id }))
+                    .children(cell.message || "Go to related cell"),
+                ),
+              )
+            : h.div.onMount(media(h.props)),
+          model.image && toolbar(h, model.image, model.copied),
+        ),
+  });
+}

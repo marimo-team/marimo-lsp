@@ -10,10 +10,15 @@ import * as Widgets from "../../src/renderer/Widgets.ts";
 import * as Renderer from "../fake/Renderer.ts";
 import * as EffectTest from "../lib/EffectTest.ts";
 
-vi.mock(
-  "../../src/renderer/marimo-frontend-untyped.js",
-  () => import("../fake/MarimoFrontend.ts"),
-);
+// The function registry is real. Only stub the editor startup hooks.
+vi.mock("../../src/renderer/marimo-frontend-untyped.js", async () => {
+  const { atom } = await import("jotai");
+  return {
+    hasRunAnyCellAtom: atom(false),
+    initializePlugins: vi.fn(),
+    RuntimeState: { INSTANCE: { start: vi.fn(), stop: vi.fn() } },
+  };
+});
 
 EffectTest.make(Renderer.layer).effect(
   "resolves an early function result and unsubscribes on close",

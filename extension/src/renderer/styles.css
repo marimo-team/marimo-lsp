@@ -108,7 +108,8 @@
 }
 
 /* VS Code draws the next editor over popups that extend beyond the output.
- * Selects mount a dialog inside the output, so reserve space only while open. */
+ * Selects mount a dialog inside the output, so reserve space only while open.
+ * :where() lets the calendar rule win when both controls share an output. */
 .marimo-cell-output:where(
   :has(marimo-dropdown[data-searchable="true"], marimo-multiselect):has(
     [role="dialog"]

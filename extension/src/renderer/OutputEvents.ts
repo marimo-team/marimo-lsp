@@ -1,15 +1,13 @@
 /**
- * Translates native output events into toolbar positions and handles VS Code shortcuts.
+ * Handles keyboard, click, and hover events inside notebook outputs.
  *
  * @module
  */
 import { Effect, Queue, Schema, Stream } from "effect";
 import { Mount } from "effect/ui";
 
-import { suppressEmbeddedErrorDialog } from "./suppressEmbeddedErrorDialog.ts";
-
 /** The image URL and toolbar position relative to the output. */
-export const Image = Schema.Struct({
+export const HoveredImage = Schema.Struct({
   src: Schema.String,
   top: Schema.Number,
   right: Schema.Number,
@@ -41,30 +39,48 @@ function stopTypingPropagation(event: KeyboardEvent) {
   }
 }
 
-// Native events expose the shadow DOM path and the image's position.
-// Only the values needed to draw the toolbar enter the model.
+/**
+ * Reports the hovered image and its toolbar position, or null on leave.
+ *
+ * Listen on the output so events from widget shadow roots reach the same
+ * handlers. Unmounting the output removes all listeners.
+ */
 export const listen = Mount.makeStream(
   "Output.listen",
   {},
   (element: HTMLDivElement) =>
-    Stream.callback<typeof Image.Type | null>((queue) =>
-      Effect.gen(function* () {
-        const signal = yield* Effect.abortSignal;
+    Stream.callback<typeof HoveredImage.Type | null>((queue) =>
+      Effect.map(Effect.abortSignal, (signal) => {
         element.addEventListener("keydown", stopTypingPropagation, { signal });
         element.addEventListener("keyup", stopTypingPropagation, { signal });
-        element.addEventListener("click", suppressEmbeddedErrorDialog, {
-          capture: true,
-          signal,
-        });
+
+        // A marimo error dialog would cover the entire webview (#764).
+        // The banner can be inside a shadow root, so inspect the event path.
+        element.addEventListener(
+          "click",
+          (event) => {
+            const onBanner = event
+              .composedPath()
+              .some(
+                (node) =>
+                  node instanceof Element &&
+                  node.matches(".cursor-pointer.shadow-error"),
+              );
+            if (onBanner) {
+              event.stopPropagation();
+            }
+          },
+          { capture: true, signal },
+        );
 
         element.addEventListener(
           "mouseover",
           (event) => {
-            if (!(event.target instanceof HTMLImageElement)) {
+            const image = event.target;
+            if (!(image instanceof HTMLImageElement)) {
               return;
             }
 
-            const image = event.target;
             const rect = image.getBoundingClientRect();
             const parent = element.getBoundingClientRect();
             Queue.offerUnsafe(queue, {

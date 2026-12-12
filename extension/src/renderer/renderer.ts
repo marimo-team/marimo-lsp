@@ -38,10 +38,10 @@ const mount = Effect.fn("Renderer.mount")(function* (
  * All output items share the same client and widget subscription. The renderer
  * releases both on `pagehide` or if activation fails.
  */
-export const activate: vscode.ActivationFunction = async (context) => {
-  const scope = await Effect.runPromise(Scope.make());
+export const activate: vscode.ActivationFunction = (context) => {
+  const scope = Scope.makeUnsafe();
   const close = () => {
-    void Effect.runPromise(Scope.close(scope, Exit.void));
+    Effect.runFork(Scope.close(scope, Exit.void));
   };
   window.addEventListener("pagehide", close, { once: true });
 

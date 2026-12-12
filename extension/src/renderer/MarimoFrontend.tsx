@@ -13,7 +13,6 @@ import type {
   RunRequests,
 } from "@marimo-team/frontend/unstable_internal/core/network/types.ts";
 import { store } from "@marimo-team/frontend/unstable_internal/core/state/jotai.ts";
-import type * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Effect, FiberSet, Stream } from "effect";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -32,9 +31,6 @@ import type * as Client from "./Client.ts";
 // @ts-expect-error The JavaScript module provides runtime imports without declarations.
 import * as untyped from "./marimo-frontend-untyped.js";
 import type * as Protocol from "./Protocol.ts";
-
-/** Returns the light or dark theme marimo resolved for this webview. */
-const useTheme: () => { theme: "light" | "dark" } = untyped.useTheme;
 
 const tableExportLimitMiB = 50;
 
@@ -191,30 +187,35 @@ async function applyWidgetEvent(event: WidgetEvent): Promise<void> {
   }
 }
 
-/** Renders host media in the context of its originating cell. */
-const OutputRenderer: React.FC<{
-  cellId: typeof Schemas.CellId.Type;
-  message: typeof Schemas.Media.Type & { channel: "output" };
-}> = untyped.OutputRenderer;
-
-/** Applies marimo's tooltip timing to interactive outputs. */
-const TooltipProvider: React.FC<React.PropsWithChildren> =
-  untyped.TooltipProvider;
+// Type the React bindings here so the renderer uses the same media fields as VS Code.
+const frontend: {
+  useTheme: () => { theme: "light" | "dark" };
+  TooltipProvider: React.FC<React.PropsWithChildren>;
+  OutputRenderer: React.FC<{
+    cellId: Protocol.MediaItem["cell_id"];
+    message: Protocol.MediaItem["media"] & { channel: "output" };
+  }>;
+} = untyped;
 
 function Media(props: Protocol.MediaItem) {
   return (
-    <div className={useTheme().theme}>
-      <TooltipProvider>
-        <OutputRenderer
+    <div className={frontend.useTheme().theme}>
+      <frontend.TooltipProvider>
+        <frontend.OutputRenderer
           cellId={props.cell_id}
           message={{ ...props.media, channel: "output" }}
         />
-      </TooltipProvider>
+      </frontend.TooltipProvider>
     </div>
   );
 }
 
-/** Keeps one React root for marimo's media while the output element is mounted. */
+/**
+ * Renders media updates in a single React root for the lifetime of the element.
+ *
+ * The stream starts with the current item. Ending or interrupting it unmounts
+ * the root and releases the widgets it contains.
+ */
 export const renderMedia = Effect.fn("MarimoFrontend.renderMedia")(function* (
   element: HTMLDivElement,
   items: Stream.Stream<Protocol.MediaItem>,
