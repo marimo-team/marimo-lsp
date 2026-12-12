@@ -6,7 +6,8 @@
       "inputs": [
         "src/renderer/**",
         "src/assert.ts",
-        "src/types.ts",
+        "src/lib/acquireDisposable.ts",
+        "src/lib/subscribeEvent.ts",
         "scripts/run-turbo.mjs",
         "scripts/vite-plugin-virtual-stylesheet.mts",
         "vite.config.mts",
