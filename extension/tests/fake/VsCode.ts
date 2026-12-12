@@ -392,7 +392,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           Effect.gen(function* () {
             const serializer = {
               notebookType,
-              serializer: impl,
+              serializer: yield* Workspace.makeNotebookSerializer(impl),
               options: options ?? undefined,
             };
             yield* Ref.update(serializers, HashSet.add(serializer));

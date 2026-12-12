@@ -8,6 +8,7 @@ import {
   Data,
   Effect,
   Exit,
+  FiberSet,
   Layer,
   Queue,
   Scope,
@@ -79,6 +80,43 @@ export const makeNotebookLifecycle = Effect.fn(
   );
 });
 
+/** Reads and writes notebook contents for a registered notebook type. */
+export interface NotebookSerializer {
+  readonly deserialize: (
+    content: Uint8Array,
+  ) => Effect.Effect<vscode.NotebookData, Error>;
+  readonly serialize: (
+    data: vscode.NotebookData,
+  ) => Effect.Effect<Uint8Array, Error>;
+}
+
+/** Cancels each request with VS Code and all outstanding requests on disposal. */
+export const makeNotebookSerializer = Effect.fnUntraced(function* (
+  impl: NotebookSerializer,
+) {
+  const run = yield* FiberSet.makeRuntimePromise();
+  const invoke = async <A>(
+    token: vscode.CancellationToken,
+    task: () => Effect.Effect<A, Error>,
+  ) => {
+    if (token.isCancellationRequested) return run(Effect.interrupt);
+    const controller = new AbortController();
+    const listener = token.onCancellationRequested(() => controller.abort());
+    try {
+      return await run(Effect.suspend(task), { signal: controller.signal });
+    } finally {
+      listener.dispose();
+    }
+  };
+  const serializer: vscode.NotebookSerializer = {
+    deserializeNotebook: (content, token) =>
+      invoke(token, () => impl.deserialize(content)),
+    serializeNotebook: (data, token) =>
+      invoke(token, () => impl.serialize(data)),
+  };
+  return serializer;
+});
+
 export interface FileSystem {
   readonly writeFile: (
     uri: vscode.Uri,
@@ -98,7 +136,7 @@ export interface Interface {
   ) => Effect.Effect<vscode.WorkspaceConfiguration>;
   readonly registerNotebookSerializer: (
     notebookType: string,
-    impl: vscode.NotebookSerializer,
+    impl: NotebookSerializer,
     options?: vscode.NotebookDocumentContentOptions,
   ) => Effect.Effect<void, never, Scope.Scope>;
   /**
@@ -153,11 +191,12 @@ export const layer = Layer.effect(
       "Workspace.registerNotebookSerializer",
     )(function* (
       notebookType: string,
-      impl: vscode.NotebookSerializer,
+      impl: NotebookSerializer,
       options?: vscode.NotebookDocumentContentOptions,
     ) {
+      const serializer = yield* makeNotebookSerializer(impl);
       yield* VsCodeInterop.acquireDisposable(() =>
-        api.registerNotebookSerializer(notebookType, impl, options),
+        api.registerNotebookSerializer(notebookType, serializer, options),
       );
     });
 

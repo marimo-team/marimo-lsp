@@ -1,5 +1,5 @@
 import { expect, it, vi } from "@effect/vitest";
-import { Effect, Exit, Stream } from "effect";
+import { Deferred, Effect, Exit, Stream } from "effect";
 
 import * as Workspace from "../../src/platform/Workspace.ts";
 import { makeNotebookEditor } from "../fake/VsCode.ts";
@@ -58,4 +58,38 @@ it.effect("releases listeners if reading the initial documents fails", () =>
     expect(disposeOpen).toHaveBeenCalledOnce();
     expect(disposeClose).toHaveBeenCalledOnce();
   }),
+);
+
+it.effect(
+  "interrupts a pending deserialize and releases the cancellation listener",
+  () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const interrupted = yield* Deferred.make<void>();
+      const serializer = yield* Workspace.makeNotebookSerializer({
+        deserialize: () =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+          ),
+        serialize: () => Effect.succeed(new Uint8Array()),
+      });
+      const dispose = vi.fn();
+      let cancel: (() => void) | undefined;
+      const pending = Promise.resolve(
+        serializer.deserializeNotebook(new Uint8Array(), {
+          isCancellationRequested: false,
+          onCancellationRequested(listener) {
+            cancel = () => listener(undefined);
+            return { dispose };
+          },
+        }),
+      );
+      const rejected = expect(pending).rejects.toBeDefined();
+      yield* Deferred.await(started);
+      cancel?.();
+      yield* Deferred.await(interrupted);
+      yield* Effect.promise(() => rejected);
+      expect(dispose).toHaveBeenCalledOnce();
+    }),
 );

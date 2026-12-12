@@ -63,8 +63,8 @@ Vitest.describe("VsCodeTest", () => {
             onSelected: () => Effect.void,
           });
           yield* code.workspace.registerNotebookSerializer("test", {
-            deserializeNotebook: () => new code.NotebookData([]),
-            serializeNotebook: () => new Uint8Array(),
+            deserialize: () => Effect.succeed(new code.NotebookData([])),
+            serialize: () => Effect.succeed(new Uint8Array()),
           });
           const snapshot = yield* test.snapshot;
           Vitest.expect(snapshot.commands).toEqual([
