@@ -6,7 +6,7 @@
 import { Effect, Option, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
-import type * as RendererProtocol from "../RendererProtocol.ts";
+import type * as RendererProtocol from "../renderer/Protocol.ts";
 
 // The marimo notifications that carry widget changes. Other notifications decode to None.
 const decodeNotification = Schema.decodeUnknownOption(

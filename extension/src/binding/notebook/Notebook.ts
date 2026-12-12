@@ -37,7 +37,7 @@ import type {
   SetUIElementValues,
   SendModelValue,
   InvokeFunction,
-} from "../../RendererProtocol.ts";
+} from "../../renderer/Protocol.ts";
 import * as WidgetState from "../../widgets/State.ts";
 import { LocalCell, matchCells } from "./planCellEdit.ts";
 
@@ -56,7 +56,7 @@ export interface Widgets {
   readonly sendModelValue: (
     payload: typeof SendModelValue.payloadSchema.Type,
   ) => Effect.Effect<void, Kernel.Error>;
-  /** Acknowledges submission of a function call whose result arrives on the stream with the same functionCallId. */
+  /** Submits a call whose result arrives on `events` with the same `functionCallId`. */
   readonly invokeFunction: (
     payload: typeof InvokeFunction.payloadSchema.Type,
   ) => Effect.Effect<void, Kernel.Error>;

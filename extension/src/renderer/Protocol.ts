@@ -1,12 +1,39 @@
 /**
- * Defines the widget requests and events that renderers exchange with a notebook.
+ * Defines how the extension and a notebook renderer exchange data.
  *
  * @module
+ *
+ * VS Code passes each {@link OutputItem} to the renderer as JSON. The renderer
+ * decodes the item before displaying it. Console entries arrive separately.
+ *
+ * For interactions, the renderer calls {@link RPCs} over VS Code's message
+ * channel. Each editor has its own connection. Editors showing the same
+ * notebook share widget state.
  */
+import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Schema } from "effect";
-import { Rpc } from "effect/rpc";
+import { Rpc, RpcGroup } from "effect/rpc";
 
-/** The editor could not deliver the request to the notebook's kernel. */
+/** Identifies the renderer registered in the extension manifest. */
+export const rendererID = "marimo-renderer";
+
+/** Tells VS Code to send a JSON output item to the marimo renderer. */
+export const mimeType = "application/vnd.marimo.ui+json";
+
+/**
+ * Describes one interactive output or a list of related cells.
+ *
+ * A media item carries the ID of the cell that produced it. A related item
+ * links to other cells involved in a failure or skipped execution. Both
+ * forms use the host protocol's field names and values.
+ */
+export const OutputItem = Schema.Union([
+  Schema.Struct({ cell_id: Schemas.CellId, media: Schemas.Media }),
+  Schema.Struct({ related: Schema.Array(Schemas.Related) }),
+]);
+export type OutputItem = typeof OutputItem.Type;
+
+/** Reports why the extension could not complete a renderer request. */
 export class RequestError extends Schema.TaggedError<
   RequestError,
   { readonly brand: unique symbol }
@@ -14,11 +41,15 @@ export class RequestError extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
-/** Changes the values of one or more marimo UI elements. */
+/**
+ * Updates UI elements in the notebook shared by the open editors.
+ *
+ * Pair each element ID in `objectIds` with the value at the same index in
+ * `values`. Send both arrays in the same order and with the same length.
+ */
 export const SetUIElementValues = Rpc.make("SetUIElementValues", {
   payload: {
     objectIds: Schema.Array(Schema.String),
-    /** The new value for the element at the same index in `objectIds`. */
     values: Schema.Array(Schema.Unknown),
   },
   error: RequestError,
@@ -27,8 +58,9 @@ export const SetUIElementValues = Rpc.make("SetUIElementValues", {
 /**
  * Sends a change from a widget to its model in the kernel.
  *
- * An `update` message sets some of the model's traits. A `custom` message
- * passes `content` to the widget's Python message handler.
+ * An `update` changes the listed model properties. Each path in `bufferPaths`
+ * locates the corresponding binary value in `state`. A `custom` message
+ * passes `content` to the widget's Python handler.
  */
 export const SendModelValue = Rpc.make("SendModelValue", {
   payload: {
@@ -46,7 +78,7 @@ export const SendModelValue = Rpc.make("SendModelValue", {
         content: Schema.Unknown,
       }),
     ]),
-    /** Base64 binary data. An update names the trait for each buffer in `bufferPaths`. */
+    /** Binary values encoded as base64 strings. */
     buffers: Schema.Array(Schema.String),
     /** A unique ID that lets marimo ignore a duplicate request. */
     token: Schema.optionalKey(Schema.String),
@@ -55,11 +87,11 @@ export const SendModelValue = Rpc.make("SendModelValue", {
 });
 
 /**
- * Calls a Python function that a UI element registered, such as a table's
- * data loader.
+ * Calls a Python function registered by a UI element, such as a table's data loader.
  *
- * The request succeeds once the kernel accepts the call. The result arrives
- * later as a `FunctionResult` event with the same `functionCallId`.
+ * Subscribe to {@link WatchWidgets} before making the call. A successful
+ * reply confirms submission. Match the later `FunctionResult` event to
+ * the call by its `functionCallId`.
  */
 export const InvokeFunction = Rpc.make("InvokeFunction", {
   payload: {
@@ -72,7 +104,7 @@ export const InvokeFunction = Rpc.make("InvokeFunction", {
   error: RequestError,
 });
 
-// Buffers are base64 strings. `bufferPaths[i]` names the trait that holds `buffers[i]`.
+// The path at index i locates the decoded bytes of buffers[i] within state.
 const modelState = {
   modelId: Schema.String,
   state: Schema.Record(Schema.String, Schema.Unknown),
@@ -86,13 +118,13 @@ const modelState = {
   ),
 };
 
-/** A widget change sent to a renderer, in the order the notebook received it. */
+/** Describes one change or function result delivered by {@link WatchWidgets}. */
 export const WidgetEvent = Schema.TaggedUnion({
   /** A widget model was created with its full state. */
   ModelOpened: modelState,
-  /** Some of a model's traits changed. Traits not listed keep their values. */
+  /** Only the listed model properties have changed. */
   ModelUpdated: modelState,
-  /** A widget model was closed. Its views should be removed. */
+  /** The renderer can release the model and its views. */
   ModelClosed: { modelId: Schema.String },
   /** A custom message from the kernel to a widget model. */
   ModelMessage: {
@@ -124,3 +156,30 @@ export const WidgetEvent = Schema.TaggedUnion({
   },
 });
 export type WidgetEvent = typeof WidgetEvent.Type;
+
+/**
+ * Replays the notebook's current widget state, then streams live events.
+ *
+ * Open one subscription per webview after initializing its widget registries.
+ * When a hidden editor becomes visible, it receives a fresh snapshot.
+ * Function results and custom model messages are only delivered live.
+ */
+export const WatchWidgets = Rpc.make("WatchWidgets", {
+  success: WidgetEvent,
+  stream: true,
+});
+
+/** Reveals a cell in the requesting editor if the cell still exists. */
+export const NavigateToCell = Rpc.make("NavigateToCell", {
+  payload: { cellId: Schemas.CellId },
+  error: RequestError,
+});
+
+/** Groups the widget and navigation operations served by the extension. */
+export const RPCs = RpcGroup.make(
+  WatchWidgets,
+  SetUIElementValues,
+  SendModelValue,
+  InvokeFunction,
+  NavigateToCell,
+);

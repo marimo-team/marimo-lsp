@@ -29,7 +29,7 @@ import {
   LocalCell,
 } from "../../binding/notebook/planCellEdit.ts";
 import type * as ExtensionContext from "../../platform/ExtensionContext.ts";
-import type { WidgetEvent } from "../../RendererProtocol.ts";
+import type { WidgetEvent } from "../../renderer/Protocol.ts";
 import type * as WidgetHost from "../../widgets/Host.ts";
 import * as Launcher from "../Launcher.ts";
 
