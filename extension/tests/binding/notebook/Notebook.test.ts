@@ -9,14 +9,12 @@ import {
   Schema,
   Stream,
 } from "effect";
-import { vi } from "vitest";
 
 import * as Notebook from "../../../src/binding/notebook/Notebook.ts";
 import { NOTEBOOK_TYPE } from "../../../src/constants.ts";
 import * as Kernel from "../../../src/host/notebook/Kernel.ts";
 import type { WidgetEvent } from "../../../src/renderer/Protocol.ts";
 import * as Fake from "../../fake/VsCode.ts";
-import { layer as hostLayer } from "../../lib/hostLayer.ts";
 
 const makeDoc = () =>
   new Fake.NotebookDocument(NOTEBOOK_TYPE, Fake.Uri.file("/notebook.py"));
@@ -42,6 +40,9 @@ it.effect(
 
       let sequence = 0;
       const notebook = yield* Notebook.make(doc).pipe(
+        Effect.provideService(Kernel.Service, {
+          open: () => Effect.die("Unexpected kernel launch"),
+        }),
         Effect.provideService(Notebook.CellIds, {
           create: () => S.CellId.make(`new-${++sequence}`),
         }),
@@ -62,7 +63,7 @@ it.effect(
         ["1", "Hbol"],
         ["0", "new-1"],
       ]);
-    }).pipe(Effect.provide([Fake.layer, hostLayer])),
+    }).pipe(Effect.provide(Fake.layer)),
 );
 
 const startNotebook = Effect.fnUntraced(function* (
@@ -70,36 +71,38 @@ const startNotebook = Effect.fnUntraced(function* (
   codeModeChanges: Stream.Stream<Kernel.CodeModeChange> = Stream.empty,
 ) {
   const kernelEvents = yield* Queue.unbounded<readonly Kernel.Event[]>();
-  using makeKernel = vi.spyOn(Kernel, "make");
-
-  makeKernel.mockImplementationOnce(({ notebookId }) => {
-    const run = Effect.succeed(
-      S.Run.make({
-        id: S.RunId.make("run"),
-        notebook_id: notebookId,
-        runtime_id: S.RuntimeId.make("runtime"),
-        state: { status: "queued" },
-        origin: { kind: "runtime" },
-        created_at: S.Timestamp.make("2026-01-01T00:00:00Z"),
-      }),
-    );
-    return Effect.succeed({
-      widgetClient: {
-        setUIElementValues: () => Effect.void,
-        sendModelValue: () => Effect.void,
-        invokeFunction: () => Effect.void,
-      },
-      run: () => run,
-      cancel: () => run,
-      interrupt: Effect.void,
-      restart: Effect.void,
-      stop: Effect.void,
-      events: Stream.fromQueue(kernelEvents),
-      codeModeChanges,
-    });
+  const kernels = Kernel.Service.of({
+    open: ({ notebookId }) => {
+      const run = Effect.succeed(
+        S.Run.make({
+          id: S.RunId.make("run"),
+          notebook_id: notebookId,
+          runtime_id: S.RuntimeId.make("runtime"),
+          state: { status: "queued" },
+          origin: { kind: "runtime" },
+          created_at: S.Timestamp.make("2026-01-01T00:00:00Z"),
+        }),
+      );
+      return Effect.succeed({
+        widgetClient: {
+          setUIElementValues: () => Effect.void,
+          sendModelValue: () => Effect.void,
+          invokeFunction: () => Effect.void,
+        },
+        run: () => run,
+        cancel: () => run,
+        interrupt: Effect.void,
+        restart: Effect.void,
+        stop: Effect.void,
+        events: Stream.fromQueue(kernelEvents),
+        codeModeChanges,
+      });
+    },
   });
 
-  const notebook = yield* Notebook.make(doc);
+  const notebook = yield* Notebook.make(doc).pipe(
+    Effect.provideService(Kernel.Service, kernels),
+  );
   yield* notebook.run(doc.getCells(), { pythonExecutable: "python" });
 
   return {
@@ -170,7 +173,7 @@ it.effect(
         },
         { _tag: "ModelMessage", modelId: "widget", content: "live" },
       ]);
-    }).pipe(Effect.provide([Fake.layer, hostLayer])),
+    }).pipe(Effect.provide(Fake.layer)),
 );
 
 it.effect(
@@ -213,7 +216,7 @@ it.effect(
       expect(
         yield* replay.pipe(Stream.take(1), Stream.runCollect),
       ).toMatchObject([{ value: 8 }]);
-    }).pipe(Effect.provide([Fake.layer, hostLayer])),
+    }).pipe(Effect.provide(Fake.layer)),
 );
 
 it.effect("applies a code-mode batch once the editor accepts it", () =>
@@ -265,7 +268,7 @@ it.effect("applies a code-mode batch once the editor accepts it", () =>
     });
 
     const notebook = yield* startNotebook(doc, edits).pipe(
-      Effect.provide([editor, hostLayer]),
+      Effect.provide(editor),
     );
     const current = notebook.changes.pipe(
       Stream.runHead,
@@ -358,5 +361,5 @@ it.effect(
       expect(HashMap.getUnsafe(removed.results, id)).toMatchObject([
         { execution: Option.some(rerun) },
       ]);
-    }).pipe(Effect.provide([Fake.layer, hostLayer])),
+    }).pipe(Effect.provide(Fake.layer)),
 );

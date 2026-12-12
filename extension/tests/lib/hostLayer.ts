@@ -10,6 +10,7 @@ import { Effect, FileSystem, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import * as Kernel from "../../src/host/notebook/Kernel.ts";
 import * as ExtensionContext from "../../src/platform/ExtensionContext.ts";
 import * as ExtensionContextTest from "../fake/ExtensionContext.ts";
 import { Uri } from "../fake/VsCode.ts";
@@ -22,7 +23,7 @@ export const pythonExecutable = NodePath.join(
   process.platform === "win32" ? "Scripts/python.exe" : "bin/python",
 );
 
-export const layer = Layer.mergeAll(
+export const dependencies = Layer.mergeAll(
   FetchHttpClient.layer,
   Layer.succeed(ExtensionContext.Service, {
     ...ExtensionContextTest.make(),
@@ -47,3 +48,5 @@ export const layer = Layer.mergeAll(
     }),
   ),
 ).pipe(Layer.provideMerge(NodeServices.layer));
+
+export const layer = Kernel.layer.pipe(Layer.provideMerge(dependencies));

@@ -723,7 +723,7 @@ export interface RunTarget {
 }
 
 interface Connection {
-  readonly kernel: Kernel.Interface;
+  readonly kernel: Kernel.Connection;
   readonly scope: Scope.Closeable;
   readonly target: RunTarget;
 }
@@ -748,8 +748,7 @@ export const make = Effect.fnUntraced(function* (
   document: vscode.NotebookDocument,
 ) {
   const scope = yield* Effect.scope;
-  const context =
-    yield* Effect.context<Effect.Services<ReturnType<typeof Kernel.make>>>();
+  const kernels = yield* Kernel.Service;
   const closed = yield* Deferred.make<void>();
 
   yield* Effect.addFinalizer(() => Deferred.succeed(closed, undefined));
@@ -784,11 +783,13 @@ export const make = Effect.fnUntraced(function* (
     child: Scope.Closeable,
     target: RunTarget,
   ) {
-    const kernel = yield* Kernel.make({
-      notebookId,
-      pythonExecutable: target.pythonExecutable,
-      notebookPath: document.uri.fsPath,
-    }).pipe(Scope.provide(child), Effect.provideContext(context));
+    const kernel = yield* kernels
+      .open({
+        notebookId,
+        pythonExecutable: target.pythonExecutable,
+        notebookPath: document.uri.fsPath,
+      })
+      .pipe(Scope.provide(child));
 
     // Keep the current kernel if launching its replacement fails.
     yield* disconnect;
@@ -858,7 +859,7 @@ export const make = Effect.fnUntraced(function* (
   }, whileOpen);
 
   const withKernel = Effect.fnUntraced(function* (
-    fn: (kernel: Kernel.Interface) => Effect.Effect<void, Kernel.Error>,
+    fn: (kernel: Kernel.Connection) => Effect.Effect<void, Kernel.Error>,
   ) {
     const current = yield* Ref.get(connectionState);
     if (current._tag !== "Empty") {
