@@ -100,33 +100,24 @@ Vitest.describe("VsCodeTest", () => {
   );
 
   it.effect(
-    "delivers renderer messages and removes disposed listeners",
+    "buffers incoming renderer messages and delivers replies",
     Effect.fn(function* () {
       const test = yield* VsCodeTest.Service;
       const code = yield* VsCode.Service;
       const editor = VsCodeTest.makeNotebookEditor("/test/renderer.py");
       const channel = yield* code.notebooks.createRendererMessaging("test");
-      const received: unknown[] = [];
-      const listener = channel.onDidReceiveMessage((message) =>
-        received.push(message),
+      const messages = yield* channel.subscribeMessages;
+      const request = { _tag: "Ping" };
+      yield* test.rendererMessaging.send(editor, request);
+      Vitest.expect(yield* Stream.runHead(messages)).toEqual(
+        Option.some({ editor, message: request }),
       );
-      yield* test.rendererMessaging.ready;
-      const request = {
-        command: "copy-image" as const,
-        params: { src: "image.png", requestId: "request" },
-      };
-      yield* test.rendererMessaging.send(editor, request);
-      Vitest.expect(received).toEqual([{ editor, message: request }]);
-      const reply = {
-        op: "image-data-result" as const,
-        requestId: "request",
-        dataUri: null,
-      };
-      yield* Effect.promise(() => channel.postMessage(reply, editor));
-      Vitest.expect(yield* test.rendererMessaging.receive).toEqual(reply);
-      listener.dispose();
-      yield* test.rendererMessaging.send(editor, request);
-      Vitest.expect(received).toHaveLength(1);
+      const reply = { _tag: "Pong" };
+      yield* channel.postMessage(reply, editor);
+      Vitest.expect(yield* test.rendererMessaging.receive).toEqual({
+        editor,
+        message: reply,
+      });
     }),
   );
 

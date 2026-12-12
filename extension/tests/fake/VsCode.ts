@@ -1,7 +1,6 @@
 import {
   Context,
   Data,
-  Deferred,
   Effect,
   HashSet,
   Layer,
@@ -19,13 +18,10 @@ import { commandId, decodeCommandResult } from "../../src/commands.ts";
 import { acquireDisposable } from "../../src/lib/acquireDisposable.ts";
 import * as Commands from "../../src/platform/Commands.ts";
 import * as Env from "../../src/platform/Env.ts";
+import * as Notebooks from "../../src/platform/Notebooks.ts";
 import * as VsCode from "../../src/platform/VsCode.ts";
 import * as Window from "../../src/platform/Window.ts";
 import * as Workspace from "../../src/platform/Workspace.ts";
-import type {
-  RendererCommand,
-  RendererReceiveMessage,
-} from "../../src/types.ts";
 import {
   NotebookCellData,
   NotebookData,
@@ -223,13 +219,15 @@ export interface Interface {
     notebook: vscode.NotebookDocument,
     selected: boolean,
   ) => Effect.Effect<void>;
+  /** Simulates the webview side of VS Code's renderer channel. */
   readonly rendererMessaging: {
-    readonly ready: Effect.Effect<void>;
+    /** Delivers a message to the extension on behalf of the given editor. */
     readonly send: (
       editor: vscode.NotebookEditor,
-      message: RendererCommand,
+      message: unknown,
     ) => Effect.Effect<void>;
-    readonly receive: Effect.Effect<RendererReceiveMessage>;
+    /** Waits for the next reply and identifies the editor it targets. */
+    readonly receive: Effect.Effect<Notebooks.RendererMessage>;
   };
 }
 
@@ -287,12 +285,8 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       selected: boolean;
     }>
   >();
-  const rendererMessages = new EventEmitter<{
-    editor: vscode.NotebookEditor;
-    message: RendererCommand;
-  }>();
-  const rendererMessagingReady = yield* Deferred.make<void>();
-  const rendererReplies = yield* Queue.unbounded<RendererReceiveMessage>();
+  const rendererMessages = new EventEmitter<Notebooks.RendererMessage>();
+  const rendererReplies = yield* Queue.unbounded<Notebooks.RendererMessage>();
   const serializers = yield* Ref.make(
     HashSet.empty<{
       notebookType: string;
@@ -991,19 +985,17 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
         );
       },
       createRendererMessaging() {
-        return Effect.succeed({
-          postMessage(message: RendererReceiveMessage) {
-            Effect.runSyncWith(context)(Queue.offer(rendererReplies, message));
-            return Promise.resolve(true);
-          },
-          onDidReceiveMessage(listener) {
-            const disposable = rendererMessages.event(listener);
-            Effect.runSyncWith(context)(
-              Deferred.succeed(rendererMessagingReady, undefined),
-            );
-            return disposable;
-          },
-        });
+        return Effect.succeed(
+          Notebooks.makeRendererMessaging({
+            postMessage(message: unknown, editor) {
+              return Promise.resolve(
+                editor !== undefined &&
+                  Queue.offerUnsafe(rendererReplies, { editor, message }),
+              );
+            },
+            onDidReceiveMessage: rendererMessages.event,
+          }),
+        );
       },
       registerNotebookCellStatusBarItemProvider(
         notebookType: string,
@@ -1233,7 +1225,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     });
 
   const rendererMessaging: Interface["rendererMessaging"] = {
-    ready: Deferred.await(rendererMessagingReady),
     send: (editor, message) =>
       Effect.sync(() => rendererMessages.fire({ editor, message })),
     receive: Queue.take(rendererReplies),
