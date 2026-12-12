@@ -12,11 +12,11 @@ import {
 } from "effect/rpc";
 import type * as vscode from "vscode-notebook-renderer";
 
-import { assert } from "../assert.ts";
 import { subscribeEvent } from "../lib/subscribeEvent.ts";
 import * as Protocol from "./Protocol.ts";
 
-type Interface = RpcClient.FromGroup<
+/** The renderer RPC methods available to a webview. */
+export type Interface = RpcClient.FromGroup<
   typeof Protocol.Rpcs,
   RpcClientError.RpcClientError
 >;
@@ -43,10 +43,12 @@ export const layer = (
     Effect.gen(function* () {
       const post = channel.postMessage?.bind(channel);
       const listen = channel.onDidReceiveMessage?.bind(channel);
-      assert(
-        post && listen,
-        'Expected {"requiresMessaging": "always"} for marimo outputs.',
-      );
+      if (!post || !listen) {
+        return yield* Effect.die(
+          'Expected {"requiresMessaging": "always"} for marimo outputs.',
+        );
+      }
+
       const replies =
         yield* subscribeEvent<RpcMessage.FromServerEncoded>(listen);
       return yield* RpcClient.make(Protocol.Rpcs, {

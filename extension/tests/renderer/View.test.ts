@@ -11,7 +11,7 @@ import * as Protocol from "../../src/renderer/Protocol.ts";
 import * as View from "../../src/renderer/View.tsx";
 import { EventEmitter } from "../fake/VsCodeValues.ts";
 
-vi.mock("../../src/renderer/marimo-frontend.ts", () => ({
+vi.mock("../../src/renderer/MarimoFrontend.ts", () => ({
   useTheme: () => ({ theme: "light" }),
   TooltipProvider: ({ children }: PropsWithChildren) => children,
   OutputRenderer: () =>

@@ -12,7 +12,7 @@ import type * as vscode from "vscode-notebook-renderer";
 
 import * as Client from "./Client.ts";
 import * as Images from "./Images.ts";
-import * as Frontend from "./marimo-frontend.ts";
+import * as MarimoFrontend from "./MarimoFrontend.ts";
 import { OutputRoots } from "./outputRoots.ts";
 import * as Protocol from "./Protocol.ts";
 import { suppressEmbeddedErrorDialog } from "./suppressEmbeddedErrorDialog.ts";
@@ -30,6 +30,7 @@ const decodeOutput = Schema.decodeUnknownSync(Protocol.OutputItem);
 export const make = Effect.gen(function* () {
   const roots = new OutputRoots();
   yield* Effect.addFinalizer(() => Effect.sync(() => roots.dispose()));
+
   const runFork = yield* FiberSet.makeRuntime<Client.Service>();
   const run: RunAction = (action) => {
     runFork(
@@ -40,11 +41,13 @@ export const make = Effect.gen(function* () {
       ),
     );
   };
+
   return {
     // Decode first so a malformed update leaves the current output intact.
     renderOutputItem(data, element) {
       const item = decodeOutput(data.json());
       const root = roots.acquire(data.id, element);
+
       // VS Code measures the element as soon as this callback returns.
       // A deferred paint can overlap the next cell (#579, #598).
       ReactDOM.flushSync(() => {
@@ -61,9 +64,13 @@ export const make = Effect.gen(function* () {
 // the widget while allowing shortcuts such as paste. AltGr can produce
 // text even when the browser reports that Ctrl is pressed.
 function stopTypingPropagation(event: KeyboardEvent) {
-  if (["Control", "Meta", "Alt", "Shift"].includes(event.key)) return;
-  if ((event.ctrlKey || event.metaKey) && !event.getModifierState("AltGraph"))
+  if (["Control", "Meta", "Alt", "Shift"].includes(event.key)) {
     return;
+  }
+  if ((event.ctrlKey || event.metaKey) && !event.getModifierState("AltGraph")) {
+    return;
+  }
+
   if (
     event
       .composedPath()
@@ -74,8 +81,9 @@ function stopTypingPropagation(event: KeyboardEvent) {
             node.matches("input, textarea, select, .cm-editor") ||
             node.tagName.startsWith("MARIMO-")),
       )
-  )
+  ) {
     event.stopPropagation();
+  }
 }
 
 // Listen on the output itself so events from widget shadow roots are included.
@@ -88,15 +96,17 @@ function attachListeners(element: HTMLDivElement) {
     capture: true,
     signal,
   });
+
   return () => controller.abort();
 }
 
 function CellOutput(props: { item: Protocol.OutputItem; run: RunAction }) {
-  const theme = Frontend.useTheme().theme;
+  const theme = MarimoFrontend.useTheme().theme;
   const [hover, setHover] = React.useState<{
     image: HTMLImageElement;
     container: HTMLElement;
   } | null>(null);
+
   return (
     <div
       className={`marimo-cell-output p-4 pb-8 ${theme}`}
@@ -109,9 +119,15 @@ function CellOutput(props: { item: Protocol.OutputItem; run: RunAction }) {
         }
       }}
       onMouseOut={(event) => {
-        if (!(event.target instanceof HTMLImageElement)) return;
+        if (!(event.target instanceof HTMLImageElement)) {
+          return;
+        }
+
         const next = event.relatedTarget;
-        if (next instanceof Element && next.closest(".image-toolbar")) return;
+        if (next instanceof Element && next.closest(".image-toolbar")) {
+          return;
+        }
+
         event.stopPropagation();
         setHover(null);
       }}
@@ -135,12 +151,12 @@ function CellOutput(props: { item: Protocol.OutputItem; run: RunAction }) {
           </div>
         ))
       ) : (
-        <Frontend.TooltipProvider>
-          <Frontend.OutputRenderer
+        <MarimoFrontend.TooltipProvider>
+          <MarimoFrontend.OutputRenderer
             cellId={props.item.cell_id}
             message={{ ...props.item.media, channel: "output" }}
           />
-        </Frontend.TooltipProvider>
+        </MarimoFrontend.TooltipProvider>
       )}
       {hover && (
         <ImageToolbar
@@ -165,7 +181,10 @@ function ImageToolbar(props: ImageToolbarProps) {
   const [copied, setCopied] = React.useState(false);
 
   React.useEffect(() => {
-    if (!copied) return undefined;
+    if (!copied) {
+      return undefined;
+    }
+
     const timer = setTimeout(() => setCopied(false), 1500);
     return () => clearTimeout(timer);
   }, [copied]);
@@ -181,7 +200,9 @@ function ImageToolbar(props: ImageToolbarProps) {
       style={{ top, right }}
       onMouseLeave={(e) => {
         // Keep the toolbar open when the pointer moves back onto the image.
-        if (e.relatedTarget !== props.image) props.onMouseLeave();
+        if (e.relatedTarget !== props.image) {
+          props.onMouseLeave();
+        }
       }}
     >
       <button

@@ -5,7 +5,6 @@
       "outputs": ["dist/**/*.mjs", "dist/**/*.mjs.map"],
       "inputs": [
         "src/renderer/**",
-        "src/assert.ts",
         "src/lib/acquireDisposable.ts",
         "src/lib/subscribeEvent.ts",
         "scripts/run-turbo.mjs",
