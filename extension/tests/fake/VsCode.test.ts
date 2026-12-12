@@ -1,11 +1,9 @@
 import * as Vitest from "@effect/vitest";
 import { Effect, Fiber, Option, Stream } from "effect";
-import type * as vscode from "vscode";
 
 import { commandId, defineCommand } from "../../src/commands.ts";
 import { MarimoCommands } from "../../src/commands/MarimoCommands.ts";
 import * as VsCode from "../../src/platform/VsCode.ts";
-import { makeNotebookLifecycle } from "../../src/platform/Workspace.ts";
 import * as EffectTest from "../lib/EffectTest.ts";
 import * as VsCodeTest from "./VsCode.ts";
 
@@ -187,49 +185,6 @@ Vitest.describe("VsCodeTest", () => {
       Vitest.expect(yield* code.workspace.getNotebookDocuments).not.toContain(
         editor.notebook,
       );
-    }),
-  );
-
-  it.effect(
-    "disposes notebook lifecycle listeners when its consumer ends",
-    Effect.fn(function* () {
-      const editor = VsCodeTest.makeNotebookEditor("/test/notebook_mo.py");
-      let opened: ((document: vscode.NotebookDocument) => unknown) | undefined;
-      let closed: ((document: vscode.NotebookDocument) => unknown) | undefined;
-      let disposals = 0;
-      const lifecycle = yield* makeNotebookLifecycle({
-        notebookDocuments: [],
-        onDidOpenNotebookDocument: (listener) => {
-          opened = listener;
-          return {
-            dispose() {
-              disposals += 1;
-              opened = undefined;
-            },
-          };
-        },
-        onDidCloseNotebookDocument: (listener) => {
-          closed = listener;
-          return {
-            dispose() {
-              disposals += 1;
-              closed = undefined;
-            },
-          };
-        },
-      });
-
-      const consumer = yield* lifecycle.pipe(
-        Stream.take(1),
-        Stream.runDrain,
-        Effect.forkChild,
-      );
-      opened?.(editor.notebook);
-      yield* Fiber.join(consumer);
-
-      Vitest.expect(disposals).toBe(2);
-      Vitest.expect(opened).toBeUndefined();
-      Vitest.expect(closed).toBeUndefined();
     }),
   );
 

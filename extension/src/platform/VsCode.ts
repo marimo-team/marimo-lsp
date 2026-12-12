@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Layer, Option, Result } from "effect";
+import { Context, Data, Effect, Layer, Result } from "effect";
 
 declare global {
   // oxlint-disable-next-line eslint/no-var, eslint/no-underscore-dangle
@@ -41,11 +41,6 @@ export interface Interface {
   readonly NotebookRange: typeof vscode.NotebookRange;
   readonly WorkspaceEdit: typeof vscode.WorkspaceEdit;
   readonly Uri: typeof vscode.Uri;
-  readonly extensions: {
-    readonly getExtension: <T = unknown>(
-      extensionId: string,
-    ) => Option.Option<vscode.Extension<T>>;
-  };
   readonly utils: {
     readonly parseUri: (
       value: string,
@@ -66,9 +61,6 @@ export const layer = Layer.effect(
       // oxlint-disable-next-line eslint/no-underscore-dangle
       globalThis.__marimoVsCode = vscode;
     }
-
-    const getExtension = <T = unknown>(extensionId: string) =>
-      Option.fromNullishOr(vscode.extensions.getExtension<T>(extensionId));
 
     const parseUri = (value: string) =>
       Result.try({
@@ -94,7 +86,6 @@ export const layer = Layer.effect(
       NotebookRange: vscode.NotebookRange,
       WorkspaceEdit: vscode.WorkspaceEdit,
       Uri: vscode.Uri,
-      extensions: { getExtension },
       utils: { parseUri },
     });
   }),

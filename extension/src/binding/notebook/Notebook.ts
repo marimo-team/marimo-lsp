@@ -28,11 +28,11 @@ import {
 import { SecureRandom } from "effect/crypto";
 import type * as vscode from "vscode";
 
-import { VscodeNotebookCellSchema } from "../../commands/Invocation.ts";
 import { LanguageId } from "../../constants.ts";
 import * as Kernel from "../../host/notebook/Kernel.ts";
 import { LocalCell } from "../../host/notebook/planCellEdit.ts";
 import * as VsCode from "../../platform/VsCode.ts";
+import * as VsCodeSchema from "../../platform/VsCodeSchema.ts";
 import type {
   Client as WidgetClient,
   WidgetEvent,
@@ -91,7 +91,7 @@ const Metadata = Schema.Record(Schema.String, Schema.Unknown);
 const CellSnapshot = Schema.Struct({
   id: S.CellId,
   /** The live VS Code cell. Read `code` for the text captured in this snapshot. */
-  cell: VscodeNotebookCellSchema,
+  cell: VsCodeSchema.NotebookCell,
   code: Schema.String,
   metadata: Metadata,
   /** The text document version when the source was read. */

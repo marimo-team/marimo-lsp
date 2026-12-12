@@ -2,7 +2,7 @@ import { Context, Effect, Layer, Scope } from "effect";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
-import { acquireDisposable } from "../lib/acquireDisposable.ts";
+import * as VsCodeInterop from "./VsCodeInterop.ts";
 
 export interface Interface {
   readonly appName: string;
@@ -28,7 +28,7 @@ export const layer = Layer.effect(
         sender: vscode.TelemetrySender,
         options?: vscode.TelemetryLoggerOptions,
       ) {
-        return yield* acquireDisposable(() =>
+        return yield* VsCodeInterop.acquireDisposable(() =>
           api.createTelemetryLogger(sender, options),
         );
       },

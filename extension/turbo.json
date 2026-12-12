@@ -5,8 +5,7 @@
       "outputs": ["dist/**/*.mjs", "dist/**/*.mjs.map"],
       "inputs": [
         "src/renderer/**",
-        "src/lib/acquireDisposable.ts",
-        "src/lib/subscribeEvent.ts",
+        "src/platform/VsCodeInterop.ts",
         "scripts/run-turbo.mjs",
         "scripts/vite-plugin-virtual-stylesheet.mts",
         "vite.config.mts",
