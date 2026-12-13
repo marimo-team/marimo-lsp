@@ -240,6 +240,9 @@ const connect = Effect.fnUntraced(function* (options: Options) {
     const hostEvents = yield* host.client.events({
       params: host.params,
       headers: cursor === undefined ? {} : { cursor },
+      // Match marimo's frontend. A single widget message can carry base64
+      // buffers larger than Effect's default 10 MiB event limit.
+      sseOptions: { maxEventSize: Infinity },
       query: {
         kinds:
           "notebook,document,cell,runtime,run,execution,output,console,marimo",

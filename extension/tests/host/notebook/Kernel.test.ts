@@ -184,7 +184,7 @@ it.live(
 );
 
 it.live(
-  "delivers widget messages and function results after a kernel restart",
+  "delivers a large widget message and the next function result after a kernel restart",
   Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
     const dir = yield* fs.makeTempDirectoryScoped();
@@ -207,7 +207,9 @@ it.live(
       "from marimo._plugins.ui._impl.comm import MarimoComm",
       "from marimo._plugins.ui._impl.anywidget.init import WIDGET_COMM_MANAGER",
       "comm = MarimoComm('test-model', WIDGET_COMM_MANAGER, 'jupyter.widget', {'method': 'open', 'state': {}})",
-      "comm.on_msg(lambda msg: comm.send(msg['content']['data'], buffers=msg['buffers']))",
+      // A widget can reply to a small request with enough data to exceed
+      // the SSE decoder's default 10 MiB limit after base64 encoding.
+      "comm.on_msg(lambda msg: comm.send(msg['content']['data'], buffers=[*msg['buffers'], bytes(8 * 1024 * 1024)]))",
     ].join("\n");
 
     yield* kernel.restart;
@@ -242,7 +244,7 @@ it.live(
     expect(yield* Deferred.await(echoed)).toMatchObject({
       _tag: "ModelMessage",
       content: "hello",
-      buffers: ["AQI="],
+      buffers: ["AQI=", expect.any(String)],
     });
 
     yield* kernel.widgetClient.invokeFunction({
