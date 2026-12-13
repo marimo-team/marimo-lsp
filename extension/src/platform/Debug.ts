@@ -9,7 +9,7 @@ import * as vscode from "vscode";
 
 import * as Scoped from "./VsCode/Scoped.ts";
 
-export const debugType = "marimo";
+const debugType = "marimo";
 
 /** Reports a failure to start or configure a VS Code debug session. */
 export class Error extends Data.TaggedError("Debug.Error")<{
@@ -24,7 +24,7 @@ export interface Session {
 }
 
 /** Supplies the message handlers and lifetime of one inline adapter. */
-export interface Adapter extends Session {
+interface Adapter extends Session {
   readonly handleMessage: (message: vscode.DebugProtocolMessage) => void;
   readonly close: () => void;
   readonly ready: Effect.Effect<void, { readonly message: string }>;
@@ -41,7 +41,6 @@ export interface Interface {
    * The caller owns the scope. Closing it stops only this session.
    */
   readonly attach: (
-    configuration: vscode.DebugConfiguration,
     createAdapter: CreateAdapter,
   ) => Effect.Effect<Session, Error, Scope.Scope>;
 }
@@ -81,7 +80,6 @@ export const layer = Layer.effect(
     );
 
     const attach = Effect.fn("Debug.attach")(function* (
-      configuration: vscode.DebugConfiguration,
       createAdapter: CreateAdapter,
     ) {
       const emitter = yield* Scoped.acquireDisposable(
@@ -119,7 +117,10 @@ export const layer = Layer.effect(
       const start = Effect.tryPromise({
         try: () =>
           vscode.debug.startDebugging(undefined, {
-            ...configuration,
+            type: debugType,
+            request: "attach",
+            name: "Debug cell",
+            justMyCode: false,
             marimoSession: key,
           }),
         catch: (cause) =>

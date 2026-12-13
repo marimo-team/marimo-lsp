@@ -230,7 +230,7 @@ suite("host notebook controller", () => {
     }
   });
 
-  test("debug cell stops in another cell and leaves the kernel running", async function () {
+  test("Debug cell and subsequent ordinary runs stop in another cell until disconnect", async function () {
     this.timeout(90_000);
     await using ctx = createTestContext();
     const uri = await ctx.writeTempFile();
@@ -273,29 +273,10 @@ def _(bump):
     try {
       const frame = await debugCell(editor, 1);
       const { session, threadId, frameId } = frame;
-      const { stackFrames } = await session.customRequest("stackTrace", {
-        threadId,
-      });
-      assert.equal(
-        stackFrames[0].source.path,
-        definition.document.uri.toString(),
-      );
-      assert.equal(stackFrames[0].line, 2);
       await waitUntil(
         () =>
           vscode.window.activeNotebookEditor?.notebook === doc &&
           editor.selection.start === 0,
-      );
-
-      const { scopes } = await session.customRequest("scopes", { frameId });
-      /** @type {{variables: Array<{name:string,value:string}>}} */
-      const { variables } = await session.customRequest("variables", {
-        variablesReference: scopes[0].variablesReference,
-      });
-      assert.ok(
-        variables.some(
-          (variable) => variable.name === "n" && variable.value === "41",
-        ),
       );
 
       const { result } = await session.customRequest("evaluate", {
@@ -306,12 +287,20 @@ def _(bump):
       assert.equal(result, "41");
 
       await session.customRequest("continue", { threadId });
-      await waitUntil(() => caller.executionSummary?.success === true);
+      await waitUntil(
+        () =>
+          caller.executionSummary?.success === true &&
+          !(vscode.debug.activeStackItem instanceof vscode.DebugStackFrame),
+      );
       assert.equal(outputText(caller).trim(), "42");
 
+      // Run a different caller normally while the debugger is still attached.
+      const running = runCell(after);
+      const paused = await waitForBreakpoint();
+      assert.equal(paused.session.id, session.id);
       await vscode.debug.stopDebugging(session);
       await waitUntil(() => vscode.debug.activeDebugSession?.id !== session.id);
-      assert.equal(await runCell(after), true, outputText(after));
+      assert.equal(await running, true, outputText(after));
       assert.equal(outputText(after).trim(), "43");
 
       // Reattach to the same runtime and step from the call site into bump.

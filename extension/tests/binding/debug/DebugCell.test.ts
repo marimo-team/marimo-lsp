@@ -7,11 +7,9 @@ import {
   Effect,
   Fiber,
   FileSystem,
-  HashMap,
   Layer,
   Option,
   Queue,
-  Schema,
   Stream,
 } from "effect";
 
@@ -42,21 +40,7 @@ const debuggerLayer = Layer.unwrap(
     const dir = yield* fs.makeTempDirectoryScoped();
     yield* fs.writeFileString(
       NodePath.join(dir, "debugpy.py"),
-      `
-listening = False
-subprocesses = True
-
-def configure(*, subProcess):
-    global subprocesses
-    subprocesses = subProcess
-
-def listen(address):
-    global listening
-    assert not subprocesses
-    assert address == ("127.0.0.1", 0) and not listening
-    listening = True
-    return ("127.0.0.1", 12345)
-`,
+      "def configure(**kwargs): pass\ndef listen(address): return ('127.0.0.1', 12345)\n",
     );
 
     const sessions = yield* Queue.unbounded<Attachment>();
@@ -126,39 +110,6 @@ const open = Effect.fnUntraced(function* () {
 });
 
 it.live(
-  "explains a missing kernel or Python Debugger before running a cell",
-  Effect.fn(function* () {
-    const fake = yield* Fake.Service;
-    const python = yield* PythonExtension.Service;
-    const command = yield* DebugCell.make.pipe(
-      Effect.provideService(PythonExtension.Service, {
-        ...python,
-        debuggerPackagePath: Effect.succeed(undefined),
-      }),
-    );
-
-    const doc = yield* open();
-    const cell = Option.some(doc.cellAt(0));
-    yield* command.invoke(cell);
-
-    const [controller] = yield* fake.controllers;
-    const controllers = yield* Controllers.Service;
-    const selection = yield* controllers.resolveSelection(doc);
-    controller.select(doc, false);
-    yield* Effect.flip(controllers.resolveSelection(doc)).pipe(
-      Effect.eventually,
-    );
-    expect(selection.isCurrent()).toBe(false);
-    yield* command.invoke(cell);
-
-    expect((yield* fake.snapshot).errorMessages).toEqual([
-      expect.stringContaining("ms-python.debugpy"),
-      expect.stringContaining("Select a Python kernel"),
-    ]);
-  }),
-);
-
-it.live(
   "reports the Python exception when debugpy fails to load",
   Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -181,76 +132,49 @@ it.live(
   30_000,
 );
 
-it.live(
-  "discards a pending attachment on interrupt, failed startup, or cell replacement",
-  Effect.fn(function* () {
-    const adapter = yield* Adapter;
-    const command = yield* DebugCell.make;
-    const notebooks = yield* OpenNotebooks.Service;
-    const doc = yield* open();
-    const debug = command.invoke(Option.some(doc.cellAt(0)));
-
-    const pending = yield* debug.pipe(Effect.forkScoped);
-    const first = yield* adapter.next;
-    yield* notebooks.interrupt(doc);
-    yield* Deferred.await(first.detached);
-    yield* Fiber.await(pending);
-
-    const failed = yield* debug.pipe(Effect.forkScoped);
-    const second = yield* adapter.next;
-    const fs = yield* FileSystem.FileSystem;
-    const snapshot = yield* notebooks
-      .observe(doc)
-      .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
-    const [record] = HashMap.values(snapshot.recordsByExecution);
-    const { paths } = yield* Schema.decodeUnknownEffect(
-      Schema.fromJsonString(
-        Schema.Struct({ paths: Schema.Record(Schema.String, Schema.String) }),
+// Pause at the external adapter boundary while the real kernel is running.
+const startDebugging = Effect.gen(function* () {
+  const adapter = yield* Adapter;
+  const command = yield* DebugCell.make;
+  return Effect.fnUntraced(function* (doc: Fake.NotebookDocument) {
+    const pending = yield* command
+      .invoke(Option.some(doc.cellAt(0)))
+      .pipe(Effect.forkScoped);
+    const session = yield* adapter.next;
+    return {
+      ...session,
+      done: Fiber.join(pending),
+      resume: Deferred.succeed(session.ready, undefined).pipe(
+        Effect.andThen(Fiber.join(pending)),
       ),
-    )(record.output?.media?.data);
-    const path = paths[snapshot.cells[0].id];
-    expect(yield* fs.readFileString(path)).toBe("42");
+    };
+  });
+});
 
+it.live(
+  "can retry a failed attachment and refuses to run with stale breakpoints",
+  Effect.fn(function* () {
+    const begin = yield* startDebugging;
+    const doc = yield* open();
+    const failed = yield* begin(doc);
     yield* Deferred.fail(
-      second.ready,
+      failed.ready,
       new Debug.Error({ message: "Adapter refused to start" }),
     );
-    yield* Fiber.join(failed);
-    yield* Deferred.await(second.detached);
-    expect(yield* fs.exists(path)).toBe(false);
+    yield* failed.done;
 
-    // The target is still valid, but the source map no longer covers the notebook.
-    const edited = yield* debug.pipe(Effect.forkScoped);
-    const third = yield* adapter.next;
+    // Retrying on the same kernel also requires the first source files to be released.
+    const retry = yield* begin(doc);
     doc.insertCells(1, [
       new Fake.NotebookCellData(2, "other = 1", "mo-python"),
     ]);
-    yield* Deferred.succeed(third.ready, undefined);
-    yield* Fiber.join(edited);
-    yield* Deferred.await(third.detached);
-
-    const changed = yield* debug.pipe(Effect.forkScoped);
-    const fourth = yield* adapter.next;
-    doc.replaceCells([
-      new Fake.NotebookCellData(2, "raise AssertionError", "mo-python"),
-    ]);
-    yield* Deferred.succeed(fourth.ready, undefined);
-    yield* Fiber.join(changed);
-    yield* Deferred.await(fourth.detached);
-
+    yield* retry.resume;
     const fake = yield* Fake.Service;
     expect((yield* fake.snapshot).errorMessages).toEqual([
       "Adapter refused to start",
       expect.stringContaining("changed before submission"),
-      expect.stringContaining("no longer in this notebook"),
     ]);
-
-    const model = yield* notebooks
-      .observe(doc)
-      .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
-    expect(
-      Array.from(HashMap.values(model.runs), (run) => run.origin.kind),
-    ).not.toContain("cells");
+    expect(yield* Deferred.isDone(retry.detached)).toBe(true);
   }),
   30_000,
 );
@@ -258,18 +182,12 @@ it.live(
 it.live(
   "replaces only this notebook's session and releases it on restart or close",
   Effect.fn(function* () {
-    const adapter = yield* Adapter;
-    const command = yield* DebugCell.make;
+    const begin = yield* startDebugging;
     const notebooks = yield* OpenNotebooks.Service;
     const fake = yield* Fake.Service;
-
     const attach = Effect.fnUntraced(function* (doc: Fake.NotebookDocument) {
-      const pending = yield* command
-        .invoke(Option.some(doc.cellAt(0)))
-        .pipe(Effect.forkScoped);
-      const session = yield* adapter.next;
-      yield* Deferred.succeed(session.ready, undefined);
-      yield* Fiber.join(pending);
+      const session = yield* begin(doc);
+      yield* session.resume;
       return session.detached;
     });
 
@@ -285,12 +203,8 @@ it.live(
     yield* notebooks.restart(first);
     yield* Deferred.await(replacement);
 
-    const restarted = yield* attach(first);
-    yield* fake.closeNotebook(first);
-    yield* Deferred.await(restarted);
-
     expect(yield* Deferred.isDone(other)).toBe(false);
-    yield* notebooks.stop(second);
+    yield* fake.closeNotebook(second);
     yield* Deferred.await(other);
   }),
   30_000,

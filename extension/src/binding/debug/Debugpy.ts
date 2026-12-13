@@ -124,14 +124,8 @@ export const attach = Effect.fn("Debugpy.attach")(
       cellPaths.set(source.cell.document.uri.toString(), path);
     }
 
-    const session = yield* debug.attach(
-      {
-        type: Debug.debugType,
-        request: "attach",
-        name: "Debug cell",
-        justMyCode: false,
-      },
-      (send) => Dap.make(endpoint.port, cellPaths, send),
+    const session = yield* debug.attach((send) =>
+      Dap.make(endpoint.port, cellPaths, send),
     );
 
     return { ...session, sources: run.sources };
