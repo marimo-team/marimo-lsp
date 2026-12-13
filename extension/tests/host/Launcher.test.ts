@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 
 import { expect } from "@effect/vitest";
 import { Effect, FileSystem, Option, Result, Stream } from "effect";
+import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { MINIMUM_MARIMO_KERNEL_VERSION } from "../../src/constants.ts";
@@ -238,4 +239,37 @@ it.live(
     expect(error.message).toBe("The child did not report its HTTP listener");
   }),
   5_000,
+);
+
+it.live(
+  "advances past marimo 0.26.0 output removals when an execution is replaced",
+  Effect.fn(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const path = NodePath.join(directory, "legacy.py");
+    yield* fs.writeFileString(path, "import marimo\napp = marimo.App()\n");
+    const { client, params } = yield* startTestHost(path).pipe(
+      Effect.provideService(
+        FetchHttpClient.Fetch,
+        async () =>
+          new Response(
+            [
+              'id: first\nevent: output.removed\ndata: {"id":"output"}\n\n',
+              'id: second\nevent: execution.removed\ndata: {"id":"execution"}\n\n',
+            ].join(""),
+            { headers: { "Content-Type": "text/event-stream" } },
+          ),
+      ),
+    );
+    const events = yield* client.events({
+      params,
+      headers: {},
+      query: { kinds: "output,execution" },
+    });
+    expect(yield* Stream.runCollect(events)).toMatchObject([
+      { event: "output.removed", id: "first" },
+      { event: "execution.removed", id: "second", data: { id: "execution" } },
+    ]);
+  }, Effect.scoped),
+  15_000,
 );

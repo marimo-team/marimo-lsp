@@ -23,6 +23,14 @@ import * as WidgetHost from "../widgets/Host.ts";
 const contract = makeHostContract([
   defineFeature({
     objects: [
+      // marimo 0.26.0 sends output.removed before execution.removed. Accept
+      // the event so the stream advances. Removing the execution clears its output.
+      {
+        kind: "output.removed",
+        streams: ["notebook"],
+        removable: false,
+        schema: Schema.optionalKey(Schema.Never),
+      },
       {
         kind: "marimo",
         streams: ["notebook"],
