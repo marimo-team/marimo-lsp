@@ -13,6 +13,7 @@ const commands = Object.values(MarimoCommands);
 const MENUS: Record<string, string> = {
   editorTitle: "editor/title",
   fileNew: "file/newFile",
+  notebookCellExecute: "notebook/cell/execute",
   notebookCellTitle: "notebook/cell/title",
   notebookToolbar: "notebook/toolbar",
   viewItemContext: "view/item/context",

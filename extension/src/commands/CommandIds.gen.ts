@@ -9,6 +9,6 @@ export const CommandIds = {
 } as const;
 
 export const CommandSurfaces = {
-  debugCell: ["commandPalette"],
+  debugCell: ["commandPalette", "notebookCellExecute"],
   openAsMarimoNotebook: ["commandPalette", "editorTitle"],
 } as const;

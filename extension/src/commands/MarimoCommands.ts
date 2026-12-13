@@ -16,7 +16,10 @@ const command = <
 export const MarimoCommands = {
   debugCell: command(
     CommandIds.debugCell,
-    Invocation.CommandPalette.notebookCell,
+    Invocation.join(
+      Invocation.CommandPalette.notebookCell,
+      Invocation.NotebookCellExecute.notebookCell,
+    ),
   ),
   openAsMarimoNotebook: command(
     CommandIds.openAsMarimoNotebook,

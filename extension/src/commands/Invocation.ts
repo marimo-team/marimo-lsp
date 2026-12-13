@@ -226,6 +226,17 @@ const notebookCellTitle = {
   ),
 } as const;
 
+const notebookCellArgument = (surface: string, contributed: boolean) =>
+  makeAdapter<
+    [cell: vscode.NotebookCell],
+    [cell: Option.Option<vscode.NotebookCell>],
+    never
+  >(surface, contributed, 1, (args) =>
+    Schema.decodeUnknownEffect(VsCode.Schema.NotebookCell)(args[0]).pipe(
+      Effect.map((cell) => [Option.some(cell)]),
+    ),
+  );
+
 const notebookCellStatusBar = {
   notebook: makeAdapter<
     [cell: vscode.NotebookCell],
@@ -237,15 +248,7 @@ const notebookCellStatusBar = {
       Effect.map((notebook) => [notebook]),
     ),
   ),
-  notebookCell: makeAdapter<
-    [cell: vscode.NotebookCell],
-    [cell: Option.Option<vscode.NotebookCell>],
-    never
-  >("notebookCellStatusBar", false, 1, (args) =>
-    Schema.decodeUnknownEffect(VsCode.Schema.NotebookCell)(args[0]).pipe(
-      Effect.map((cell) => [Option.some(cell)]),
-    ),
-  ),
+  notebookCell: notebookCellArgument("notebookCellStatusBar", false),
 } as const;
 
 const optionalResource = (
@@ -359,6 +362,9 @@ export const Invocation = {
     none: noTarget("fileNew", true),
   },
   NotebookToolbar: notebookToolbar,
+  NotebookCellExecute: {
+    notebookCell: notebookCellArgument("notebookCellExecute", true),
+  },
   NotebookCellTitle: notebookCellTitle,
   EditorTitle: {
     none: noTarget("editorTitle", true),

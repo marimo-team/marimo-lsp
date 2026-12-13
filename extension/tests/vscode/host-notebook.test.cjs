@@ -166,6 +166,11 @@ async function debugCell(editor, index) {
   editor.selection = new vscode.NotebookRange(index, index + 1);
   await waitUntil(() => editor.selection.start === index);
   await vscode.commands.executeCommand(CommandIds.debugCell);
+  return waitForBreakpoint();
+}
+
+/** Returns the frame where the marimo debugger paused. */
+async function waitForBreakpoint() {
   await waitUntil(
     () => vscode.debug.activeStackItem instanceof vscode.DebugStackFrame,
   );
@@ -176,7 +181,7 @@ async function debugCell(editor, index) {
 }
 
 suite("host notebook controller", () => {
-  test("debug cell can be the first execution and detach while paused", async function () {
+  test("Debug cell from the Run menu can be the first execution and detach while paused", async function () {
     this.timeout(90_000);
     await using ctx = createTestContext();
     const doc = await vscode.workspace.openNotebookDocument(
@@ -198,12 +203,25 @@ suite("host notebook controller", () => {
     );
     assert.ok(breakpoint, "Toggle Breakpoint should work in a marimo cell");
 
+    const browser = await connectToVSCode();
     try {
-      const frame = await debugCell(editor, 1);
+      editor.selection = new vscode.NotebookRange(0, 1);
+      await waitUntil(() => editor.selection.start === 0);
+      const page = browser.contexts()[0].pages()[0];
+      const target = page.locator(".cell.code").filter({
+        has: page.locator(`[data-uri="${cell.document.uri.toString()}"]`),
+      });
+      await target.hover();
+      await target
+        .locator(".run-button-container .codicon-chevron-down")
+        .click();
+      await page.getByRole("menuitem", { name: "Debug cell" }).click();
+      const frame = await waitForBreakpoint();
       await vscode.debug.stopDebugging(frame.session);
       await waitUntil(() => cell.executionSummary?.success === true);
       assert.equal(await runCell(doc.cellAt(0)), true);
     } finally {
+      await browser.close();
       vscode.debug.removeBreakpoints([breakpoint]);
       const active = vscode.debug.activeDebugSession;
       if (active?.type === "marimo") {

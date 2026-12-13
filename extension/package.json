@@ -150,9 +150,8 @@
       {
         "command": "marimo.debugCell",
         "title": "Debug cell",
-        "shortTitle": "Debug",
         "category": "marimo",
-        "icon": "$(debug-alt)",
+        "icon": "$(debug-alt-small)",
         "enablement": "notebookType == 'marimo-notebook'"
       },
       {
@@ -163,6 +162,13 @@
       }
     ],
     "menus": {
+      "notebook/cell/execute": [
+        {
+          "command": "marimo.debugCell",
+          "when": "notebookType == 'marimo-notebook' && notebookCellType == code",
+          "group": "marimoCellExecute@0"
+        }
+      ],
       "editor/title": [
         {
           "command": "marimo.openAsMarimoNotebook",
