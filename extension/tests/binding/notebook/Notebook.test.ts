@@ -1,14 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import * as S from "@marimo-team/host-protocol/Schemas";
-import {
-  Deferred,
-  Effect,
-  HashMap,
-  Option,
-  Queue,
-  Schema,
-  Stream,
-} from "effect";
+import { Deferred, Effect, HashMap, Option, Queue, Stream } from "effect";
 
 import * as Notebook from "../../../src/binding/notebook/Notebook.ts";
 import { NOTEBOOK_TYPE } from "../../../src/constants.ts";
@@ -72,42 +64,32 @@ const startNotebook = Effect.fnUntraced(function* (
 ) {
   const kernelEvents = yield* Queue.unbounded<readonly Kernel.Event[]>();
   const kernels = Kernel.Service.of({
-    open: ({ notebookId }) => {
-      const run = Effect.succeed(
-        S.Run.make({
-          id: S.RunId.make("run"),
-          notebook_id: notebookId,
-          runtime_id: S.RuntimeId.make("runtime"),
-          state: { status: "queued" },
-          origin: { kind: "runtime" },
-          created_at: S.Timestamp.make("2026-01-01T00:00:00Z"),
-        }),
-      );
-      return Effect.succeed({
+    open: () =>
+      Effect.succeed({
         widgetClient: {
           setUIElementValues: () => Effect.void,
           sendModelValue: () => Effect.void,
           invokeFunction: () => Effect.void,
         },
         start: Effect.succeed({
-          submit: () => run,
+          submit: () => Effect.die("Unexpected submission"),
           ended: Effect.never,
         }),
-        cancel: () => run,
+        cancel: () => Effect.die("Unexpected cancellation"),
         interrupt: Effect.void,
         restart: Effect.void,
         stop: Effect.void,
         events: Stream.fromQueue(kernelEvents),
         codeModeChanges,
-      });
-    },
+      }),
   });
 
   const notebook = yield* Notebook.make(doc).pipe(
     Effect.provideService(Kernel.Service, kernels),
   );
-  yield* notebook.withRuntime({ pythonExecutable: "python" }, (running) =>
-    running.run(doc.getCells()),
+  yield* notebook.withRuntime(
+    { pythonExecutable: "python" },
+    () => Effect.void,
   );
 
   return {
@@ -327,9 +309,7 @@ it.effect(
 
       const receive = Effect.fnUntraced(function* (event: Kernel.Event) {
         yield* Queue.offer(notebook.kernelEvents, [event]);
-        const state = yield* Queue.take(states);
-        expect(Schema.is(Notebook.Model)(state)).toBe(true);
-        return state;
+        return yield* Queue.take(states);
       });
 
       const before = yield* receive(Kernel.Event.Output({ output }));

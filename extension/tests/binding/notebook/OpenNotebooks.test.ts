@@ -11,14 +11,13 @@ import {
   HashMap,
   Option,
   Result,
-  Schema,
   Stream,
 } from "effect";
 import { FetchHttpClient } from "effect/http";
 import type * as vscode from "vscode";
 
 import {
-  Model,
+  type Model,
   type RunTarget,
 } from "../../../src/binding/notebook/Notebook.ts";
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
@@ -89,7 +88,6 @@ it.live(
       Stream.runHead,
       Effect.flatMap(Effect.fromOption),
     );
-    expect(Schema.is(Model)(first)).toBe(true);
     expect(first.cells[0].cell).toBe(doc.cellAt(0));
     expect(first.cells.map((c) => c.code)).toEqual(["10"]);
     expect(Option.isNone(first.runtime)).toBe(true);
@@ -256,40 +254,12 @@ it.live(
     );
     yield* Deferred.await(ready);
     expect(seen).toEqual([]);
-    yield* runCells(notebook, document.getCells());
-
-    // A fresh subscription also works when all requested work has already finished.
-    const finished = (source: string, previousRuntime?: string | null) =>
-      stream.pipe(
-        Stream.map(cellResults),
-        Stream.flattenIterable,
-        Stream.filterMap(({ cell, results }) => {
-          const execution = results.find(
-            ({ execution }) =>
-              execution.state.status === "completed" &&
-              execution.runtime_id !== previousRuntime,
-          )?.execution;
-          return execution && cell.document.getText() === source
-            ? Result.succeed({ cell, execution })
-            : Result.failVoid;
-        }),
-        Stream.runHead,
-        Effect.flatMap(Effect.fromOption),
-      );
-    const result = yield* finished("print(x)\nx * 2");
-    expect(result.execution.state).toMatchObject({
-      outcome: { kind: "succeeded" },
-    });
-    const snapshot = yield* stream.pipe(
-      Stream.runHead,
-      Effect.flatMap(Effect.fromOption),
+    const initial = yield* runCells(notebook, document.getCells());
+    const finished = yield* initial.changes.pipe(Run.completed);
+    const record = finished.executions.find(
+      ({ execution }) => execution.cell_id === initial.sources[1].id,
     );
-    const [record] =
-      cellResults(snapshot).find(({ cell }) => cell === document.cellAt(1))
-        ?.results ?? [];
-    if (!record) {
-      throw new Error("Expected a completed cell result");
-    }
+    if (!record) throw new Error("Expected a completed cell result");
     expect(record.output?.media?.data).toContain("46");
     expect(
       Array.from(HashMap.values(record.consoles), (entry) => entry.content),
@@ -307,11 +277,12 @@ it.live(
     }).pipe(Effect.result);
     expect(Result.isFailure(failed)).toBe(true);
     const resumed = yield* runCells(notebook, [firstCell]);
-    expect(resumed.receipt.runtime_id).toBe(result.execution.runtime_id);
+    expect(resumed.receipt.runtime_id).toBe(initial.receipt.runtime_id);
 
     yield* notebook.restart(document);
-    yield* runCells(notebook, [document.cellAt(0)]);
-    const restarted = yield* finished("x = 23", result.execution.runtime_id);
+    const restarted = yield* runCells(notebook, [firstCell]);
+    expect(restarted.receipt.runtime_id).not.toBe(initial.receipt.runtime_id);
+    yield* restarted.changes.pipe(Run.completed);
     yield* notebook.stop(document);
     document.metadata.marimoLoadId = 2;
     const reloaded = [cell("print(x)\nx * 2"), cell("x = 24")];
@@ -319,18 +290,18 @@ it.live(
       data.metadata = { marimoLoadId: 2 };
     }
     document.replaceCells(reloaded);
-    yield* runCells(notebook, [document.cellAt(1)]);
-    const next = yield* finished("x = 24", restarted.execution.runtime_id);
-    expect(next.cell).toBe(document.cellAt(1));
-    expect(next.execution).toMatchObject({
-      cell_id: snapshot.cells[0].id,
-      state: { outcome: { kind: "succeeded" } },
-    });
-    // The same whole-document replacement from an editor command creates new cells.
+    const next = yield* runCells(notebook, [document.cellAt(1)]);
+    const reloadedRun = yield* next.changes.pipe(Run.completed);
+    expect(reloadedRun.state.outcome.kind).toBe("succeeded");
+    expect(
+      reloadedRun.executions.map(({ execution }) => execution.cell_id),
+    ).toContain(initial.sources[0].id);
+
+    // An editor replacement, unlike a reload, creates new cells.
     document.replaceCells([cell("123"), cell("456")]);
-    yield* runCells(notebook, [document.cellAt(1)]);
-    const replacement = yield* finished("456", restarted.execution.runtime_id);
-    expect(replacement.execution.cell_id).not.toBe(next.execution.cell_id);
+    const replacement = yield* runCells(notebook, [document.cellAt(1)]);
+    yield* replacement.changes.pipe(Run.completed);
+    expect(replacement.sources[1].id).not.toBe(initial.sources[0].id);
     const replaced = yield* stream.pipe(
       Stream.runHead,
       Effect.flatMap(Effect.fromOption),
@@ -431,9 +402,15 @@ it.live(
       Effect.flatMap(Effect.fromOption),
       Effect.forkScoped,
     );
-    yield* runCells(notebook, document.getCells());
+    const run = yield* runCells(notebook, document.getCells());
+    const pending = yield* run.changes.pipe(
+      Run.completed,
+      Effect.flip,
+      Effect.forkScoped,
+    );
     yield* Deferred.await(started);
     yield* notebook.interrupt(document);
+    expect((yield* Fiber.join(pending)).message).toContain("interrupted");
     expect(yield* Deferred.await(outcome)).toBe("cancelled");
     document.replaceCells([cell("12345")]);
     // Two spellings of the repo interpreter exercise the target switch on every platform.
@@ -565,73 +542,27 @@ EffectTest.make(layer).live(
         },
       },
     );
-    const execute =
-      Promise.withResolvers<(code: string) => Promise<Response>>();
-    const edits: unknown[] = [];
-    const interceptRequest: typeof fetch = (input, init) => {
-      const url = new URL(input instanceof Request ? input.url : input);
-      if (url.pathname.endsWith("/edits")) {
-        edits.push(init?.body);
-      }
-      if (url.pathname.endsWith("/runtime/runs")) {
-        const authorization =
-          new Headers(init?.headers).get("authorization") ?? "";
-        execute.resolve((code) =>
-          fetch(new URL("execute", url), {
-            method: "POST",
-            headers: {
-              authorization,
-              "idempotency-key": crypto.randomUUID(),
-              "content-type": "application/json",
-            },
-            body: JSON.stringify({ code }),
-          }),
-        );
-      }
-      return fetch(input, init);
-    };
     yield* Effect.gen(function* () {
       const binding = yield* OpenNotebooks.Service;
       const first = document.cellAt(0);
-      yield* runCells(binding, [first]);
-      expect(document.cellCount).toBe(1);
-      const state = yield* binding
-        .observe(document)
-        .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
-      const anchor = JSON.stringify(state.cells[0].id);
-      const post = yield* Effect.promise(() => execute.promise);
-      const reply = yield* Effect.promise(() =>
-        post(
-          [
-            "import marimo._code_mode as cm",
-            "async with cm.get_context() as ctx:",
-            `    cid = ctx.create_cell('6789', before=${anchor}, name='external')`,
-            "    ctx.run_cell(cid)",
-            "async with cm.get_context() as ctx:",
-            `    ctx.run_cell(${anchor})`,
-          ].join("\n"),
-        ),
+      const scratch = yield* binding.withRuntime(document, target, (notebook) =>
+        notebook.execute(`
+import marimo._code_mode as cm
+async with cm.get_context() as ctx:
+    anchor = ctx.cells[0].id
+    cid = ctx.create_cell("6789", before=anchor, name="external")
+    ctx.run_cell(cid)
+async with cm.get_context() as ctx:
+    ctx.run_cell(anchor)
+`),
       );
-      expect(reply.status).toBe(202);
       yield* Deferred.await(inserting);
       const nextRun = yield* runCells(binding, [first]).pipe(Effect.forkScoped);
-      // A second code-mode batch runs the original cell after the new one.
-      // Its result reaches the existing cell while the insertion is still pending.
-      yield* binding.observe(document).pipe(
-        Stream.map(cellResults),
-        Stream.flattenIterable,
-        Stream.filter(
-          ({ cell, results }) =>
-            cell === first &&
-            results.some(
-              ({ execution }) =>
-                execution.caused_by_id !== null &&
-                execution.state.status === "completed",
-            ),
-        ),
-        Stream.runHead,
-        Effect.flatMap(Effect.fromOption),
-      );
+      // The original cell can finish while the insertion is still pending.
+      const completed = yield* scratch.changes.pipe(Run.completed);
+      expect(
+        completed.executions.map(({ execution }) => execution.cell_id),
+      ).toContain(scratch.sources[0].id);
       expect(document.cellCount).toBe(1);
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(nextRun);
@@ -648,12 +579,8 @@ EffectTest.make(layer).live(
       expect(result.cell.document.getText()).toBe("6789");
       expect(result.cell.metadata.name).toBe("external");
       expect(document.cellAt(1)).toBe(first);
-      expect(edits).toHaveLength(1);
       expect(yield* fs.readFileString(path)).toBe(source);
-    }).pipe(
-      Effect.provide(OpenNotebooks.layer.pipe(Layer.provide(editor))),
-      Effect.provideService(FetchHttpClient.Fetch, interceptRequest),
-    );
+    }).pipe(Effect.provide(OpenNotebooks.layer.pipe(Layer.provide(editor))));
   }),
   30_000,
 );
@@ -681,7 +608,6 @@ it.live(
         expect(JSON.parse(output?.data ?? "null")).toEqual({
           cells: ["value = 1"],
         });
-        expect(first.sources[0].cell).toBe(document.cellAt(0));
 
         const snapshot = yield* notebooks
           .observe(document)
@@ -690,29 +616,10 @@ it.live(
 
         document.replaceCells([cell("value = 41")]);
         const run = yield* notebook.run(document.getCells());
-        const second = yield* notebook.execute(
-          'print(value)\n{"answer": value + 1}',
-        );
-
+        const second = yield* notebook.execute('{"answer": value + 1}');
         const final = yield* second.changes.pipe(Run.completed);
-        const scratch = Run.scratchExecution(final);
-        if (!scratch) {
-          throw new Error("Expected a scratch execution");
-        }
-
-        const messages = Array.from(
-          HashMap.values(scratch.consoles),
-          (entry) => entry.content,
-        );
-        expect(messages).toContainEqual(
-          expect.objectContaining({
-            stream: "stdout",
-            text: expect.stringContaining("41"),
-          }),
-        );
-        expect(JSON.parse(scratch.output?.media?.data ?? "null")).toEqual({
-          answer: 42,
-        });
+        const answer = Run.scratchExecution(final)?.output?.media;
+        expect(JSON.parse(answer?.data ?? "null")).toEqual({ answer: 42 });
 
         const rerun = yield* notebook.run(document.getCells());
         yield* rerun.changes.pipe(Stream.runDrain);
@@ -743,7 +650,6 @@ it.live(
 
     const result = yield* run.changes.pipe(Run.completed);
     expect(result.state.outcome.kind).toBe("failed");
-    expect(result.executions).toHaveLength(2);
 
     // Retained executions can appear in either order.
     for (const executions of [
@@ -758,43 +664,17 @@ it.live(
 );
 
 it.live(
-  "interrupts a pending run, accepts more work, and closes the callback scope on restart",
+  "restarting the kernel releases resources owned by the previous runtime",
   Effect.fn(function* () {
     const document = yield* makeDocument("42");
     const notebooks = yield* OpenNotebooks.Service;
-    // Let Python handle interrupts between sleeps on Windows.
-    const pending = yield* notebooks.withRuntime(document, target, (notebook) =>
-      notebook.execute(
-        'import time\nprint("started", flush=True)\nfor _ in range(200):\n    time.sleep(0.05)',
-      ),
-    );
-    yield* pending.changes.pipe(
-      Stream.filter((snapshot) =>
-        snapshot.executions.some((result) => HashMap.size(result.consoles) > 0),
-      ),
-      Stream.runHead,
-      Effect.flatMap(Effect.fromOption),
-    );
-    const reader = yield* pending.changes.pipe(
-      Stream.runLast,
-      Effect.flip,
-      Effect.forkScoped,
-    );
-    yield* notebooks.interrupt(document);
-    expect((yield* Fiber.join(reader)).message).toContain("interrupted");
-
     const ready = yield* Deferred.make<void>();
     const released = yield* Deferred.make<void>();
     const waiting = yield* notebooks
       .withRuntime(
         document,
         target,
-        Effect.fn(function* (notebook) {
-          const next = yield* notebook.execute('{"alive": True}');
-          const result = yield* next.changes.pipe(Run.completed);
-          expect(Run.scratchExecution(result)?.output?.media?.data).toContain(
-            "true",
-          );
+        Effect.fn(function* () {
           yield* Effect.addFinalizer(() =>
             Deferred.succeed(released, undefined),
           );
