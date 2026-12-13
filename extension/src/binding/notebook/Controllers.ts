@@ -34,6 +34,7 @@ const registerController = Effect.fnUntraced(function* (env: py.Environment) {
     interrupt: notebooks.interrupt,
     execute: (cells) =>
       Effect.gen(function* () {
+        if (!cells.length) return;
         const executable =
           env.executable.uri ??
           Option.getOrUndefined(yield* python.resolveEnvironment(env))
@@ -45,10 +46,14 @@ const registerController = Effect.fnUntraced(function* (env: py.Environment) {
           return;
         }
         yield* notebooks
-          .run(cells, {
-            pythonExecutable: executable.fsPath,
-            controllerId: id,
-          })
+          .withRuntime(
+            cells[0].notebook,
+            {
+              pythonExecutable: executable.fsPath,
+              controllerId: id,
+            },
+            (notebook) => notebook.run(cells),
+          )
           .pipe(
             Effect.catch((error) =>
               code.window.showErrorMessage(error.message),

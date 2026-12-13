@@ -10,6 +10,7 @@
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import {
   Context,
+  Deferred,
   Data,
   Effect,
   HashMap,
@@ -62,27 +63,40 @@ export class Error extends Data.TaggedError("Kernel.Error")<{
 }> {}
 
 export function asError(cause: unknown) {
-  const detail =
-    cause && typeof cause === "object" && "detail" in cause && cause.detail;
-  return new Error({
-    message:
-      typeof detail === "string"
-        ? detail
-        : cause instanceof globalThis.Error
-          ? cause.message
-          : String(cause),
-  });
+  if (
+    cause &&
+    typeof cause === "object" &&
+    "detail" in cause &&
+    typeof cause.detail === "string"
+  ) {
+    return new Error({ message: cause.detail });
+  }
+
+  const message =
+    cause instanceof globalThis.Error ? cause.message : String(cause);
+  return new Error({ message });
+}
+
+type RunRequest = { code: string } | { targets: readonly CellId[] };
+
+/** A Python runtime on one host connection. */
+export interface Runtime {
+  /** Completes on interruption, runtime replacement, or connection shutdown. */
+  readonly ended: Effect.Effect<void>;
+  /** Syncs the document, checks any caller precondition, then submits cells or scratch code. */
+  readonly submit: (
+    cells: readonly LocalCell[],
+    request: RunRequest,
+    isCurrent?: () => boolean,
+  ) => Effect.Effect<Run, Error>;
 }
 
 /** Closing the owning scope stops this notebook's kernel. */
 export interface Connection {
   /** Sends widget requests from renderers to this notebook's kernel. */
   readonly widgetClient: WidgetHost.Client;
-  /** Bring the host up to date with the editor's `cells`, then run `targets`. */
-  readonly run: (
-    cells: readonly LocalCell[],
-    targets: readonly CellId[],
-  ) => Effect.Effect<Run, Error>;
+  /** Starts or reuses the notebook's Python runtime. */
+  readonly start: Effect.Effect<Runtime, Error>;
   readonly cancel: (
     runId: typeof Schemas.RunId.Type,
   ) => Effect.Effect<Run, Error>;
@@ -370,7 +384,7 @@ const connect = Effect.fnUntraced(function* (options: Options) {
     runtime: typeof Schemas.Runtime.Type,
     until: "ready" | "ended",
   ) {
-    if (runtime.state.status === until) {
+    if (until === "ended" && runtime.state.status === "ended") {
       return undefined;
     }
 
@@ -386,28 +400,47 @@ const connect = Effect.fnUntraced(function* (options: Options) {
       return undefined;
     }
 
-    return yield* Effect.fail(
-      new Error({
-        message:
-          state.status === "ended" &&
-          state.outcome.kind === "failed" &&
-          state.outcome.message
-            ? state.outcome.message
-            : "The kernel stopped before it was ready.",
-      }),
-    );
+    if (
+      state.status === "ended" &&
+      state.outcome.kind === "failed" &&
+      state.outcome.message
+    ) {
+      return yield* new Error({ message: state.outcome.message });
+    }
+
+    return yield* new Error({
+      message: "The kernel stopped before it was ready.",
+    });
   });
+
+  // Interrupt can leave the same Python process running. End outstanding
+  // work even when the host won't publish a new runtime ID.
+  let interrupted = yield* Deferred.make<void>();
+  yield* Effect.addFinalizer(() => Deferred.succeed(interrupted, undefined));
+
+  const invalidate = Effect.gen(function* () {
+    const previous = interrupted;
+    interrupted = yield* Deferred.make<void>();
+    yield* Deferred.succeed(previous, undefined);
+  });
+
   const interrupt = Effect.gen(function* () {
+    yield* invalidate;
     yield* host.client.interrupt(mutation());
   }).pipe(Effect.mapError(asError), Effect.withSpan("Kernel.interrupt"));
+
   const restart = Effect.gen(function* () {
+    yield* invalidate;
     const runtime = yield* host.client.restart(mutation());
     yield* waitForRuntime(runtime, "ready");
   }).pipe(Effect.mapError(asError), Effect.withSpan("Kernel.restart"));
+
   const stop = Effect.gen(function* () {
+    yield* invalidate;
     const runtime = yield* host.client.stop(mutation());
     yield* waitForRuntime(runtime, "ended");
   }).pipe(Effect.mapError(asError), Effect.withSpan("Kernel.stop"));
+
   const cancel = Effect.fn("Kernel.cancel")(function* (
     runId: typeof Schemas.RunId.Type,
   ) {
@@ -417,9 +450,10 @@ const connect = Effect.fnUntraced(function* (options: Options) {
     });
     return { ...run, notebook_id: notebookId };
   }, Effect.mapError(asError));
-  const run = Effect.fn("Kernel.run")(function* (
+
+  const sync = Effect.fnUntraced(function* (
     cells: readonly LocalCell[],
-    targets: readonly CellId[],
+    version: number,
   ) {
     // Reserve creates before writing. A late event or a lost receipt still belongs
     // to this declaration, and a later run can remove a cell the editor deleted.
@@ -427,68 +461,128 @@ const connect = Effect.fnUntraced(function* (options: Options) {
       declared.add(cell.id);
     }
 
-    const submit = Effect.fnUntraced(function* (version: number) {
-      let confirmed = yield* waitForRevision(version);
-      for (let writes = 0; ; writes++) {
-        const previous = confirmed.document.order.map((id) => {
-          const cell = HashMap.getUnsafe(confirmed.cells, id);
-          return { ...cell, code: cell.code ?? "" };
+    let confirmed = yield* waitForRevision(version);
+    for (let writes = 0; ; writes++) {
+      const previous = confirmed.document.order.map((id) => {
+        const cell = HashMap.getUnsafe(confirmed.cells, id);
+        return { ...cell, code: cell.code ?? "" };
+      });
+      const changes = planCellEdit(
+        previous,
+        cells,
+        confirmed.document.order_etag,
+        declared,
+      );
+      if (!changes.length) {
+        break;
+      }
+      if (writes === 2) {
+        return yield* new Error({
+          message: "The notebook changed again while preparing the run.",
         });
-        const changes = planCellEdit(
-          previous,
-          cells,
-          confirmed.document.order_etag,
-          declared,
-        );
-        if (!changes.length) {
-          break;
-        }
-        if (writes === 2) {
-          return yield* Effect.fail(
-            new Error({
-              message: "The notebook changed again while preparing the run.",
-            }),
-          );
-        }
-
-        const receipt = yield* host.client.edit({
-          ...mutation(),
-          payload: { changes },
-        });
-        confirmed = yield* waitForRevision(receipt.document.version);
       }
 
-      declared.clear();
-      for (const cell of cells) {
-        declared.add(cell.id);
-      }
+      const receipt = yield* host.client.edit({
+        ...mutation(),
+        payload: { changes },
+      });
+      confirmed = yield* waitForRevision(receipt.document.version);
+    }
 
-      const runtime = yield* host.client.start({
-        ...mutation(),
-        payload: {},
-      });
-      yield* waitForRuntime(runtime.body, "ready");
-      // Every target is one of `cells`, which the host now holds.
-      const requested = targets.map((id) => ({
-        id,
-        etag: HashMap.getUnsafe(confirmed.cells, id).etag,
-      }));
-      const run = yield* host.client.run({
-        ...mutation(),
-        payload: { cells: requested },
-      });
-      return { ...run, notebook_id: notebookId };
-    });
-    return yield* submit(0).pipe(
-      Effect.catchTag("PreconditionFailedProblem", (error) =>
-        submit(error.document.version),
-      ),
-      Effect.mapError(asError),
-    );
+    declared.clear();
+    for (const cell of cells) {
+      declared.add(cell.id);
+    }
+
+    return confirmed;
   });
+
+  const start = Effect.gen(function* () {
+    const response = yield* host.client.start({ ...mutation(), payload: {} });
+    const runtime = response.body;
+    yield* waitForRuntime(runtime, "ready");
+
+    const cancellation = interrupted;
+    const isCurrentRuntime = (model: KernelDocument) =>
+      Option.exists(
+        model.runtime,
+        (current) =>
+          current.id === runtime.id && current.state.status === "ready",
+      );
+
+    const ended = SubscriptionRef.changes(frames).pipe(
+      Stream.filter((model) => model.live && !isCurrentRuntime(model)),
+      Stream.runHead,
+      Effect.raceFirst(hostExit),
+      Effect.raceFirst(Deferred.await(cancellation)),
+      Effect.asVoid,
+    );
+
+    const submit = Effect.fn("Kernel.submit")(function* (
+      cells: readonly LocalCell[],
+      request: RunRequest,
+      isCurrent?: () => boolean,
+    ) {
+      if (
+        Deferred.isDoneUnsafe(cancellation) ||
+        (kernelDocument.live && !isCurrentRuntime(kernelDocument))
+      ) {
+        return yield* new Error({
+          message: "The kernel is no longer current.",
+        });
+      }
+
+      const syncAndSubmit = Effect.fnUntraced(function* (version: number) {
+        const confirmed = yield* sync(cells, version);
+        if (
+          Deferred.isDoneUnsafe(cancellation) ||
+          !kernelDocument.live ||
+          !isCurrentRuntime(kernelDocument) ||
+          (isCurrent && !isCurrent())
+        ) {
+          return yield* new Error({
+            message:
+              "The notebook or kernel changed before submission. Try again.",
+          });
+        }
+
+        let run: Run;
+        if ("code" in request) {
+          run = yield* host.client.execute({ ...mutation(), payload: request });
+        } else {
+          const targets = request.targets.map((id) => ({
+            id,
+            etag: HashMap.getUnsafe(confirmed.cells, id).etag,
+          }));
+          run = yield* host.client.run({
+            ...mutation(),
+            payload: { cells: targets },
+          });
+        }
+
+        if (run.runtime_id !== runtime.id) {
+          return yield* new Error({
+            message: "The kernel restarted during submission.",
+          });
+        }
+
+        return { ...run, notebook_id: notebookId };
+      });
+
+      return yield* syncAndSubmit(0).pipe(
+        Effect.catchTag("PreconditionFailedProblem", (error) =>
+          syncAndSubmit(error.document.version),
+        ),
+        Effect.mapError(asError),
+      );
+    });
+
+    return { ended, submit } satisfies Runtime;
+  }).pipe(Effect.mapError(asError), Effect.withSpan("Kernel.start"));
+
   return {
     widgetClient: host.widgets.client,
-    run,
+    start,
     cancel,
     interrupt,
     restart,
