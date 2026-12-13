@@ -17,6 +17,7 @@ LABEL = "extension commands"
 SURFACE_NAMES = {
     "file/newFile": "fileNew",
     "notebook/toolbar": "notebookToolbar",
+    "notebook/cell/execute": "notebookCellExecute",
     "notebook/cell/title": "notebookCellTitle",
     "editor/title": "editorTitle",
     "view/title": "viewTitle",

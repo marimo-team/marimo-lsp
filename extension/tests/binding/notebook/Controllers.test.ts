@@ -30,6 +30,7 @@ it.effect(
     const interrupted = yield* Deferred.make<void>();
     let known = [environment];
     const python = PythonExtension.Service.of({
+      debuggerPackagePath: Effect.succeed(undefined),
       knownEnvironments: Effect.sync(() => known),
       subscribeEnvironmentChanges: Effect.succeed(Stream.fromQueue(changes)),
       resolveEnvironment: () =>
