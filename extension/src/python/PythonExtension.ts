@@ -4,12 +4,24 @@
  * @module
  */
 import * as py from "@vscode/python-extension";
-import { Context, Effect, Layer, Option, Scope, Stream } from "effect";
+import { Context, Data, Effect, Layer, Option, Scope, Stream } from "effect";
 
 import * as Scoped from "../platform/VsCode/Scoped.ts";
 
+/** Reports a failed debugger lookup in the Python extension. */
+export class DebuggerError extends Data.TaggedError(
+  "PythonExtension.DebuggerError",
+)<{
+  readonly message: string;
+}> {}
+
 /** Discovers and resolves Python environments for notebook controllers. */
 export interface Interface {
+  /** Returns the Python Debugger package directory when the extension is available. */
+  readonly debuggerPackagePath: Effect.Effect<
+    string | undefined,
+    DebuggerError
+  >;
   /** Reads the environments discovered so far in the current workspace. */
   readonly knownEnvironments: Effect.Effect<ReadonlyArray<py.Environment>>;
   /**
@@ -40,6 +52,14 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const api = yield* Effect.promise(() => py.PythonExtension.api());
 
+    const debuggerPackagePath = Effect.tryPromise({
+      try: () => api.debug.getDebuggerPackagePath(),
+      catch: (cause) =>
+        new DebuggerError({
+          message: `Could not locate the Python Debugger package. ${String(cause)}`,
+        }),
+    });
+
     const knownEnvironments = Effect.sync(() => api.environments.known);
 
     const subscribeEnvironmentChanges = Scoped.subscribeEvent(
@@ -57,6 +77,7 @@ export const layer = Layer.effect(
     );
 
     return Service.of({
+      debuggerPackagePath,
       knownEnvironments,
       subscribeEnvironmentChanges,
       resolveEnvironment,

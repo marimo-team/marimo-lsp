@@ -112,6 +112,17 @@
         "path": "./syntaxes/python.tmLanguage.json"
       }
     ],
+    "debuggers": [
+      {
+        "type": "marimo",
+        "label": "Marimo Debugger"
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "mo-python"
+      }
+    ],
     "notebooks": [
       {
         "type": "marimo-notebook",
@@ -137,6 +148,13 @@
     ],
     "commands": [
       {
+        "command": "marimo.debugCell",
+        "title": "Debug cell",
+        "category": "marimo",
+        "icon": "$(debug-alt-small)",
+        "enablement": "notebookType == 'marimo-notebook'"
+      },
+      {
         "command": "marimo.openAsMarimoNotebook",
         "title": "Open as marimo notebook",
         "category": "marimo",
@@ -144,6 +162,13 @@
       }
     ],
     "menus": {
+      "notebook/cell/execute": [
+        {
+          "command": "marimo.debugCell",
+          "when": "notebookType == 'marimo-notebook' && notebookCellType == code",
+          "group": "marimoCellExecute@0"
+        }
+      ],
       "editor/title": [
         {
           "command": "marimo.openAsMarimoNotebook",

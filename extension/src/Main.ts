@@ -7,12 +7,14 @@ import { NodeServices } from "@effect/platform-node";
 import { Effect, Layer, References, Result, Stream } from "effect";
 import { FetchHttpClient } from "effect/http";
 
+import * as DebugCell from "./binding/debug/DebugCell.ts";
 import * as Controllers from "./binding/notebook/Controllers.ts";
 import * as OpenNotebooks from "./binding/notebook/OpenNotebooks.ts";
 import * as Renderer from "./binding/notebook/Renderer.ts";
 import * as Serializer from "./binding/notebook/Serializer.ts";
 import openAsMarimoNotebook from "./commands/openAsMarimoNotebook.ts";
 import * as Kernel from "./host/notebook/Kernel.ts";
+import * as Debug from "./platform/Debug.ts";
 import * as Logger from "./platform/Logger.ts";
 import * as OutputChannel from "./platform/OutputChannel.ts";
 import * as VsCode from "./platform/VsCode.ts";
@@ -24,7 +26,10 @@ const commands = Layer.effectDiscard(
   Effect.gen(function* () {
     const code = yield* VsCode.Service;
     const telemetry = yield* Telemetry.Service;
+
     yield* code.commands.register(openAsMarimoNotebook);
+    yield* code.commands.register(yield* DebugCell.make);
+
     const commandResults = yield* code.commands.subscribeToCommands;
     yield* Stream.fromSubscription(commandResults).pipe(
       Stream.runForEach((result) =>
@@ -41,11 +46,12 @@ const commands = Layer.effectDiscard(
 export const bindings = Layer.mergeAll(
   commands,
   Serializer.layer,
-  Controllers.layer,
   Renderer.layer,
 ).pipe(
+  Layer.provide(Controllers.layer),
   Layer.provide([MarimoLibrary.layer, OpenNotebooks.layer]),
-  Layer.provide(Kernel.layer.pipe(Layer.provide(NodeServices.layer))),
+  Layer.provide(Kernel.layer),
+  Layer.provide(NodeServices.layer),
   Layer.provide(FetchHttpClient.layer),
   Layer.provide(Logger.layer),
   Layer.provide(OutputChannel.layer),
@@ -53,7 +59,7 @@ export const bindings = Layer.mergeAll(
 
 /** Supplies the extension host integrations for one activation. */
 export const layer = bindings.pipe(
-  Layer.provide([PythonExtension.layer, Telemetry.layer]),
+  Layer.provide([Debug.layer, PythonExtension.layer, Telemetry.layer]),
   Layer.provide(VsCode.layer),
   Layer.provide(Layer.succeed(References.MinimumLogLevel, "All")),
 );
