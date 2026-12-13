@@ -10,19 +10,81 @@
 import * as NodePath from "node:path";
 
 import type * as py from "@vscode/python-extension";
-import { Effect, Exit, Layer, Option, Scope, Stream } from "effect";
+import {
+  Context,
+  Data,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Scope,
+  Stream,
+} from "effect";
+import type * as vscode from "vscode";
 
 import { LanguageId, NOTEBOOK_TYPE } from "../../constants.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 import * as PythonExtension from "../../python/PythonExtension.ts";
 import * as CellOutputs from "./CellOutputs.ts";
+import type * as Notebook from "./Notebook.ts";
 import * as OpenNotebooks from "./OpenNotebooks.ts";
 
-const registerController = Effect.fnUntraced(function* (env: py.Environment) {
+/** The notebook has no selected Python kernel or its interpreter could not be resolved. */
+export class EnvironmentError extends Data.TaggedError(
+  "Controllers.EnvironmentError",
+)<{
+  readonly message: string;
+}> {}
+
+/** The Python environment chosen for one notebook. */
+export interface Selection {
+  readonly target: Notebook.RunTarget;
+  /** Returns false after a switch, even if the user selects the same controller again. */
+  readonly isCurrent: () => boolean;
+}
+
+export interface Interface {
+  /** Resolves the selected interpreter without starting a kernel or executing a cell. */
+  readonly resolveSelection: (
+    document: vscode.NotebookDocument,
+  ) => Effect.Effect<Selection, EnvironmentError>;
+}
+
+/** Provides the current controller selection to notebook commands. */
+export class Service extends Context.Service<Service, Interface>()(
+  "@marimo/Controllers",
+) {}
+
+type Selections = WeakMap<
+  vscode.NotebookDocument,
+  {
+    readonly resolveTarget: Effect.Effect<Notebook.RunTarget, EnvironmentError>;
+  }
+>;
+
+const registerController = Effect.fnUntraced(function* (
+  env: py.Environment,
+  selections: Selections,
+) {
   const code = yield* VsCode.Service;
   const notebooks = yield* OpenNotebooks.Service;
   const python = yield* PythonExtension.Service;
   const id = `marimo-${env.path}`;
+
+  const resolveTarget = Effect.gen(function* () {
+    const executable =
+      env.executable.uri ??
+      Option.getOrUndefined(yield* python.resolveEnvironment(env))?.executable
+        .uri;
+    if (!executable) {
+      return yield* new EnvironmentError({
+        message: `No Python executable was found for ${env.path}. Select another notebook kernel.`,
+      });
+    }
+
+    return { pythonExecutable: executable.fsPath, controllerId: id };
+  });
+
   const controller = yield* code.notebooks.registerController({
     id,
     notebookType: NOTEBOOK_TYPE,
@@ -34,45 +96,49 @@ const registerController = Effect.fnUntraced(function* (env: py.Environment) {
     interrupt: notebooks.interrupt,
     execute: (cells) =>
       Effect.gen(function* () {
-        if (!cells.length) return;
-        const executable =
-          env.executable.uri ??
-          Option.getOrUndefined(yield* python.resolveEnvironment(env))
-            ?.executable.uri;
-        if (!executable) {
-          yield* code.window.showErrorMessage(
-            `No Python executable was found for ${env.path}.`,
-          );
+        if (!cells.length) {
           return;
         }
-        yield* notebooks
-          .withRuntime(
-            cells[0].notebook,
-            {
-              pythonExecutable: executable.fsPath,
-              controllerId: id,
-            },
-            (notebook) => notebook.run(cells),
-          )
-          .pipe(
-            Effect.catch((error) =>
-              code.window.showErrorMessage(error.message),
-            ),
-          );
-      }),
+
+        const target = yield* resolveTarget;
+        yield* notebooks.withRuntime(cells[0].notebook, target, (notebook) =>
+          notebook.run(cells),
+        );
+      }).pipe(
+        Effect.catch((error) => code.window.showErrorMessage(error.message)),
+      ),
   });
+
   yield* controller.whileSelected((document) =>
-    CellOutputs.renderChanges(controller, notebooks.observe(document)),
+    Effect.gen(function* () {
+      // Each selection has its own identity. A late cleanup for the previous
+      // controller must leave the new selection intact.
+      const selection = { resolveTarget };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => selections.set(document, selection)),
+        () =>
+          Effect.sync(() => {
+            if (selections.get(document) === selection) {
+              selections.delete(document);
+            }
+          }),
+      );
+
+      yield* CellOutputs.renderChanges(controller, notebooks.observe(document));
+    }),
   );
 });
 
 /** Registers controllers for known environments and tracks additions and removals until the scope closes. */
-export const layer = Layer.effectDiscard(
+export const layer = Layer.effect(
+  Service,
   Effect.gen(function* () {
     const python = yield* PythonExtension.Service;
     const scope = yield* Effect.scope;
+    const selections: Selections = new WeakMap();
     const controllerScopes = new Map<string, Scope.Closeable>();
     const changes = yield* python.subscribeEnvironmentChanges;
+
     const refreshControllers = Effect.fnUntraced(function* () {
       const environments = yield* python.knownEnvironments;
       const paths = new Set(environments.map((env) => env.path));
@@ -87,14 +153,35 @@ export const layer = Layer.effectDiscard(
           continue;
         }
         const controllerScope = yield* Scope.fork(scope);
-        yield* registerController(env).pipe(Scope.provide(controllerScope));
+        yield* registerController(env, selections).pipe(
+          Scope.provide(controllerScope),
+        );
         controllerScopes.set(env.path, controllerScope);
       }
     });
+
     yield* refreshControllers();
     yield* changes.pipe(
       Stream.runForEach(refreshControllers),
       Effect.forkScoped,
     );
+
+    const resolveSelection = Effect.fn("Controllers.resolveSelection")(
+      function* (document: vscode.NotebookDocument) {
+        const selection = selections.get(document);
+        if (!selection) {
+          return yield* new EnvironmentError({
+            message: "Select a Python kernel for this notebook first.",
+          });
+        }
+
+        return {
+          target: yield* selection.resolveTarget,
+          isCurrent: () => selections.get(document) === selection,
+        };
+      },
+    );
+
+    return Service.of({ resolveSelection });
   }),
 );

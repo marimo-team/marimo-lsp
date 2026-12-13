@@ -1,6 +1,14 @@
 import { expect } from "@effect/vitest";
 import type * as py from "@vscode/python-extension";
-import { Deferred, Effect, Layer, Queue, Stream } from "effect";
+import {
+  Context,
+  Deferred,
+  Effect,
+  Layer,
+  Option,
+  Queue,
+  Stream,
+} from "effect";
 
 import * as Controllers from "../../../src/binding/notebook/Controllers.ts";
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
@@ -59,5 +67,50 @@ it.effect(
     yield* Deferred.await(interrupted);
     yield* Effect.promise(() => Promise.resolve(done));
     expect((yield* fake.snapshot).errorMessages).toEqual([]);
+  }),
+);
+
+it.effect(
+  "resolves the selected interpreter before a run and invalidates the old selection",
+  Effect.fn(function* () {
+    const fake = yield* Fake.Service;
+    const env: py.Environment = {
+      id: "env",
+      path: "/env",
+      executable: {
+        uri: Fake.Uri.file("/env/bin/python"),
+        bitness: undefined,
+        sysPrefix: undefined,
+      },
+      environment: undefined,
+      version: undefined,
+      tools: [],
+    };
+    const services = yield* Layer.build(Controllers.layer).pipe(
+      Effect.provideService(PythonExtension.Service, {
+        knownEnvironments: Effect.succeed([env]),
+        subscribeEnvironmentChanges: Effect.succeed(Stream.never),
+        resolveEnvironment: () => Effect.succeed(Option.none()),
+      }),
+    );
+    const controllers = Context.get(services, Controllers.Service);
+    const [controller] = yield* fake.controllers;
+    const { notebook } = Fake.makeNotebookEditor("/test/notebook.py");
+    expect(
+      (yield* Effect.flip(controllers.resolveSelection(notebook))).message,
+    ).toContain("Select a Python kernel");
+    controller.select(notebook, true);
+    const selection = yield* controllers
+      .resolveSelection(notebook)
+      .pipe(Effect.eventually);
+    expect(selection.target).toEqual({
+      pythonExecutable: env.executable.uri?.fsPath,
+      controllerId: controller.id,
+    });
+    controller.select(notebook, false);
+    yield* Effect.flip(controllers.resolveSelection(notebook)).pipe(
+      Effect.eventually,
+    );
+    expect(selection.isCurrent()).toBe(false);
   }),
 );
