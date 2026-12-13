@@ -12,6 +12,7 @@ const {
 } = require("node:timers/promises");
 const vscode = require("vscode");
 const { PythonExtension } = require("@vscode/python-extension");
+const { CommandIds } = require("../../src/commands/CommandIds.gen.ts");
 const { createTestContext } = require("./helpers.cjs");
 
 /**
@@ -91,6 +92,7 @@ async function selectKernel(notebook, environmentChoice = "repository") {
     },
   );
   assert.ok(selected, `selected the controller for ${env.path}`);
+  return editor;
 }
 
 /**
@@ -155,7 +157,162 @@ async function coverSplit(doc) {
   return column;
 }
 
+/**
+ * Invokes the palette command for the selected cell and waits for a breakpoint.
+ * @param {vscode.NotebookEditor} editor
+ * @param {number} index
+ */
+async function debugCell(editor, index) {
+  editor.selection = new vscode.NotebookRange(index, index + 1);
+  await waitUntil(() => editor.selection.start === index);
+  await vscode.commands.executeCommand(CommandIds.debugCell);
+  await waitUntil(
+    () => vscode.debug.activeStackItem instanceof vscode.DebugStackFrame,
+  );
+  const frame = vscode.debug.activeStackItem;
+  assert.ok(frame instanceof vscode.DebugStackFrame);
+  assert.equal(frame.session.type, "marimo");
+  return frame;
+}
+
 suite("host notebook controller", () => {
+  test("debug cell can be the first execution and detach while paused", async function () {
+    this.timeout(90_000);
+    await using ctx = createTestContext();
+    const doc = await vscode.workspace.openNotebookDocument(
+      await ctx.writeTempFile("simple.txt"),
+    );
+    const editor = await selectKernel(doc);
+    const cell = doc.cellAt(1);
+
+    editor.selection = new vscode.NotebookRange(1, 2);
+    await waitUntil(() => editor.selection.start === 1);
+    await vscode.commands.executeCommand("notebook.cell.edit");
+    await vscode.commands.executeCommand(
+      "editor.debug.action.toggleBreakpoint",
+    );
+    const breakpoint = vscode.debug.breakpoints.find(
+      (bp) =>
+        bp instanceof vscode.SourceBreakpoint &&
+        bp.location.uri.toString() === cell.document.uri.toString(),
+    );
+    assert.ok(breakpoint, "Toggle Breakpoint should work in a marimo cell");
+
+    try {
+      const frame = await debugCell(editor, 1);
+      await vscode.debug.stopDebugging(frame.session);
+      await waitUntil(() => cell.executionSummary?.success === true);
+      assert.equal(await runCell(doc.cellAt(0)), true);
+    } finally {
+      vscode.debug.removeBreakpoints([breakpoint]);
+      const active = vscode.debug.activeDebugSession;
+      if (active?.type === "marimo") {
+        await vscode.debug.stopDebugging(active);
+      }
+    }
+  });
+
+  test("debug cell stops in another cell and leaves the kernel running", async function () {
+    this.timeout(90_000);
+    await using ctx = createTestContext();
+    const uri = await ctx.writeTempFile();
+    await fs.writeFile(
+      uri.fsPath,
+      `import marimo
+app = marimo.App()
+
+@app.cell
+def _():
+    def bump(n):
+        return n + 1
+    # Debugger setup runs in the notebook namespace.
+    str = "shadowed"
+    hasattr = None
+    return (bump, hasattr, str)
+
+@app.cell
+def _(bump):
+    print(bump(41))
+    return
+
+@app.cell
+def _(bump):
+    print(bump(42))
+    return
+`,
+    );
+    const doc = await vscode.workspace.openNotebookDocument(uri);
+    const editor = await selectKernel(doc);
+    const [definition, caller, after] = doc.getCells();
+    assert.equal(await runCell(definition), true, outputText(definition));
+    const callBreakpoint = new vscode.SourceBreakpoint(
+      new vscode.Location(caller.document.uri, new vscode.Position(0, 0)),
+    );
+    const breakpoint = new vscode.SourceBreakpoint(
+      new vscode.Location(definition.document.uri, new vscode.Position(1, 0)),
+    );
+    vscode.debug.addBreakpoints([breakpoint]);
+    try {
+      const frame = await debugCell(editor, 1);
+      const { session, threadId, frameId } = frame;
+      const { stackFrames } = await session.customRequest("stackTrace", {
+        threadId,
+      });
+      assert.equal(
+        stackFrames[0].source.path,
+        definition.document.uri.toString(),
+      );
+      assert.equal(stackFrames[0].line, 2);
+      await waitUntil(
+        () =>
+          vscode.window.activeNotebookEditor?.notebook === doc &&
+          editor.selection.start === 0,
+      );
+
+      const { scopes } = await session.customRequest("scopes", { frameId });
+      /** @type {{variables: Array<{name:string,value:string}>}} */
+      const { variables } = await session.customRequest("variables", {
+        variablesReference: scopes[0].variablesReference,
+      });
+      assert.ok(
+        variables.some(
+          (variable) => variable.name === "n" && variable.value === "41",
+        ),
+      );
+
+      const { result } = await session.customRequest("evaluate", {
+        frameId,
+        expression: "n",
+        context: "watch",
+      });
+      assert.equal(result, "41");
+
+      await session.customRequest("continue", { threadId });
+      await waitUntil(() => caller.executionSummary?.success === true);
+      assert.equal(outputText(caller).trim(), "42");
+
+      await vscode.debug.stopDebugging(session);
+      await waitUntil(() => vscode.debug.activeDebugSession?.id !== session.id);
+      assert.equal(await runCell(after), true, outputText(after));
+      assert.equal(outputText(after).trim(), "43");
+
+      // Reattach to the same runtime and step from the call site into bump.
+      vscode.debug.removeBreakpoints([breakpoint]);
+      vscode.debug.addBreakpoints([callBreakpoint]);
+      const call = await debugCell(editor, 1);
+      assert.notEqual(call.session.id, session.id);
+      await call.session.customRequest("stepIn", { threadId: call.threadId });
+      await waitUntil(() => editor.selection.start === 0);
+      await call.session.customRequest("continue", { threadId: call.threadId });
+    } finally {
+      vscode.debug.removeBreakpoints([breakpoint, callBreakpoint]);
+      const active = vscode.debug.activeDebugSession;
+      if (active?.type === "marimo") {
+        await vscode.debug.stopDebugging(active);
+      }
+    }
+  });
+
   test("renders an inline anywidget after reruns and in a new split", async function () {
     this.timeout(90_000);
     const browser = await connectToVSCode();
@@ -423,9 +580,7 @@ if __name__ == "__main__":
       "import marimo\napp = marimo.App()\n" + pidCell + pidCell,
     );
     const doc = await vscode.workspace.openNotebookDocument(uri);
-    await selectKernel(doc);
-    const first = vscode.window.activeNotebookEditor;
-    assert.ok(first);
+    const first = await selectKernel(doc);
     const second = await vscode.window.showNotebookDocument(doc, {
       viewColumn: vscode.ViewColumn.Beside,
     });

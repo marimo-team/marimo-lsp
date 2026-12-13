@@ -3,7 +3,7 @@
  *
  * @module
  */
-import * as Net from "node:net";
+import * as NodeNet from "node:net";
 
 import { Data, Deferred, Effect, Schema } from "effect";
 
@@ -97,7 +97,7 @@ export const make = Effect.fn("Dap.make")(function* (
   const ready = yield* Deferred.make<void, Error>();
   const closed = yield* Deferred.make<void>();
   const socket = yield* Effect.acquireRelease(
-    Effect.sync(() => new Net.Socket()),
+    Effect.sync(() => new NodeNet.Socket()),
     (socket) => Effect.sync(() => socket.destroy()),
   );
 
