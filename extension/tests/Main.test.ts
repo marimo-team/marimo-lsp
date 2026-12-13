@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import { Effect, Layer, Logger, Option, Stream } from "effect";
 
 import * as Main from "../src/Main.ts";
+import * as Debug from "../src/platform/Debug.ts";
 import * as PythonExtension from "../src/python/PythonExtension.ts";
 import * as Telemetry from "../src/telemetry/Telemetry.ts";
 import * as ExtensionContext from "./fake/ExtensionContext.ts";
@@ -18,6 +19,7 @@ it.effect("routes command registration logs through the extension logger", () =>
       },
     );
     const python = Layer.succeed(PythonExtension.Service, {
+      debuggerPackagePath: Effect.succeed(undefined),
       knownEnvironments: Effect.succeed([]),
       subscribeEnvironmentChanges: Effect.succeed(Stream.never),
       resolveEnvironment: () => Effect.succeed(Option.none()),
@@ -30,6 +32,9 @@ it.effect("routes command registration logs through the extension logger", () =>
         })),
         Layer.provide([
           code,
+          Layer.succeed(Debug.Service, {
+            attach: () => Effect.die("Unexpected debugger attachment"),
+          }),
           python,
           FakeTelemetry.layer,
           ExtensionContext.layer,
