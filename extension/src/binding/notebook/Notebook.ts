@@ -837,7 +837,10 @@ export const make = Effect.fnUntraced(function* (
   ) {
     const kernel = yield* connect(target);
     const declaration = yield* state.prepareRun(cells);
-    return yield* kernel.run(declaration.cells, declaration.targets);
+    const runtime = yield* kernel.start;
+    return yield* runtime.submit(declaration.cells, {
+      targets: declaration.targets,
+    });
   }, whileOpen);
 
   const withKernel = Effect.fnUntraced(function* (

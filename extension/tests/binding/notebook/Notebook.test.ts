@@ -89,7 +89,10 @@ const startNotebook = Effect.fnUntraced(function* (
           sendModelValue: () => Effect.void,
           invokeFunction: () => Effect.void,
         },
-        run: () => run,
+        start: Effect.succeed({
+          submit: () => run,
+          ended: Effect.never,
+        }),
         cancel: () => run,
         interrupt: Effect.void,
         restart: Effect.void,
