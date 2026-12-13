@@ -106,7 +106,9 @@ const startNotebook = Effect.fnUntraced(function* (
   const notebook = yield* Notebook.make(doc).pipe(
     Effect.provideService(Kernel.Service, kernels),
   );
-  yield* notebook.run(doc.getCells(), { pythonExecutable: "python" });
+  yield* notebook.withRuntime({ pythonExecutable: "python" }, (running) =>
+    running.run(doc.getCells()),
+  );
 
   return {
     changes: notebook.changes,
@@ -337,7 +339,7 @@ it.effect(
 
       const after = yield* receive(Kernel.Event.Execution({ execution }));
       expect(HashMap.getUnsafe(after.results, id)).toMatchObject([
-        { execution: Option.some(execution), output: Option.some(output) },
+        { execution, output },
       ]);
 
       const rerun = S.Execution.make({
@@ -349,15 +351,15 @@ it.effect(
         Kernel.Event.Execution({ execution: rerun }),
       );
       expect(HashMap.getUnsafe(queued.results, id)).toMatchObject([
-        { execution: Option.some(execution), output: Option.some(output) },
-        { execution: Option.some(rerun) },
+        { execution, output },
+        { execution: rerun },
       ]);
 
       const removed = yield* receive(
         Kernel.Event.ExecutionRemoved({ id: execution.id }),
       );
       expect(HashMap.getUnsafe(removed.results, id)).toMatchObject([
-        { execution: Option.some(rerun) },
+        { execution: rerun },
       ]);
     }).pipe(Effect.provide(Fake.layer)),
 );

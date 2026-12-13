@@ -43,7 +43,11 @@ it.effect(
     );
 
     const [controller] = yield* fake.controllers;
-    const { notebook } = Fake.makeNotebookEditor("/test/notebook.py");
+    const { notebook } = Fake.makeNotebookEditor("/test/notebook.py", {
+      data: new Fake.NotebookData([
+        new Fake.NotebookCellData(2, "1", "mo-python"),
+      ]),
+    });
     const done = controller.executeHandler(
       notebook.getCells(),
       notebook,
