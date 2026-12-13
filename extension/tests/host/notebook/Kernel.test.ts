@@ -64,7 +64,7 @@ it.live(
 );
 
 it.live(
-  "waits for the initial snapshot and a confirmed edit before running cells",
+  "waits for a confirmed edit and rechecks the selection before submitting cells",
   // Release the kernel before the host fixture removes its Python log directory.
   Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -144,15 +144,23 @@ it.live(
     const kernel = yield* Fiber.join(opening);
 
     const id = Schemas.CellId.make("A");
-    const running = yield* kernel
-      .run([{ id, code: "1" }], [id])
-      .pipe(Effect.forkScoped);
+    const runtime = yield* kernel.start;
+    const cells = [{ id, code: "1" }];
+    const request = { targets: [id] };
+    let selected = true;
+    const pending = yield* runtime
+      .submit(cells, request, () => selected)
+      .pipe(Effect.flip, Effect.forkScoped);
 
     yield* Deferred.await(sawDocument);
     expect(submitted).toBe(false);
 
+    selected = false;
     yield* Deferred.succeed(releaseDocument, undefined);
-    const run = yield* Fiber.join(running);
+    expect((yield* Fiber.join(pending)).message).toContain("changed");
+    expect(submitted).toBe(false);
+
+    const run = yield* runtime.submit(cells, request);
     expect(run.notebook_id).toBe(notebookId);
 
     const events = yield* kernel.events.pipe(
@@ -179,6 +187,11 @@ it.live(
       }),
     );
     expect(submitted).toBe(true);
+
+    yield* kernel.restart;
+    yield* runtime.ended;
+    const expired = yield* Effect.flip(runtime.submit(cells, request));
+    expect(expired.message).toContain("no longer current");
   }, Effect.scoped),
   30_000,
 );
@@ -223,17 +236,22 @@ it.live(
       Stream.filter(Kernel.Event.$is("Widget")),
       Stream.map((e) => e.widget),
       Stream.runForEach((msg) => {
-        if (msg._tag === "FunctionResult") return Deferred.succeed(result, msg);
-        if (msg._tag === "ModelOpened" && msg.modelId === "test-model")
+        if (msg._tag === "FunctionResult") {
+          return Deferred.succeed(result, msg);
+        }
+        if (msg._tag === "ModelOpened" && msg.modelId === "test-model") {
           return Deferred.succeed(opened, undefined);
-        if (msg._tag === "ModelMessage" && msg.modelId === "test-model")
+        }
+        if (msg._tag === "ModelMessage" && msg.modelId === "test-model") {
           return Deferred.succeed(echoed, msg);
+        }
         return Effect.void;
       }),
       Effect.forkScoped,
     );
 
-    yield* kernel.run([{ id, code }], [id]);
+    const runtime = yield* kernel.start;
+    yield* runtime.submit([{ id, code }], { targets: [id] });
     yield* Deferred.await(opened);
 
     yield* kernel.widgetClient.sendModelValue({

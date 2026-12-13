@@ -14,6 +14,7 @@ import type * as vscode from "vscode";
 import type * as Notebooks from "../../platform/Notebooks.ts";
 import * as RendererProtocol from "../../renderer/Protocol.ts";
 import * as Notebook from "./Notebook.ts";
+import type { ExecutionResult } from "./Run.ts";
 
 type Media = typeof Schemas.Media.Type;
 type CellId = typeof Schemas.CellId.Type;
@@ -28,8 +29,8 @@ function rendererItem(
 }
 
 interface CellDisplay {
-  lastResults?: readonly Notebook.CellResult[];
-  displayedResult?: Notebook.CellResult;
+  lastResults?: readonly ExecutionResult[];
+  displayedResult?: ExecutionResult;
   readonly execution: Notebooks.CellExecution;
 }
 
@@ -64,10 +65,10 @@ function mediaItem(
 /** Orders console entries, the result, diagnostics, and links to related cells for display. */
 function renderOutputs(
   output: Notebooks.CellOutput,
-  result: Notebook.CellResult,
+  result: ExecutionResult,
   cache: WeakMap<object, vscode.NotebookCellOutput>,
 ) {
-  const cellId = result.execution.value.cell_id;
+  const cellId = result.execution.cell_id;
   const entries = Array.from(HashMap.values(result.consoles)).sort(
     (a, b) => a.seq - b.seq,
   );
@@ -88,7 +89,7 @@ function renderOutputs(
     outputs.push(rendered);
   }
 
-  const media = Option.getOrUndefined(result.output)?.media;
+  const media = result.output?.media;
   if (media) {
     let rendered = cache.get(media);
     if (!rendered) {
@@ -98,7 +99,7 @@ function renderOutputs(
     outputs.push(rendered);
   }
 
-  const state = result.execution.value.state;
+  const state = result.execution.state;
   if (state.status !== "completed") {
     return outputs;
   }
@@ -177,17 +178,17 @@ function executionState(
 const updateCell = Effect.fnUntraced(function* (
   controller: Notebooks.Controller,
   display: CellDisplay,
-  results: readonly Notebook.CellResult[],
+  results: readonly ExecutionResult[],
   cache: WeakMap<object, vscode.NotebookCellOutput>,
 ) {
-  let pending: Notebook.CellResult | undefined;
-  let completed: Notebook.CellResult | undefined;
+  let pending: ExecutionResult | undefined;
+  let completed: ExecutionResult | undefined;
   for (const result of results) {
     if (result.controllerId !== controller.id) {
       continue;
     }
 
-    const { state, created_at } = result.execution.value;
+    const { state, created_at } = result.execution;
     if (state.status !== "completed") {
       pending = result;
       continue;
@@ -196,7 +197,7 @@ const updateCell = Effect.fnUntraced(function* (
       continue;
     }
 
-    const latestCreatedAt = completed?.execution.value.created_at ?? "";
+    const latestCreatedAt = completed?.execution.created_at ?? "";
     if ((created_at ?? "") >= latestCreatedAt) {
       completed = result;
     }
@@ -208,15 +209,14 @@ const updateCell = Effect.fnUntraced(function* (
     return;
   }
 
-  const { id, state } = active.execution.value;
+  const { id, state } = active.execution;
   const visible = state.status === "queued" ? completed : active;
   let outputs: readonly vscode.NotebookCellOutput[] | undefined;
   if (visible && display.displayedResult !== visible) {
     const next = renderOutputs(controller.outputs, visible, cache);
-    const cleared = Option.getOrUndefined(visible.output)?.media === null;
+    const cleared = visible.output?.media === null;
     const sameRun =
-      display.displayedResult?.execution.value.id ===
-      visible.execution.value.id;
+      display.displayedResult?.execution.id === visible.execution.id;
 
     // Keep the previous run visible while the new run waits for its first output.
     if (next.length > 0 || cleared || sameRun || state.status === "completed") {
