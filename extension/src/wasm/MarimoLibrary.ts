@@ -1,4 +1,9 @@
-/** Calls stateless functions in the bundled marimo library without starting a notebook session. */
+/**
+ * Calls bundled marimo without starting a notebook kernel.
+ *
+ * @module
+ */
+import { Schemas as Experimental } from "@marimo-team/host-protocol/experimental";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Context, Layer, Schema } from "effect";
 import { Rpc, RpcClient, type RpcClientError, RpcGroup } from "effect/rpc";
@@ -11,6 +16,18 @@ export const Notebook = Schema.Struct({
   app_config: Schemas.Document.fields.app_config,
   header: Schema.NullOr(Schema.String).annotateKey({ default: null }),
 }).annotate({ identifier: "Notebook" });
+
+/** One editor revision, keyed by the lifetime of its incremental analysis cache. */
+const AnalysisRequest = Schema.Struct({
+  key: Schema.String,
+  cells: Notebook.fields.cells,
+}).annotate({ identifier: "AnalysisRequest" });
+
+/** Findings for every cell of a single editor revision. */
+export const Analysis = Schema.Record(
+  Schemas.CellId,
+  Experimental.CellAnalysis,
+);
 
 /** A failure to read or write a notebook with bundled marimo. */
 export class CodecError extends Schema.TaggedError<
@@ -33,6 +50,15 @@ export const Rpcs = RpcGroup.make(
     payload: Notebook,
     success: Schema.String,
     error: CodecError,
+  }),
+  // Return findings for every cell, including cells with incomplete Python.
+  Rpc.make("Analyze", {
+    payload: AnalysisRequest,
+    success: Analysis,
+  }),
+  Rpc.make("ReleaseAnalysis", {
+    payload: Schema.String,
+    success: Schema.Null,
   }),
 );
 

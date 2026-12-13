@@ -13,11 +13,13 @@ import {
   ScopedCache,
   Stream,
 } from "effect";
+import type { RpcClientError } from "effect/rpc";
 import type * as vscode from "vscode";
 
 import { NOTEBOOK_TYPE } from "../../constants.ts";
 import * as Kernel from "../../host/notebook/Kernel.ts";
 import * as VsCode from "../../platform/VsCode.ts";
+import * as Analysis from "./Analysis.ts";
 import * as Notebook from "./Notebook.ts";
 
 /** Lists, observes, and runs marimo notebooks in this VS Code window. */
@@ -64,6 +66,10 @@ export interface Interface {
   readonly observe: (
     document: vscode.NotebookDocument,
   ) => Stream.Stream<Notebook.Model>;
+  /** Observes the current editor's Python dependencies and diagnostics without a kernel. */
+  readonly observeAnalysis: (
+    document: vscode.NotebookDocument,
+  ) => Stream.Stream<Analysis.Snapshot, RpcClientError.RpcClientError>;
 }
 
 /** Yield this service to observe a document or submit cells for execution. */
@@ -80,7 +86,11 @@ export const layer = Layer.effect(
       documents.filter((document) => document.notebookType === NOTEBOOK_TYPE),
     );
     const sessions = yield* ScopedCache.make({
-      lookup: Notebook.make,
+      lookup: Effect.fnUntraced(function* (document: vscode.NotebookDocument) {
+        const notebook = yield* Notebook.make(document);
+        const analysis = yield* Analysis.share(document, notebook.changes);
+        return { ...notebook, analysis };
+      }),
       capacity: Infinity,
     });
     // VS Code may reopen the same URI with a different document object.
@@ -168,6 +178,10 @@ export const layer = Layer.effect(
       stop,
       cancel,
       observe,
+      observeAnalysis: (document) =>
+        Stream.unwrap(
+          getSession(document).pipe(Effect.map((session) => session.analysis)),
+        ),
       widgets,
     });
   }),
