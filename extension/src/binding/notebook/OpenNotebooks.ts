@@ -4,15 +4,21 @@
  * @module
  */
 import type * as Schemas from "@marimo-team/host-protocol/Schemas";
-import { Context, Effect, Equal, Layer, ScopedCache, Stream } from "effect";
+import {
+  Context,
+  Effect,
+  Equal,
+  Layer,
+  type Scope,
+  ScopedCache,
+  Stream,
+} from "effect";
 import type * as vscode from "vscode";
 
 import { NOTEBOOK_TYPE } from "../../constants.ts";
 import * as Kernel from "../../host/notebook/Kernel.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 import * as Notebook from "./Notebook.ts";
-
-type Run = typeof Schemas.Run.Type;
 
 /** Lists, observes, and runs marimo notebooks in this VS Code window. */
 export interface Interface {
@@ -23,20 +29,22 @@ export interface Interface {
   /** Lists the marimo documents open in this window, including untitled notebooks. */
   readonly list: Effect.Effect<readonly vscode.NotebookDocument[]>;
   /**
-   * Submits cells from one local notebook using their current editor contents.
+   * Runs an effect in one Python runtime, starting it if needed.
    *
-   * Returns a run receipt once the kernel accepts the request. An empty cell
-   * list returns `undefined`. Save an untitled notebook to a local file first.
+   * Interrupting or replacing the runtime, or closing the document, interrupts
+   * the callback. Its scope closes when it finishes. Submitted runs continue
+   * in the notebook, so callers can return a run and read its output later.
    */
-  readonly run: (
-    cells: readonly vscode.NotebookCell[],
+  readonly withRuntime: <A, E, R>(
+    document: vscode.NotebookDocument,
     target: Notebook.RunTarget,
-  ) => Effect.Effect<Run | undefined, Kernel.Error>;
+    use: (notebook: Notebook.Runtime) => Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E | Kernel.Error, Exclude<R, Scope.Scope>>;
   /** Cancels the run identified by a receipt from this notebook's current runtime. */
   readonly cancel: (
     document: vscode.NotebookDocument,
-    run: Run,
-  ) => Effect.Effect<Run, Kernel.Error>;
+    run: typeof Schemas.Run.Type,
+  ) => Effect.Effect<typeof Schemas.Run.Type, Kernel.Error>;
   /** Interrupts work in the connected kernel, if any. Kernel errors are logged. */
   readonly interrupt: (
     document: vscode.NotebookDocument,
@@ -91,60 +99,70 @@ export const layer = Layer.effect(
         ScopedCache.invalidate(sessions, Equal.byReferenceUnsafe(document)),
     });
 
-    const run = Effect.fn("OpenNotebooks.run")(function* (
-      cells: readonly vscode.NotebookCell[],
+    const withRuntime = Effect.fn("OpenNotebooks.withRuntime")(function* <
+      A,
+      E,
+      R,
+    >(
+      document: vscode.NotebookDocument,
       target: Notebook.RunTarget,
+      use: (notebook: Notebook.Runtime) => Effect.Effect<A, E, R>,
     ) {
-      if (!cells.length) return undefined;
-      const document = cells[0].notebook;
-      if (document.uri.scheme !== "file" || document.isUntitled)
-        return yield* Effect.fail(
-          new Kernel.Error({
-            message:
-              "Save the notebook to a local Python file before running cells.",
-          }),
-        );
+      if (document.uri.scheme !== "file" || document.isUntitled) {
+        return yield* new Kernel.Error({
+          message:
+            "Save the notebook to a local Python file before running cells.",
+        });
+      }
+
       const notebook = yield* getSession(document);
-      return yield* notebook.run(cells, target);
+      return yield* notebook.withRuntime(target, use);
     });
+
     const interrupt = Effect.fn("OpenNotebooks.interrupt")(function* (
       document: vscode.NotebookDocument,
     ) {
       const notebook = yield* getSession(document);
       yield* notebook.interrupt.pipe(Effect.ignore({ log: true }));
     });
+
     const restart = Effect.fn("OpenNotebooks.restart")(function* (
       document: vscode.NotebookDocument,
     ) {
       const notebook = yield* getSession(document);
       yield* notebook.restart;
     });
+
     const stop = Effect.fn("OpenNotebooks.stop")(function* (
       document: vscode.NotebookDocument,
     ) {
       const notebook = yield* getSession(document);
       yield* notebook.stop.pipe(Effect.ignore({ log: true }));
     });
+
     const cancel = Effect.fn("OpenNotebooks.cancel")(function* (
       document: vscode.NotebookDocument,
-      run: Run,
+      run: typeof Schemas.Run.Type,
     ) {
       const notebook = yield* getSession(document);
       return yield* notebook.cancel(run);
     });
+
     const observe = (document: vscode.NotebookDocument) =>
       Stream.unwrap(
         getSession(document).pipe(Effect.map((notebook) => notebook.changes)),
       );
+
     const widgets = Effect.fn("OpenNotebooks.widgets")(function* (
       editor: vscode.NotebookEditor,
     ) {
       const notebook = yield* getSession(editor.notebook);
       return notebook.widgets(editor);
     });
+
     return Service.of({
       list,
-      run,
+      withRuntime,
       interrupt,
       restart,
       stop,
