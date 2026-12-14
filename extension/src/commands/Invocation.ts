@@ -1,7 +1,7 @@
 import { Effect, Option, Schema } from "effect";
 import type * as vscode from "vscode";
 
-import { type CommandArguments, type CommandInvocation } from "../commands.ts";
+import type { CommandArguments, CommandInvocation } from "../commands.ts";
 import { NOTEBOOK_TYPE } from "../constants.ts";
 import * as VsCode from "../platform/VsCode.ts";
 
@@ -10,7 +10,7 @@ type Concat<Left extends CommandArguments, Right extends CommandArguments> = [
   ...Right,
 ];
 
-export interface InvocationAdapter<
+interface InvocationAdapter<
   CallArgs extends CommandArguments,
   HandlerArgs extends CommandArguments,
   Requirements = never,
@@ -18,9 +18,6 @@ export interface InvocationAdapter<
   readonly surface: string;
   readonly contributed: boolean;
   readonly consumedArguments: number;
-  readonly decode: (
-    args: ReadonlyArray<unknown>,
-  ) => Effect.Effect<HandlerArgs, Schema.SchemaError, Requirements>;
 }
 
 type CallArgsOf<Adapter> =
@@ -71,10 +68,10 @@ const NotebookToolbarContextShape = Schema.Union([
   NotebookToolbarInvocationShape,
 ]);
 
-export type NotebookToolbarContext = typeof NotebookToolbarContextShape.Type;
+type NotebookToolbarContext = typeof NotebookToolbarContextShape.Type;
 
 /** The marimo document a command acts on and the editor displaying it. */
-export type NotebookTarget = {
+type NotebookTarget = {
   readonly document: vscode.NotebookDocument;
   readonly editor: vscode.NotebookEditor;
 };
@@ -135,9 +132,13 @@ const notebookFromCell = Effect.fn(function* (cell: vscode.NotebookCell) {
 const activeNotebookCell = Effect.gen(function* () {
   const code = yield* VsCode.Service;
   const editor = yield* code.window.getActiveNotebookEditor;
-  if (Option.isNone(editor)) return Option.none<vscode.NotebookCell>();
+  if (Option.isNone(editor)) {
+    return Option.none<vscode.NotebookCell>();
+  }
   const notebook = marimoNotebook(editor.value.notebook);
-  if (Option.isNone(notebook)) return Option.none<vscode.NotebookCell>();
+  if (Option.isNone(notebook)) {
+    return Option.none<vscode.NotebookCell>();
+  }
   return Option.fromNullishOr(
     notebook.value.getCells()[editor.value.selection.start],
   );
@@ -146,7 +147,7 @@ const activeNotebookCell = Effect.gen(function* () {
 const notebookCellFromTitle = Effect.fn(function* (value: unknown) {
   const cell = Schema.decodeUnknownOption(VsCode.Schema.NotebookCell)(value);
   if (Option.isSome(cell)) {
-    return Option.some(cell.value);
+    return cell;
   }
 
   // VS Code may pass this context marker instead of the cell when a notebook
@@ -298,25 +299,13 @@ const join = <
   HandlerArgs,
   FirstRequirements
 > => {
-  const adapters: ReadonlyArray<
-    Pick<
-      InvocationAdapter<CommandArguments, HandlerArgs, FirstRequirements>,
-      "contributed" | "surface"
-    >
-  > = [first, ...rest];
+  const adapters = [first, ...rest];
   return {
     contributedSurfaces: [
-      ...new Set(
-        adapters
-          .filter((adapter) => adapter.contributed)
-          .map((adapter) => adapter.surface),
-      ),
+      ...new Set(adapters.flatMap((adapter) => adapter.contributedSurfaces)),
     ],
     decode: (args) =>
-      Effect.firstSuccessOf([
-        first.decode(args),
-        ...rest.map((adapter) => adapter.decode(args)),
-      ]),
+      Effect.firstSuccessOf(adapters.map((adapter) => adapter.decode(args))),
   };
 };
 
