@@ -75,6 +75,7 @@ const debuggerLayer = Layer.unwrap(
           },
         ]),
         subscribeEnvironmentChanges: Effect.succeed(Stream.never),
+        observeActiveEnvironment: () => Stream.never,
         resolveEnvironment: () => Effect.succeed(Option.none()),
         debuggerPackagePath: Effect.succeed(NodePath.join(dir, "debugpy")),
       }),
