@@ -17,6 +17,7 @@ import openAsMarimoNotebook from "./commands/openAsMarimoNotebook.ts";
 import * as Kernel from "./host/notebook/Kernel.ts";
 import * as Notebook from "./lsp/documents/Notebook.ts";
 import * as Ruff from "./lsp/servers/Ruff.ts";
+import * as Ty from "./lsp/servers/Ty.ts";
 import * as Debug from "./platform/Debug.ts";
 import * as Logger from "./platform/Logger.ts";
 import * as OutputChannel from "./platform/OutputChannel.ts";
@@ -52,6 +53,7 @@ export const bindings = Layer.mergeAll(
   Source.layer,
   Renderer.layer,
   Ruff.layer.pipe(Layer.provide(Notebook.layer)),
+  Ty.layer.pipe(Layer.provide(Notebook.layerForTypeCheckers)),
 ).pipe(
   Layer.provide(Controllers.layer),
   Layer.provide(OpenNotebooks.layer),

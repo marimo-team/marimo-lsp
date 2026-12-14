@@ -2,7 +2,7 @@
  * Manages language features registered with VS Code.
  * @module
  */
-import { Context, Effect, Layer, type Scope } from "effect";
+import { Context, Effect, Equal, Equivalence, Layer, type Scope } from "effect";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
@@ -17,6 +17,18 @@ interface DiagnosticCollection {
   ) => Effect.Effect<void>;
 }
 
+// VS Code caches derived fields on URIs as it reads them. Compare the
+// diagnostic link by its address so those caches don't count as edits.
+const sameDiagnostics = Equivalence.Array<vscode.Diagnostic>(
+  ({ code: left, ...a }, { code: right, ...b }) =>
+    Equal.equals(a, b) &&
+    (left === right ||
+      (typeof left === "object" &&
+        typeof right === "object" &&
+        left.value === right.value &&
+        left.target.toString() === right.target.toString())),
+);
+
 type DocumentFormatter = (
   document: vscode.TextDocument,
   options: vscode.FormattingOptions,
@@ -28,12 +40,15 @@ type RangeFormatter = (
   options: vscode.FormattingOptions,
 ) => Effect.Effect<vscode.TextEdit[] | undefined, Error>;
 
+/** Replaces a range in a specific editor document, including a notebook cell. */
+export type DocumentEdit = vscode.Location & { readonly newText: string };
+
 /** Describes a code action whose edits VS Code can apply together. */
 export interface CodeAction {
   readonly title: string;
   readonly kind?: string;
   readonly isPreferred?: boolean;
-  readonly edits: readonly (vscode.Location & { readonly newText: string })[];
+  readonly edits: readonly DocumentEdit[];
 }
 
 function toCodeActionKind(kind: string) {
@@ -108,7 +123,14 @@ export const layer = Layer.effect(
 
       return {
         set: (uri: vscode.Uri, diagnostics: readonly vscode.Diagnostic[]) =>
-          Effect.sync(() => collection.set(uri, diagnostics)),
+          Effect.sync(() => {
+            // Servers can report every cell after one edit. Only send changed
+            // diagnostics across the extension host boundary.
+            const previous = collection.get(uri) ?? [];
+            if (!sameDiagnostics(previous, diagnostics)) {
+              collection.set(uri, diagnostics);
+            }
+          }),
       };
     });
 

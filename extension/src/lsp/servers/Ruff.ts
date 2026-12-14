@@ -4,21 +4,13 @@
  */
 import * as NodePath from "node:path";
 
-import {
-  Config,
-  Effect,
-  FileSystem,
-  Layer,
-  Option,
-  Schedule,
-  Stream,
-} from "effect";
+import { Effect, FileSystem, Layer, Option, Stream } from "effect";
 import { ChildProcess } from "effect/process";
-import type * as vscode from "vscode";
 
 import * as VsCode from "../../platform/VsCode.ts";
 import * as Environments from "../../python/Environments.ts";
 import * as LanguageServer from "../client/LanguageServer.ts";
+import * as Executable from "./Executable.ts";
 import * as Settings from "./Ruff/Settings.ts";
 
 /**
@@ -27,7 +19,7 @@ import * as Settings from "./Ruff/Settings.ts";
  * @see https://github.com/astral-sh/ruff-vscode/blob/main/src/common/server.ts
  */
 const observeExecutable = Effect.fnUntraced(function* (
-  extension: vscode.Uri,
+  extensionPath: string,
   settings: Effect.Success<typeof Settings.read>,
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -38,20 +30,14 @@ const observeExecutable = Effect.fnUntraced(function* (
   }
 
   const name = process.platform === "win32" ? "ruff.exe" : "ruff";
-  const bundled = NodePath.join(
-    extension.fsPath,
-    "bundled",
-    "libs",
-    "bin",
-    name,
-  );
+  const bundled = NodePath.join(extensionPath, "bundled", "libs", "bin", name);
   if (settings.importStrategy === "useBundled") {
     return Stream.succeed(bundled);
   }
 
   const python = yield* Environments.Service;
   const lookup = NodePath.join(
-    extension.fsPath,
+    extensionPath,
     "bundled",
     "tool",
     "find_ruff_binary_path.py",
@@ -87,25 +73,7 @@ const observeExecutable = Effect.fnUntraced(function* (
       }
     }
 
-    const searchPath = yield* Config.String("PATH").pipe(
-      Effect.orElseSucceed(() => ""),
-    );
-    for (const directory of searchPath.split(NodePath.delimiter)) {
-      if (!directory) {
-        continue;
-      }
-      const candidate = NodePath.join(directory, name);
-      const info = yield* fs
-        .stat(candidate)
-        .pipe(Effect.orElseSucceed(() => undefined));
-      if (
-        info?.type === "File" &&
-        (process.platform === "win32" || (info.mode & 0o111) !== 0)
-      ) {
-        return candidate;
-      }
-    }
-    return bundled;
+    return (yield* Executable.find(name, { searchPath: true })) ?? bundled;
   });
 
   const [configured, ...args] = settings.interpreter;
@@ -125,16 +93,15 @@ const observeExecutable = Effect.fnUntraced(function* (
   );
 });
 
-const run = Effect.gen(function* () {
+const run = Effect.fnUntraced(function* (extensionPath: string) {
   const code = yield* VsCode.Service;
-  const extension = yield* code.getExtensionUri("charliermarsh.ruff");
   const config = yield* code.workspace.getConfiguration("ruff");
-  if (!extension || config.get("enable") === false) {
+  if (config.get("enable") === false) {
     return;
   }
 
   const settings = yield* Settings.read;
-  const binaries = yield* observeExecutable(extension, settings);
+  const binaries = yield* observeExecutable(extensionPath, settings);
   const start = (executable: string) =>
     LanguageServer.run({
       command: ChildProcess.make(executable, ["server"], {
@@ -142,11 +109,6 @@ const run = Effect.gen(function* () {
       }),
       initializationOptions: settings.initializationOptions,
     }).pipe(
-      Effect.retry({
-        while: (error) => error instanceof LanguageServer.DisconnectedError,
-        schedule: Schedule.exponential("1 second"),
-        times: 3,
-      }),
       Effect.ignore({
         log: "Error",
         message: "Ruff language server stopped",
@@ -167,6 +129,7 @@ const run = Effect.gen(function* () {
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const code = yield* VsCode.Service;
+    const extension = yield* code.subscribeExtensionPath("charliermarsh.ruff");
     const changes = yield* code.workspace.subscribeConfigurationChanges;
     const folders = yield* code.workspace.subscribeWorkspaceFolderChanges;
 
@@ -174,7 +137,10 @@ export const layer = Layer.effectDiscard(
       Stream.filter((event) => event.affectsConfiguration("ruff")),
       Stream.merge(folders),
       Stream.prepend([undefined]),
-      Stream.switchMap(() => Stream.fromEffectDrain(run)),
+      Stream.zipLatest(extension),
+      Stream.switchMap(([, path]) =>
+        path ? Stream.fromEffectDrain(run(path)) : Stream.empty,
+      ),
       Stream.runDrain,
       Effect.forkScoped,
     );
