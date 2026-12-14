@@ -1,6 +1,6 @@
 /** Exercise the installed RPC contract against the same offline bundle VS Code loads. */
 import * as NodePath from "node:path";
-import * as NodeProcess from "node:process";
+import NodeProcess from "node:process";
 import type * as WorkerThreads from "node:worker_threads";
 
 import { NodeFileSystem } from "@effect/platform-node";

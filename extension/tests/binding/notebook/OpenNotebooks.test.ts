@@ -23,6 +23,7 @@ import {
   type RunTarget,
 } from "../../../src/binding/notebook/Notebook.ts";
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
+import * as Projection from "../../../src/binding/notebook/Projection.ts";
 import * as Run from "../../../src/binding/notebook/Run.ts";
 import { NOTEBOOK_TYPE, LanguageId } from "../../../src/constants.ts";
 import * as Fake from "../../fake/VsCode.ts";
@@ -149,6 +150,8 @@ it.live(
       diagnostics: [],
     });
     expect(initial.analysis[definition.id].defs).toEqual(["x"]);
+    expect(Projection.fromSnapshot(initial)).toEqual([definition, use]);
+
     const current = stream.pipe(
       Stream.runHead,
       Effect.flatMap(Effect.fromOption),
@@ -181,6 +184,8 @@ it.live(
       ["invalid-syntax"],
     ]);
     expect(edited.analysis[definition.id]).toBeUndefined();
+    expect(Projection.fromSnapshot(edited)).toEqual(edited.cells);
+
     yield* fake.closeNotebook(doc);
     yield* Fiber.join(reader);
   }),
