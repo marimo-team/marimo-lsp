@@ -163,8 +163,9 @@ jobs:
         run: uv sync --frozen --compile-bytecode
         working-directory: marimo-lsp
 
+      # Run the binaries directly so the pretest hooks don't rebuild the bundles.
       - name: vitest
-        run: pnpm test --coverage
+        run: pnpm exec vp test --coverage
         working-directory: marimo-lsp/extension
 
       - name: Upload TypeScript coverage
@@ -181,7 +182,7 @@ jobs:
       - name: vscode-test (Linux)
         # Electron can hang after the extension host has reported its exit code.
         timeout-minutes: 10
-        run: xvfb-run -a pnpm test:extension
+        run: xvfb-run -a pnpm exec vscode-test
         working-directory: marimo-lsp/extension
         if: runner.os == 'Linux'
       # TODO: enable for other platforms
