@@ -6,25 +6,24 @@ const events = [];
 const eventsPath = process.argv[2];
 const connection = Lsp.createProtocolConnection(process.stdin, process.stdout);
 
-connection.onRequest(Lsp.InitializeRequest.type, (params) => {
+connection.onRequest(Lsp.InitializeRequest.type, async (params) => {
   events.push({ initialize: params.capabilities });
-  return { capabilities: {} };
-});
-let settings;
-connection.onNotification(Lsp.InitializedNotification.type, () => {
-  events.push("initialized");
-  settings = connection.sendRequest(Lsp.ConfigurationRequest.type, {
+  const settings = await connection.sendRequest(Lsp.ConfigurationRequest.type, {
     items: [
       { section: "ty", scopeUri: "file:///project" },
       { section: "unknown" },
       { section: "ty" },
     ],
   });
+  events.push({ settings });
+  return { capabilities: {} };
+});
+connection.onNotification(Lsp.InitializedNotification.type, () => {
+  events.push("initialized");
 });
 
 let prompt;
 connection.onRequest(Lsp.HoverRequest.type, async (_, token) => {
-  events.push({ settings: await settings });
   // Forward cancellation to the client while the hover is pending.
   prompt = connection
     .sendRequest(
