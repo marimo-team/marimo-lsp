@@ -2,10 +2,10 @@
  * Bundles the extension for the VS Code extension host.
  * @module
  */
-import fs from "node:fs";
-import path from "node:path";
+import * as NodeFs from "node:fs";
+import * as NodePath from "node:path";
 
-import { build } from "esbuild";
+import * as esbuild from "esbuild";
 
 const extension = {
   entryPoints: ["src/extension.ts"],
@@ -17,19 +17,25 @@ const extension = {
 };
 
 if (import.meta.main) {
-  await build({ ...extension, outdir: "dist", minify: true, sourcemap: true });
+  await esbuild.build({
+    ...extension,
+    outdir: "dist",
+    minify: true,
+    sourcemap: true,
+  });
 }
 
 /** Builds a separate test extension without overwriting the distributable bundle. */
 export async function buildForCoverage() {
-  const { createInstrumenter } =
-    await import("@vitest/istanbul-lib-instrument");
-  const { transformWithOxc } = await import("vite");
-  const directory = fs.mkdtempSync(path.resolve(".vscode-test/coverage-"));
-  const manifest = JSON.parse(fs.readFileSync("package.json", "utf8"));
+  const Instrument = await import("@vitest/istanbul-lib-instrument");
+  const vite = await import("vite");
+  const directory = NodeFs.mkdtempSync(
+    NodePath.resolve(".vscode-test/coverage-"),
+  );
+  const manifest = JSON.parse(NodeFs.readFileSync("package.json", "utf8"));
   manifest.main = "./extension.js";
-  fs.writeFileSync(
-    path.join(directory, "package.json"),
+  NodeFs.writeFileSync(
+    NodePath.join(directory, "package.json"),
     JSON.stringify(manifest),
   );
   for (const name of [
@@ -39,29 +45,29 @@ export async function buildForCoverage() {
     "language-configuration.json",
     "images",
   ]) {
-    fs.symlinkSync(path.resolve(name), path.join(directory, name));
+    NodeFs.symlinkSync(NodePath.resolve(name), NodePath.join(directory, name));
   }
 
-  const instrumenter = createInstrumenter({
+  const instrumenter = Instrument.createInstrumenter({
     esModules: true,
     coverageGlobalScope: "globalThis",
     coverageGlobalScopeFunc: false,
     ignoreLines: true,
   });
-  await build({
+  await esbuild.build({
     ...extension,
-    outfile: path.join(directory, manifest.main),
+    outfile: NodePath.join(directory, manifest.main),
     plugins: [
       {
         name: "istanbul",
         setup(build) {
           build.onLoad({ filter: /\.ts$/ }, async ({ path: file }) => {
-            if (!file.startsWith(path.resolve("src") + path.sep)) {
+            if (!file.startsWith(NodePath.resolve("src") + NodePath.sep)) {
               return undefined;
             }
             // Use the same TypeScript transform as Vitest so the counter locations match.
-            const source = fs.readFileSync(file, "utf8");
-            const { code, map } = await transformWithOxc(source, file, {
+            const source = NodeFs.readFileSync(file, "utf8");
+            const { code, map } = await vite.transformWithOxc(source, file, {
               define: { "process.env.NODE_ENV": '"test"' },
             });
             return { contents: instrumenter.instrumentSync(code, file, map) };
