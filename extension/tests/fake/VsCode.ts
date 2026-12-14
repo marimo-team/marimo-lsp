@@ -557,6 +557,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     },
     NotebookData,
     NotebookCellData,
+    DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
     NotebookCellKind: {
       Markup: 1,
       Code: 2,

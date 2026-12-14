@@ -9,6 +9,7 @@ import { FetchHttpClient } from "effect/http";
 
 import * as DebugCell from "./binding/debug/DebugCell.ts";
 import * as Controllers from "./binding/notebook/Controllers.ts";
+import * as GraphDiagnostics from "./binding/notebook/GraphDiagnostics.ts";
 import * as OpenNotebooks from "./binding/notebook/OpenNotebooks.ts";
 import * as Renderer from "./binding/notebook/Renderer.ts";
 import * as Serializer from "./binding/notebook/Serializer.ts";
@@ -50,6 +51,7 @@ const commands = Layer.effectDiscard(
 /** Registers commands, notebook services, and language features for one VS Code window. */
 export const bindings = Layer.mergeAll(
   commands,
+  GraphDiagnostics.layer,
   Serializer.layer,
   Source.layer,
   Renderer.layer,
