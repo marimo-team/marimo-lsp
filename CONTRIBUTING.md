@@ -55,6 +55,15 @@ just test-py tests/test_foo.py     # specific test file
 just test-ts --watch               # vitest in watch mode
 ```
 
+The `extension` profile runs the full VS Code suite with ty. The `pyrefly`
+profile repeats the notebook type checker test with Pyrefly. Use `--label`
+to select one profile. With `--run` alone, both profiles run the specified file.
+
+```sh
+just test-vscode --label extension --run tests/vscode/ruff.test.cjs
+just test-vscode --label pyrefly
+```
+
 ## Architecture
 
 This repository contains Python under `src/marimo_lsp/` and a TypeScript VS
