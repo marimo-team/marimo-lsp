@@ -6,6 +6,7 @@ import * as Notebook from "../../../src/binding/notebook/Notebook.ts";
 import { NOTEBOOK_TYPE } from "../../../src/constants.ts";
 import * as Kernel from "../../../src/host/notebook/Kernel.ts";
 import type { WidgetEvent } from "../../../src/widgets/Messages.ts";
+import * as FakeKernel from "../../fake/Kernel.ts";
 import * as Fake from "../../fake/VsCode.ts";
 
 const makeDoc = () =>
@@ -65,23 +66,11 @@ const startNotebook = Effect.fnUntraced(function* (
   const kernelEvents = yield* Queue.unbounded<readonly Kernel.Event[]>();
   const kernels = Kernel.Service.of({
     open: () =>
-      Effect.succeed({
-        widgetClient: {
-          setUIElementValues: () => Effect.void,
-          sendModelValue: () => Effect.void,
-          invokeFunction: () => Effect.void,
-        },
-        start: Effect.succeed({
-          submit: () => Effect.die("Unexpected submission"),
-          ended: Effect.never,
+      Effect.succeed(
+        FakeKernel.connection(Stream.fromQueue(kernelEvents), {
+          codeModeChanges,
         }),
-        cancel: () => Effect.die("Unexpected cancellation"),
-        interrupt: Effect.void,
-        restart: Effect.void,
-        stop: Effect.void,
-        events: Stream.fromQueue(kernelEvents),
-        codeModeChanges,
-      }),
+      ),
   });
 
   const notebook = yield* Notebook.make(doc).pipe(

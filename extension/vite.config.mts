@@ -44,7 +44,9 @@ export default vite.defineConfig({
     setupFiles: ["./tests/lib/setup.ts"],
     coverage: {
       provider: "v8",
-      reporter: ["text", "text-summary", "html", "json-summary", "lcov"],
+      reporter: process.env.CI
+        ? ["text-summary", "json-summary", "lcovonly"]
+        : ["text", "text-summary", "html", "json-summary", "lcov"],
       reportsDirectory: "./coverage",
       reportOnFailure: true,
       include: ["src/**/*.{ts,tsx,mts}"],

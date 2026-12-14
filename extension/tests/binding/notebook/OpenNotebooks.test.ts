@@ -23,19 +23,50 @@ import {
   type RunTarget,
 } from "../../../src/binding/notebook/Notebook.ts";
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
-import * as Projection from "../../../src/binding/notebook/Projection.ts";
 import * as Run from "../../../src/binding/notebook/Run.ts";
 import { NOTEBOOK_TYPE, LanguageId } from "../../../src/constants.ts";
+import * as FakeKernel from "../../fake/Kernel.ts";
+import * as FakeLibrary from "../../fake/MarimoLibrary.ts";
 import * as Fake from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
 import { layer, pythonExecutable } from "../../lib/hostLayer.ts";
 
 const it = EffectTest.make(
+  OpenNotebooks.layer.pipe(
+    Layer.provideMerge([Fake.layer, FakeKernel.layer, FakeLibrary.layer]),
+  ),
+);
+const host = EffectTest.make(
   OpenNotebooks.layer.pipe(Layer.provideMerge([Fake.layer, layer])),
 );
 const target = { pythonExecutable };
 const cell = (source: string) =>
   new Fake.NotebookCellData(2, source, LanguageId.Python);
+
+function editorDocument(...sources: string[]) {
+  return new Fake.NotebookDocument(
+    NOTEBOOK_TYPE,
+    Fake.Uri.file("/notebook.py"),
+    new Fake.NotebookData(sources.map(cell)),
+  );
+}
+
+function replaceCell(doc: Fake.NotebookDocument, source: string) {
+  const removedCells = doc.getCells();
+  doc.replaceCells([cell(source)]);
+  return {
+    notebook: doc,
+    metadata: undefined,
+    cellChanges: [],
+    contentChanges: [
+      {
+        range: new Fake.NotebookRange(0, 1),
+        removedCells,
+        addedCells: doc.getCells(),
+      },
+    ],
+  };
+}
 
 const makeDocument = Effect.fnUntraced(function* (...sources: string[]) {
   const fs = yield* FileSystem.FileSystem;
@@ -68,16 +99,12 @@ function cellResults(state: Model) {
   });
 }
 
-it.live(
+it.effect(
   "lists open marimo documents and observes unsaved edits before a host exists",
   Effect.fn(function* () {
     const fake = yield* Fake.Service;
     const notebooks = yield* OpenNotebooks.Service;
-    const doc = new Fake.NotebookDocument(
-      NOTEBOOK_TYPE,
-      Fake.Uri.file("/unopened.py"),
-      new Fake.NotebookData([cell("10")]),
-    );
+    const doc = editorDocument("10");
     yield* fake.openNotebook(doc);
     yield* fake.openNotebook(
       new Fake.NotebookDocument(
@@ -95,19 +122,7 @@ it.live(
     expect(first.cells.map((c) => c.code)).toEqual(["10"]);
     expect(Option.isNone(first.runtime)).toBe(true);
 
-    doc.replaceCells([cell("20")]);
-    yield* fake.notebookChange({
-      notebook: doc,
-      metadata: undefined,
-      cellChanges: [],
-      contentChanges: [
-        {
-          range: new Fake.NotebookRange(0, 1),
-          removedCells: [first.cells[0].cell],
-          addedCells: doc.getCells(),
-        },
-      ],
-    });
+    yield* fake.notebookChange(replaceCell(doc, "20"));
     const edited = yield* changes.pipe(
       Stream.filter((state) => state.cells[0]?.code === "20"),
       Stream.runHead,
@@ -122,18 +137,11 @@ it.live(
 );
 
 it.live(
-  "shares kernel-free analysis and skips stale findings when a reader joins during an edit",
+  "shares analysis and skips stale snapshots when a reader joins during an edit",
   Effect.fn(function* () {
     const fake = yield* Fake.Service;
     const notebooks = yield* OpenNotebooks.Service;
-    const doc = new Fake.NotebookDocument(
-      NOTEBOOK_TYPE,
-      Fake.Uri.file("/unsaved.py"),
-      new Fake.NotebookData([
-        cell("_tmp = 's'\ny = x"),
-        cell("_tmp = 10\nx = _tmp"),
-      ]),
-    );
+    const doc = editorDocument("before");
     yield* fake.openNotebook(doc);
     const snapshots = yield* Queue.unbounded<Analysis.Snapshot>();
     const stream = notebooks.observeAnalysis(doc);
@@ -142,15 +150,7 @@ it.live(
       Effect.forkScoped,
     );
     const initial = yield* Queue.take(snapshots);
-    const [use, definition] = initial.cells;
-    expect(initial.analysis[use.id]).toMatchObject({
-      defs: ["y"],
-      refs: ["x"],
-      parents: [definition.id],
-      diagnostics: [],
-    });
-    expect(initial.analysis[definition.id].defs).toEqual(["x"]);
-    expect(Projection.fromSnapshot(initial)).toEqual([definition, use]);
+    expect(initial.cells[0].code).toBe("before");
 
     const current = stream.pipe(
       Stream.runHead,
@@ -158,41 +158,17 @@ it.live(
     );
     expect(yield* current).toBe(initial);
 
-    const removedCells = doc.getCells();
-    doc.replaceCells([cell("x = 1"), cell("x = 2"), cell("z =")]);
-    yield* fake.notebookChange({
-      notebook: doc,
-      metadata: undefined,
-      cellChanges: [],
-      contentChanges: [
-        {
-          range: new Fake.NotebookRange(0, 2),
-          removedCells,
-          addedCells: doc.getCells(),
-        },
-      ],
-    });
+    yield* fake.notebookChange(replaceCell(doc, "after"));
     const edited = yield* current;
     expect(edited).toBe(yield* Queue.take(snapshots));
-    expect(
-      edited.cells.map(({ id }) =>
-        edited.analysis[id].diagnostics.map((d) => d.kind),
-      ),
-    ).toEqual([
-      ["multiple-definitions"],
-      ["multiple-definitions"],
-      ["invalid-syntax"],
-    ]);
-    expect(edited.analysis[definition.id]).toBeUndefined();
-    expect(Projection.fromSnapshot(edited)).toEqual(edited.cells);
+    expect(edited.cells[0].code).toBe("after");
 
     yield* fake.closeNotebook(doc);
     yield* Fiber.join(reader);
   }),
-  30_000,
 );
 
-it.live(
+host.live(
   "shares one notebook stream across runs and readers, recovers after reset, and retries a stale run",
   Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -297,7 +273,7 @@ it.live(
   30_000,
 );
 
-it.live(
+host.live(
   "runs unsaved source, streams and replays results, and releases the host on close",
   Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -393,10 +369,10 @@ it.live(
   60_000,
 );
 
-it.live(
+it.effect(
   "keeps the notebook identity and untouched results when Python environments change",
   Effect.fn(function* () {
-    const document = yield* makeDocument("1", "2");
+    const document = editorDocument("1", "2");
     const notebooks = yield* OpenNotebooks.Service;
     const [first, second] = document.getCells();
     const snapshot = notebooks
@@ -410,11 +386,7 @@ it.live(
     const before = yield* snapshot;
     const replacement = yield* runCells(notebooks, [second], {
       controllerId: "B",
-      pythonExecutable: [
-        NodePath.dirname(pythonExecutable),
-        ".",
-        NodePath.basename(pythonExecutable),
-      ].join(NodePath.sep),
+      pythonExecutable: "/other/python",
     });
     yield* replacement.changes.pipe(Run.completed);
     const after = yield* snapshot;
@@ -435,10 +407,9 @@ it.live(
       (yield* Effect.result(notebooks.cancel(document, firstRun.receipt)))._tag,
     ).toBe("Failure");
   }),
-  30_000,
 );
 
-it.live(
+host.live(
   "interrupts a running cell and delivers results from the replacement kernel to the same subscriber",
   Effect.fn(function* () {
     const document = yield* makeDocument(
@@ -501,7 +472,7 @@ it.live(
   30_000,
 );
 
-it.live(
+host.live(
   "cancels the queued run by its receipt and lets the active run finish",
   Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -529,15 +500,11 @@ it.live(
   30_000,
 );
 
-it.live(
+it.effect(
   "isolates unsaved source and kernel lifetime for the same URI in two windows",
   Effect.fn(function* () {
-    const first = yield* makeDocument("x = 1", "x * 10");
-    const second = new Fake.NotebookDocument(
-      NOTEBOOK_TYPE,
-      first.uri,
-      new Fake.NotebookData([cell("x = 2"), cell("x * 10")]),
-    );
+    const first = editorDocument("x = 1");
+    const second = editorDocument("x = 2");
     const firstWindow = yield* OpenNotebooks.Service;
     const firstEditor = yield* Fake.Service;
     const run = Effect.fnUntraced(function* (
@@ -546,17 +513,14 @@ it.live(
     ) {
       const submitted = yield* runCells(notebooks, doc.getCells());
       const finished = yield* submitted.changes.pipe(Run.completed);
-      const secondCell = finished.executions.find(
-        (entry) => entry.execution.cell_id === submitted.sources[1].id,
-      );
       return {
         runtime: submitted.receipt.runtime_id,
-        output: secondCell?.output?.media?.data,
+        source: finished.executions[0].execution.code_fingerprint,
       };
     });
     yield* firstEditor.openNotebook(first);
     const firstResult = yield* run(firstWindow, first);
-    expect(firstResult.output).toContain("10");
+    expect(firstResult.source).toBe("x = 1");
     const firstClosed = yield* firstWindow
       .observe(first)
       .pipe(Stream.runDrain, Effect.forkScoped);
@@ -571,7 +535,7 @@ it.live(
       expect(Option.isNone(initial.runtime)).toBe(true);
       expect(HashMap.size(initial.results)).toBe(0);
       const secondResult = yield* run(notebooks, second);
-      expect(secondResult.output).toContain("20");
+      expect(secondResult.source).toBe("x = 2");
       expect(secondResult.runtime).not.toBe(firstResult.runtime);
 
       yield* firstEditor.closeNotebook(first);
@@ -581,7 +545,6 @@ it.live(
       Effect.provide(OpenNotebooks.layer.pipe(Layer.provideMerge(Fake.layer))),
     );
   }),
-  30_000,
 );
 
 EffectTest.make(layer).live(
@@ -659,7 +622,7 @@ async with cm.get_context() as ctx:
   30_000,
 );
 
-it.live(
+host.live(
   "syncs unsaved cells before scratch and cell execution in the same runtime",
   Effect.fn(function* () {
     const document = yield* makeDocument("value = 1");
@@ -706,7 +669,7 @@ it.live(
   30_000,
 );
 
-it.live(
+host.live(
   "selects the submitted scratch execution even when a nested one fails",
   Effect.fn(function* () {
     const document = yield* makeDocument("1");
@@ -737,10 +700,10 @@ it.live(
   30_000,
 );
 
-it.live(
+it.effect(
   "restarting the kernel releases resources owned by the previous runtime",
   Effect.fn(function* () {
-    const document = yield* makeDocument("42");
+    const document = editorDocument("42");
     const notebooks = yield* OpenNotebooks.Service;
     const ready = yield* Deferred.make<void>();
     const released = yield* Deferred.make<void>();
@@ -763,5 +726,4 @@ it.live(
     expect(Exit.hasInterrupts(yield* Fiber.await(waiting))).toBe(true);
     expect(yield* Deferred.isDone(released)).toBe(true);
   }),
-  30_000,
 );

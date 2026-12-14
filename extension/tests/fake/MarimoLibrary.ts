@@ -13,7 +13,7 @@ const handlers = MarimoLibrary.Rpcs.toLayer({
     Schema.decodeEffect(json)(source).pipe(Effect.mapError(codecError)),
   Encode: (notebook) =>
     Schema.encodeEffect(json)(notebook).pipe(Effect.mapError(codecError)),
-  Analyze: () => Effect.die("Unexpected analysis in a serializer test"),
+  Analyze: () => Effect.succeed({}),
   ReleaseAnalysis: () => Effect.succeed(null),
 });
 

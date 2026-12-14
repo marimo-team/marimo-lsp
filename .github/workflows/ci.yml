@@ -25,7 +25,6 @@ jobs:
     runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
     permissions:
       contents: read
-      id-token: write # required for Doppler OIDC
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -38,43 +37,50 @@ jobs:
         working-directory: marimo-lsp
         run: echo "ref=$(uv run --no-project python -m scripts.marimo_version show)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - &checkout-marimo
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           repository: marimo-team/marimo
           ref: ${{ steps.marimo-version.outputs.ref }}
           path: ${{ env.MARIMO_SOURCE_PATH }}
-
-      - name: 🔐 Fetch Doppler secrets
-        # Skip on PRs from forks: id-token write is downgraded to read, so OIDC fails.
-        # TURBO_TOKEN is optional and tolerates empty.
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        uses: dopplerhq/secrets-fetch-action@cd2efbf9a404504316435873eff298b82f7e0562 # v1.3.0
-        id: secrets
-        with:
-          auth-method: oidc
-          doppler-identity-id: ${{ vars.DOPPLER_IDENTITY_ID }}
-          doppler-project: marimo-lsp
-          doppler-config: dev
+          sparse-checkout: |
+            frontend
+            packages
+            patches
 
       - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
         with:
           package_json_file: marimo-lsp/extension/package.json
 
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
+      - &setup-node
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
         with:
           node-version-file: marimo-lsp/.node-version
           cache: "pnpm"
           cache-dependency-path: |
             ${{ env.MARIMO_SOURCE_PATH }}/pnpm-lock.yaml
+            ${{ env.MARIMO_SOURCE_PATH }}/pnpm-workspace.yaml
             marimo-lsp/extension/pnpm-lock.yaml
+            marimo-lsp/extension/pnpm-workspace.yaml
 
-      - name: Build marimo packages
+      # setup-node caches the store. pnpm keeps its policy checks separately.
+      - &cache-marimo-verification
+        name: Cache pnpm lockfile verification
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/pnpm-cache/lockfile-verified.jsonl
+          key: pnpm-verified-${{ runner.os }}-${{ hashFiles('marimo-lsp/.cache/marimo/pnpm-*.yaml', 'marimo-lsp/.cache/marimo/package.json') }}
+
+      # Install runs prepare for client and host-protocol. Only llm-info
+      # needs generated files that aren't already in the pinned checkout.
+      - &install-marimo
+        name: Prepare marimo dependencies
+        working-directory: ${{ env.MARIMO_SOURCE_PATH }}
         env:
-          TURBO_TOKEN: ${{ steps.secrets.outputs.TURBO_TOKEN }}
+          pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-cache
         run: |
-          cd "${{ env.MARIMO_SOURCE_PATH }}"
-          pnpm install --frozen-lockfile
-          pnpm turbo run build --filter="./packages/*"
+          pnpm --filter "@marimo-team/frontend..." --filter "@marimo-team/host-protocol" install --frozen-lockfile
+          pnpm --filter "@marimo-team/llm-info" codegen
 
       - name: Check (lint + format)
         run: |
@@ -88,15 +94,23 @@ jobs:
           uv run python -m scripts.codegen --check
 
   typescript-test:
-    name: TypeScript / Test / ${{ matrix.os }}
+    name: TypeScript / ${{ matrix.suite == 'vscode' && 'VS Code' || 'Test' }} / ${{ matrix.os }}
     permissions:
       contents: read
       id-token: write # required for Doppler OIDC
     strategy:
       fail-fast: false
       matrix:
-        # TODO: more platforms
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            suite: vitest
+            build: build:wasm
+          - os: windows-latest
+            suite: vitest
+            build: build
+          - os: ubuntu-latest
+            suite: vscode
+            build: build
     runs-on: "${{ matrix.os == 'ubuntu-latest' && (vars.CI_RUNNER_SMALL || 'ubuntu-latest') || matrix.os == 'windows-latest' && (vars.CI_RUNNER_WINDOWS || 'windows-latest') || matrix.os }}"
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -111,11 +125,7 @@ jobs:
         working-directory: marimo-lsp
         run: echo "ref=$(uv run --no-project python -m scripts.marimo_version show)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-        with:
-          repository: marimo-team/marimo
-          ref: ${{ steps.marimo-version.outputs.ref }}
-          path: ${{ env.MARIMO_SOURCE_PATH }}
+      - *checkout-marimo
 
       - name: 🔐 Fetch Doppler secrets
         # Skip on PRs from forks: id-token write is downgraded to read, so OIDC fails.
@@ -133,22 +143,9 @@ jobs:
         with:
           package_json_file: marimo-lsp/extension/package.json
 
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
-        with:
-          node-version-file: marimo-lsp/.node-version
-          cache: "pnpm"
-          cache-dependency-path: |
-            ${{ env.MARIMO_SOURCE_PATH }}/pnpm-lock.yaml
-            marimo-lsp/extension/pnpm-lock.yaml
-
-      - name: Build marimo packages
-        env:
-          TURBO_TOKEN: ${{ steps.secrets.outputs.TURBO_TOKEN }}
-        run: |
-          cd "${{ env.MARIMO_SOURCE_PATH }}"
-          pnpm install --frozen-lockfile
-          pnpm --recursive --filter "./packages/*" codegen
-          pnpm --recursive --filter "./packages/*" build
+      - *setup-node
+      - *cache-marimo-verification
+      - *install-marimo
 
       - name: Install and build the extension
         working-directory: marimo-lsp/extension
@@ -156,20 +153,21 @@ jobs:
           TURBO_TOKEN: ${{ steps.secrets.outputs.TURBO_TOKEN }}
         run: |
           pnpm install --frozen-lockfile
-          pnpm build
+          pnpm ${{ matrix.build }}
 
-      # Process-backed tests run in the project's Python. Resolve it here so a
-      # cold runner does not pay for it inside a test hook.
+      # The host disables bytecode writes. Compile once for all the test kernels.
       - name: Sync the marimo-lsp environment
-        run: uv sync --frozen
+        run: uv sync --frozen --compile-bytecode
         working-directory: marimo-lsp
 
+      # Run the binaries directly so the pretest hooks don't rebuild the bundles.
       - name: vitest
-        run: pnpm test --coverage
+        if: matrix.suite == 'vitest'
+        run: pnpm exec vp test ${{ matrix.os == 'ubuntu-latest' && '--coverage' || '' }}
         working-directory: marimo-lsp/extension
 
       - name: Upload TypeScript coverage
-        if: always() && matrix.os == 'ubuntu-latest'
+        if: always() && matrix.suite == 'vitest' && matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: typescript-coverage
@@ -180,16 +178,11 @@ jobs:
           retention-days: 14
 
       - name: vscode-test (Linux)
+        if: matrix.suite == 'vscode'
         # Electron can hang after the extension host has reported its exit code.
         timeout-minutes: 10
-        run: xvfb-run -a pnpm test:extension
+        run: xvfb-run -a pnpm exec vscode-test
         working-directory: marimo-lsp/extension
-        if: runner.os == 'Linux'
-      # TODO: enable for other platforms
-      # - name: vscode-test (Non-Linux)
-      #  run: pnpm test:extension
-      #  working-directory: marimo-lsp/extension
-      #  if: runner.os != 'Linux'
 
   marimo-tools:
     name: Marimo Tools / Test
@@ -241,7 +234,9 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
       - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
-      - run: uv run pytest --cov --cov-report=term --cov-report=xml:coverage.xml --cov-report=json:coverage.json
+      - run: >-
+          uv run pytest
+          ${{ matrix.os == 'ubuntu-latest' && '--cov --cov-report=term --cov-report=xml:coverage.xml --cov-report=json:coverage.json' || '' }}
 
       - name: Upload Python coverage
         if: always() && matrix.os == 'ubuntu-latest'
