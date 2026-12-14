@@ -3,19 +3,11 @@
  *
  * @module
  */
-import {
-  Context,
-  Data,
-  Effect,
-  FiberSet,
-  Layer,
-  Queue,
-  Scope,
-  Stream,
-} from "effect";
+import { Context, Data, Effect, Layer, Queue, Scope, Stream } from "effect";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
+import * as Request from "./VsCode/Request.ts";
 import * as Scoped from "./VsCode/Scoped.ts";
 
 export class FileSystemError extends Data.TaggedError(
@@ -125,33 +117,20 @@ export interface NotebookSerializer {
   ) => Effect.Effect<Uint8Array, Error>;
 }
 
-/** Cancels each request with VS Code and all outstanding requests on disposal. */
+/** Adapts an Effect notebook serializer to VS Code's cancellable callbacks. */
 export const makeNotebookSerializer = Effect.fnUntraced(function* (
-  impl: NotebookSerializer,
+  serializer: NotebookSerializer,
 ) {
-  const run = yield* FiberSet.makeRuntimePromise();
-  const invoke = async <A>(
-    token: vscode.CancellationToken,
-    task: () => Effect.Effect<A, Error>,
-  ) => {
-    if (token.isCancellationRequested) {
-      return run(Effect.interrupt);
-    }
-    const controller = new AbortController();
-    const listener = token.onCancellationRequested(() => controller.abort());
-    try {
-      return await run(Effect.suspend(task), { signal: controller.signal });
-    } finally {
-      listener.dispose();
-    }
-  };
-  const serializer: vscode.NotebookSerializer = {
+  const runRequest = yield* Request.makeRunner;
+
+  const adapter: vscode.NotebookSerializer = {
     deserializeNotebook: (content, token) =>
-      invoke(token, () => impl.deserialize(content)),
+      runRequest(token, () => serializer.deserialize(content)),
     serializeNotebook: (data, token) =>
-      invoke(token, () => impl.serialize(data)),
+      runRequest(token, () => serializer.serialize(data)),
   };
-  return serializer;
+
+  return adapter;
 });
 
 /** Describes a code cell before VS Code assigns its document and index. */
@@ -197,6 +176,22 @@ export interface Interface {
     section: string,
     scope?: vscode.ConfigurationScope,
   ) => Effect.Effect<vscode.WorkspaceConfiguration>;
+  /** Buffers settings changes from the moment the subscription is acquired. */
+  readonly subscribeConfigurationChanges: Effect.Effect<
+    Stream.Stream<vscode.ConfigurationChangeEvent>,
+    never,
+    Scope.Scope
+  >;
+  /** Tracks folders added to or removed from the current workspace. */
+  readonly subscribeWorkspaceFolderChanges: Effect.Effect<
+    Stream.Stream<vscode.WorkspaceFoldersChangeEvent>,
+    never,
+    Scope.Scope
+  >;
+  /** Watches matching files in all workspace folders until the scope closes. */
+  readonly createFileSystemWatcher: (
+    pattern: string,
+  ) => Effect.Effect<vscode.FileSystemWatcher, never, Scope.Scope>;
   readonly registerNotebookSerializer: (
     notebookType: string,
     impl: NotebookSerializer,
@@ -291,6 +286,17 @@ export const layer = Layer.effect(
       getNotebookDocuments: Effect.sync(() => api.notebookDocuments),
       getTextDocuments: Effect.sync(() => api.textDocuments),
       getConfiguration,
+      subscribeConfigurationChanges: Scoped.subscribeEvent(
+        api.onDidChangeConfiguration,
+      ),
+      subscribeWorkspaceFolderChanges: Scoped.subscribeEvent(
+        api.onDidChangeWorkspaceFolders,
+      ),
+      createFileSystemWatcher: (pattern) =>
+        Effect.acquireRelease(
+          Effect.sync(() => api.createFileSystemWatcher(pattern)),
+          (watcher) => Effect.sync(() => watcher.dispose()),
+        ),
       registerNotebookSerializer,
       watchNotebooks: makeWatchNotebooks(api),
       subscribeNotebookCloses: Scoped.subscribeEvent(

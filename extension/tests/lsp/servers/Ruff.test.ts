@@ -3,15 +3,22 @@ import * as NodePath from "node:path";
 import { expect } from "@effect/vitest";
 import { Effect, FileSystem, Layer, Schedule } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import type * as vscode from "vscode";
 
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
 import * as Notebook from "../../../src/lsp/documents/Notebook.ts";
 import * as Ruff from "../../../src/lsp/servers/Ruff.ts";
+import * as PythonExtension from "../../../src/python/PythonExtension.ts";
 import * as VsCodeTest from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
 import * as TestEnvironment from "../../lib/TestEnvironment.ts";
 
-const folder = VsCodeTest.Uri.file("/project");
+const folder = VsCodeTest.Uri.file(NodePath.dirname(process.execPath));
+const nested = VsCodeTest.Uri.joinPath(folder, "nested");
+const paths = [
+  "${workspaceFolder}/missing-ruff",
+  NodePath.join("${workspaceFolder}", NodePath.basename(process.execPath)),
+];
 const code = VsCodeTest.layerWith(
   {
     extensionUris: new Map([
@@ -20,15 +27,40 @@ const code = VsCodeTest.layerWith(
   },
   {
     workspace: {
+      getConfiguration: (_section, scope) => {
+        const values: Record<string, unknown> = {
+          path: paths,
+          configuration: "${workspaceFolder}/ruff.toml",
+          "lint.ignore": scope === folder ? ["F821"] : ["F401"],
+          showSyntaxErrors: false,
+        };
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+        return Effect.succeed({
+          get: (key: string) => values[key],
+          has: (key: string) => key in values,
+          inspect: (key: string) => ({
+            key,
+            globalValue: key === "lint.ignore" ? ["E501"] : undefined,
+          }),
+          async update() {},
+        } as vscode.WorkspaceConfiguration);
+      },
       getWorkspaceFolders: Effect.succeed([
-        { uri: folder, name: "project", index: 0 },
+        { uri: nested, name: "nested", index: 0 },
+        { uri: folder, name: "project", index: 1 },
       ]),
     },
   },
 );
 
 const it = EffectTest.make(
-  OpenNotebooks.layer.pipe(Layer.provideMerge([code, TestEnvironment.layer])),
+  OpenNotebooks.layer.pipe(
+    Layer.provideMerge([
+      code,
+      TestEnvironment.layer,
+      Layer.mock(PythonExtension.Service, {}),
+    ]),
+  ),
 );
 
 it.live(
@@ -47,9 +79,14 @@ it.live(
       "../../fixtures/lsp-restart.cjs",
     );
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const server = ChildProcessSpawner.make(() =>
-      spawner.spawn(ChildProcess.make(process.execPath, [fixture, events])),
-    );
+    const server = ChildProcessSpawner.make((command) => {
+      if (command._tag !== "StandardCommand") {
+        return Effect.die("Expected a single server process");
+      }
+      return spawner.spawn(
+        ChildProcess.make(command.command, [fixture, events]),
+      );
+    });
 
     const uri = notebook.uri.toString();
     yield* fs.readFileString(events).pipe(
@@ -64,9 +101,31 @@ it.live(
     const lines = (yield* fs.readFileString(events)).trim().split("\n");
     const initialize = lines[0];
     expect(JSON.parse(initialize)).toMatchObject({
-      rootUri: folder.toString(),
-      workspaceFolders: [{ name: "project", uri: folder.toString() }],
-      capabilities: { notebookDocument: { synchronization: {} } },
+      rootUri: nested.toString(),
+      workspaceFolders: [
+        { name: "nested", uri: nested.toString() },
+        { name: "project", uri: folder.toString() },
+      ],
+      capabilities: {
+        notebookDocument: { synchronization: {} },
+        workspace: { didChangeWatchedFiles: { dynamicRegistration: true } },
+      },
+      initializationOptions: {
+        settings: [
+          {
+            workspace: nested.toString(),
+            configuration: nested.fsPath + "/ruff.toml",
+            lint: { ignore: ["F401"] },
+          },
+          {
+            workspace: folder.toString(),
+            configuration: folder.fsPath + "/ruff.toml",
+            lint: { ignore: ["F821"] },
+            showSyntaxErrors: false,
+          },
+        ],
+        globalSettings: { lint: { ignore: ["E501"] } },
+      },
     });
     expect(lines).toEqual([
       initialize,

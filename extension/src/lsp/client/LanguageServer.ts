@@ -8,7 +8,11 @@ import type { ChildProcess } from "effect/process";
 import * as VsCode from "../../platform/VsCode.ts";
 import * as Connection from "./Connection.ts";
 import * as Documents from "./Documents.ts";
+import * as CodeActions from "./features/CodeActions.ts";
+import * as Diagnostics from "./features/Diagnostics.ts";
+import * as Formatting from "./features/Formatting.ts";
 import * as Protocol from "./Protocol.ts";
+import * as WatchedFiles from "./workspace/WatchedFiles.ts";
 
 /** Describes how to launch the server and configure its initialization request. */
 export interface Options {
@@ -35,18 +39,19 @@ export class DisconnectedError extends Data.TaggedError(
 }
 
 /**
- * Runs until interrupted or the server disconnects.
+ * Runs a language server and registers its editor features for one session.
  *
- * Each attempt owns the process, connection, and document watchers. Interrupting
- * the effect closes open documents before asking the server to shut down.
- * An unexpected disconnect fails the effect so the caller can decide whether
- * to restart the server.
+ * Interrupt the effect to remove providers, close documents, and shut down
+ * the server. Startup failures produce a `StartError`. An unexpected
+ * disconnect fails the effect with `DisconnectedError` so the caller can
+ * decide whether to retry.
  */
 export const run = Effect.fn("LanguageServer.run")(function* (
   options: Options,
 ) {
   const code = yield* VsCode.Service;
   const documents = yield* Documents.Service;
+
   const folders = yield* code.workspace.getWorkspaceFolders;
   const workspaceFolders = folders.map((folder) => ({
     name: folder.name,
@@ -61,14 +66,27 @@ export const run = Effect.fn("LanguageServer.run")(function* (
       workspaceFolders,
       initializationOptions: options.initializationOptions,
     },
-    features: [documents],
-  }).pipe(Layer.provide(Protocol.layer(options.command)));
+    features: [documents, Diagnostics, Formatting, CodeActions, WatchedFiles],
+  }).pipe(
+    Layer.provide(WatchedFiles.layer),
+    Layer.provide(Protocol.layer(options.command)),
+  );
 
-  const services = yield* Layer.build(connectionLayer).pipe(
+  const context = yield* Layer.build(connectionLayer).pipe(
     Effect.mapError((cause) => new StartError({ cause })),
   );
-  const connection = Context.get(services, Connection.Service);
-  yield* documents.synchronize(connection);
-  yield* connection.closed;
-  return yield* new DisconnectedError();
+  const connection = Context.get(context, Connection.Service);
+
+  // The server can publish diagnostics as soon as we open a document.
+  const diagnostics = yield* Diagnostics.subscribe(connection);
+  const session = yield* documents.synchronize(connection);
+
+  yield* diagnostics.register(session);
+  yield* Formatting.register(connection, session);
+  yield* CodeActions.register(connection, session, diagnostics.forRange);
+
+  return yield* Effect.andThen(
+    connection.closed,
+    Effect.failSync(() => new DisconnectedError()),
+  );
 }, Effect.scoped);

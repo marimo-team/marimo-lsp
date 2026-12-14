@@ -24,6 +24,10 @@ export interface Interface {
   >;
   /** Reads the environments discovered so far in the current workspace. */
   readonly knownEnvironments: Effect.Effect<ReadonlyArray<py.Environment>>;
+  /** Emits the active Python environment for a resource and subsequent selections. */
+  readonly observeActiveEnvironment: (
+    resource: py.Resource,
+  ) => Stream.Stream<py.EnvironmentPath>;
   /**
    * Buffers discovery events as soon as the subscription is acquired.
    *
@@ -35,7 +39,7 @@ export interface Interface {
     never,
     Scope.Scope
   >;
-  /** Looks up environment details by path and returns `Option.none()` for an invalid environment. */
+  /** Returns `Option.none()` when the Python extension cannot resolve a path. */
   readonly resolveEnvironment: (
     path: string | py.EnvironmentPath,
   ) => Effect.Effect<Option.Option<py.ResolvedEnvironment>>;
@@ -62,23 +66,39 @@ export const layer = Layer.effect(
 
     const knownEnvironments = Effect.sync(() => api.environments.known);
 
+    const observeActiveEnvironment = (resource: py.Resource) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const changes = yield* Scoped.subscribeEvent(
+            api.environments.onDidChangeActiveEnvironmentPath,
+          );
+          return changes.pipe(
+            Stream.prepend([undefined]),
+            Stream.map(() =>
+              api.environments.getActiveEnvironmentPath(resource),
+            ),
+            Stream.changesWith((a, b) => a.id === b.id && a.path === b.path),
+          );
+        }),
+      );
+
     const subscribeEnvironmentChanges = Scoped.subscribeEvent(
       api.environments.onDidChangeEnvironments,
     );
 
     const resolveEnvironment = Effect.fn("PythonExtension.resolveEnvironment")(
       function* (path: string | py.EnvironmentPath) {
-        return Option.fromNullishOr(
-          yield* Effect.promise(() =>
-            api.environments.resolveEnvironment(path),
-          ),
-        );
+        const environment = yield* Effect.tryPromise(() =>
+          api.environments.resolveEnvironment(path),
+        ).pipe(Effect.orElseSucceed(() => undefined));
+        return Option.fromNullishOr(environment);
       },
     );
 
     return Service.of({
       debuggerPackagePath,
       knownEnvironments,
+      observeActiveEnvironment,
       subscribeEnvironmentChanges,
       resolveEnvironment,
     });
