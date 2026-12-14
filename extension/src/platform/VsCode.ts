@@ -28,6 +28,10 @@ export class ParseUriError extends Data.TaggedError("VsCode.ParseUriError")<{
 }> {}
 
 export interface Interface {
+  /** Locates an installed extension without activating it. */
+  readonly getExtensionUri: (
+    id: string,
+  ) => Effect.Effect<vscode.Uri | undefined>;
   readonly window: Window.Interface;
   readonly commands: Commands.Interface;
   readonly workspace: Workspace.Interface;
@@ -38,6 +42,7 @@ export interface Interface {
   readonly NotebookCellKind: typeof vscode.NotebookCellKind;
   readonly NotebookEditorRevealType: typeof vscode.NotebookEditorRevealType;
   readonly NotebookRange: typeof vscode.NotebookRange;
+  readonly Range: typeof vscode.Range;
   readonly Uri: typeof vscode.Uri;
   readonly utils: {
     readonly parseUri: (
@@ -60,6 +65,10 @@ export const layer = Layer.effect(
       globalThis.__marimoVsCode = vscode;
     }
 
+    const getExtensionUri = Effect.fn("VsCode.getExtensionUri")((id: string) =>
+      Effect.sync(() => vscode.extensions.getExtension(id)?.extensionUri),
+    );
+
     const parseUri = (value: string) =>
       Result.try({
         try: () => vscode.Uri.parse(value, /* strict*/ true),
@@ -67,6 +76,7 @@ export const layer = Layer.effect(
       });
 
     return Service.of({
+      getExtensionUri,
       // namespaces
       window: yield* Window.Service,
       commands: yield* Commands.Service,
@@ -79,6 +89,7 @@ export const layer = Layer.effect(
       NotebookCellKind: vscode.NotebookCellKind,
       NotebookEditorRevealType: vscode.NotebookEditorRevealType,
       NotebookRange: vscode.NotebookRange,
+      Range: vscode.Range,
       Uri: vscode.Uri,
       utils: { parseUri },
     });

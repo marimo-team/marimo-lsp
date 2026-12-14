@@ -32,6 +32,7 @@ import {
   NotebookRange,
   closeNotebookDocument,
 } from "./VsCode/Notebooks.ts";
+import { Range } from "./VsCode/Text.ts";
 import { Uri } from "./VsCode/Uri.ts";
 
 export { EventEmitter, Uri };
@@ -62,6 +63,7 @@ export const insertNotebookCells: Workspace.Interface["insertNotebookCells"] = (
   });
 
 export interface Options {
+  readonly extensionUris?: ReadonlyMap<string, vscode.Uri>;
   readonly initialDocuments?: Array<vscode.NotebookDocument>;
   readonly initialActiveNotebookEditor?: Option.Option<vscode.NotebookEditor>;
   readonly initialActiveTextEditor?: Option.Option<vscode.TextEditor>;
@@ -232,6 +234,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     yield* PubSub.unbounded<Result.Result<string, string>>();
 
   const layer = Layer.succeed(VsCode.Service, {
+    getExtensionUri: (id) => Effect.succeed(options.extensionUris?.get(id)),
     // namespaces
     window: {
       showSaveDialog() {
@@ -360,6 +363,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           });
         },
       },
+      getWorkspaceFolders: Effect.succeed([]),
       getNotebookDocuments: Effect.map(
         SubscriptionRef.get(notebooks),
         (state) => Array.from(state.documents),
@@ -500,6 +504,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       Code: 2,
     },
     NotebookRange,
+    Range,
     NotebookEditorRevealType: {
       Default: 0,
       InCenter: 1,

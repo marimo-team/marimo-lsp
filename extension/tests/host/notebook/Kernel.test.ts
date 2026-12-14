@@ -8,9 +8,9 @@ import { FetchHttpClient } from "effect/http";
 import * as Kernel from "../../../src/host/notebook/Kernel.ts";
 import * as HostProcess from "../../fake/HostProcess.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
-import { dependencies, pythonExecutable } from "../../lib/hostLayer.ts";
+import * as TestEnvironment from "../../lib/TestEnvironment.ts";
 
-const it = EffectTest.make(dependencies);
+const it = EffectTest.make(TestEnvironment.dependencies);
 
 const open = (options: Kernel.Options) =>
   Kernel.Service.use((kernels) => kernels.open(options)).pipe(
@@ -24,7 +24,7 @@ EffectTest.make(HostProcess.layer).effect(
     const subscribed = Promise.withResolvers<void>();
     const opening = yield* open({
       notebookPath: "/pending.py",
-      pythonExecutable,
+      pythonExecutable: TestEnvironment.pythonExecutable,
       notebookId: Schemas.NotebookId.make("pending"),
     }).pipe(
       Effect.provideService(FetchHttpClient.Fetch, async () => {
@@ -113,7 +113,7 @@ it.live(
     const notebookId = Schemas.NotebookId.make("file:///notebooks/revision.py");
     const opening = yield* open({
       notebookPath,
-      pythonExecutable,
+      pythonExecutable: TestEnvironment.pythonExecutable,
       notebookId,
     }).pipe(
       Effect.provideService(FetchHttpClient.Fetch, observe),
@@ -192,7 +192,7 @@ it.live(
 
     const kernel = yield* open({
       notebookPath,
-      pythonExecutable,
+      pythonExecutable: TestEnvironment.pythonExecutable,
       notebookId: Schemas.NotebookId.make("widget"),
     });
 

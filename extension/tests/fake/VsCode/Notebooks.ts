@@ -170,6 +170,12 @@ export class NotebookCell implements vscode.NotebookCell {
   }
 }
 
+/**
+ * Models an open notebook and its cells in memory.
+ *
+ * Edits take effect immediately. To notify listeners, publish the returned
+ * event with `yield* code.notebookChange(notebook.editCell(0, "x = 1"))`.
+ */
 export class NotebookDocument implements vscode.NotebookDocument {
   readonly uri: Uri;
   readonly notebookType: string;
@@ -213,11 +219,9 @@ export class NotebookDocument implements vscode.NotebookDocument {
     return this.#cells[index];
   }
 
+  /** Returns a copy of the list containing the live cell objects. */
   getCells(range?: vscode.NotebookRange): vscode.NotebookCell[] {
-    if (!range) {
-      return this.#cells;
-    }
-    return this.#cells.slice(range.start, range.end);
+    return this.#cells.slice(range?.start, range?.end);
   }
 
   save() {
@@ -228,26 +232,63 @@ export class NotebookDocument implements vscode.NotebookDocument {
     this.#isClosed = true;
   }
 
-  /** Inserts cells and updates the indices of existing cells that shifted. */
-  insertCells(index: number, cells: readonly vscode.NotebookCellData[]) {
-    this.#cells.splice(
-      index,
-      0,
-      ...cells.map(
-        (data, offset) => new NotebookCell(this, data, index + offset),
-      ),
-    );
-    for (let i = index + cells.length; i < this.#cells.length; i++)
-      this.#cells[i].index = i;
+  /** Updates the existing text document and advances both the cell and notebook versions. */
+  editCell(index: number, text: string): vscode.NotebookDocumentChangeEvent {
+    const cell = this.cellAt(index);
+    Object.assign(cell.document, {
+      version: cell.document.version + 1,
+      getText: () => text,
+    });
     this.#version++;
+
+    return {
+      notebook: this,
+      metadata: undefined,
+      contentChanges: [],
+      cellChanges: [
+        {
+          cell,
+          document: cell.document,
+          metadata: undefined,
+          outputs: undefined,
+          executionSummary: undefined,
+        },
+      ],
+    };
   }
 
-  replaceCells(cells: ReadonlyArray<vscode.NotebookCellData>) {
-    for (const cell of this.#cells) cell.index = -1;
-    this.#cells = cells.map(
-      (data, index) => new NotebookCell(this, data, index),
+  /** Inserts cells before the given index, or appends them at `cellCount`. */
+  insertCells(index: number, cells: readonly vscode.NotebookCellData[]) {
+    return this.replaceCells(cells, new NotebookRange(index, index));
+  }
+
+  /** Replaces the cells in the given range, or all cells when the range is omitted. */
+  replaceCells(
+    cells: readonly vscode.NotebookCellData[],
+    range = new NotebookRange(0, this.cellCount),
+  ): vscode.NotebookDocumentChangeEvent {
+    const addedCells = cells.map(
+      (data, offset) => new NotebookCell(this, data, range.start + offset),
     );
-    this.#version += 1;
+    const removedCells = this.#cells.splice(
+      range.start,
+      range.end - range.start,
+      ...addedCells,
+    );
+    for (const cell of removedCells) {
+      cell.index = -1;
+    }
+    for (let i = range.start + addedCells.length; i < this.cellCount; i++) {
+      this.#cells[i].index = i;
+    }
+    this.#version++;
+
+    return {
+      notebook: this,
+      metadata: undefined,
+      cellChanges: [],
+      contentChanges: [{ range, removedCells, addedCells }],
+    };
   }
 }
 
