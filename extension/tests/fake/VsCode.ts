@@ -435,6 +435,13 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       },
       ...behavior.env,
     },
+    languages: {
+      createDiagnosticCollection: () =>
+        Effect.succeed({ set: () => Effect.void }),
+      registerDocumentFormatter: () => Effect.void,
+      registerRangeFormatter: () => Effect.void,
+      registerCodeActions: () => Effect.void,
+    },
     notebooks: {
       registerController: Notebooks.makeRegisterController(
         CellOutput.make({

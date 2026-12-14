@@ -19,7 +19,11 @@ module.exports = defineConfig([
     // Let Electron choose a port. The renderer test reads it from this profile.
     launchArgs: [`--user-data-dir=${userDataDir}`, "--remote-debugging-port=0"],
     env: { MARIMO_TEST_USER_DATA_DIR: userDataDir },
-    installExtensions: ["ms-python.python", "ms-python.debugpy"],
+    installExtensions: [
+      "ms-python.python",
+      "ms-python.debugpy",
+      "charliermarsh.ruff",
+    ],
     mocha: {
       ui: "tdd",
       timeout: 30_000,

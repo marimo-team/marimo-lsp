@@ -3,16 +3,7 @@
  *
  * @module
  */
-import {
-  Context,
-  Data,
-  Effect,
-  FiberSet,
-  Layer,
-  Queue,
-  Scope,
-  Stream,
-} from "effect";
+import { Context, Data, Effect, Layer, Queue, Scope, Stream } from "effect";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
@@ -125,33 +116,20 @@ export interface NotebookSerializer {
   ) => Effect.Effect<Uint8Array, Error>;
 }
 
-/** Cancels each request with VS Code and all outstanding requests on disposal. */
+/** Adapts an Effect notebook serializer to VS Code's cancellable callbacks. */
 export const makeNotebookSerializer = Effect.fnUntraced(function* (
-  impl: NotebookSerializer,
+  serializer: NotebookSerializer,
 ) {
-  const run = yield* FiberSet.makeRuntimePromise();
-  const invoke = async <A>(
-    token: vscode.CancellationToken,
-    task: () => Effect.Effect<A, Error>,
-  ) => {
-    if (token.isCancellationRequested) {
-      return run(Effect.interrupt);
-    }
-    const controller = new AbortController();
-    const listener = token.onCancellationRequested(() => controller.abort());
-    try {
-      return await run(Effect.suspend(task), { signal: controller.signal });
-    } finally {
-      listener.dispose();
-    }
-  };
-  const serializer: vscode.NotebookSerializer = {
+  const runRequest = yield* Scoped.makeRequestRunner;
+
+  const adapter: vscode.NotebookSerializer = {
     deserializeNotebook: (content, token) =>
-      invoke(token, () => impl.deserialize(content)),
+      runRequest(token, () => serializer.deserialize(content)),
     serializeNotebook: (data, token) =>
-      invoke(token, () => impl.serialize(data)),
+      runRequest(token, () => serializer.serialize(data)),
   };
-  return serializer;
+
+  return adapter;
 });
 
 /** Describes a code cell before VS Code assigns its document and index. */

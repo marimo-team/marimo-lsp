@@ -43,6 +43,9 @@ export const layer = Layer.effectDiscard(
           exclude: config.get("exclude"),
           lint: config.get("lint"),
           format: config.get("format"),
+          codeAction: config.get("codeAction"),
+          fixAll: config.get("fixAll"),
+          organizeImports: config.get("organizeImports"),
         },
       },
     }).pipe(
