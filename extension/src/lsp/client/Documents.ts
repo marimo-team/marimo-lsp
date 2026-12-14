@@ -8,9 +8,14 @@ import type * as Lsp from "vscode-languageserver-protocol";
 
 import type * as Connection from "./Connection.ts";
 
-/** Translates locations between the editor and one synchronized server snapshot. */
+/**
+ * Translates locations and text for one synchronized notebook revision.
+ *
+ * Keep the map used to send a request until its response arrives. A later
+ * revision can use different cell URIs, name tags, or column offsets.
+ */
 export interface SourceMap {
-  /** Checks whether all documents used to build this map still match the editor. */
+  /** Checks whether the editor can still use results for this revision. */
   readonly isCurrent: () => boolean;
 
   /** Maps a range, or the whole document if no range is given. */
@@ -19,7 +24,16 @@ export interface SourceMap {
     range?: vscode.Range,
   ) => Lsp.Location;
 
-  /** Returns `Option.none()` for locations outside this snapshot. */
+  /** Restores the original names in displayed text and in edits to any file. */
+  readonly toEditorText: (text: string) => string;
+
+  /** Excludes other cells' locals using the server URI and untranslated label. */
+  readonly isCompletionVisible: (uri: string, label: string) => boolean;
+
+  /** Maps a range in the cell already identified by a request or notification. */
+  readonly toEditorRange: (uri: string, range: Lsp.Range) => vscode.Range;
+
+  /** Maps cell and file locations, returning `Option.none()` for unknown cells. */
   readonly toEditor: (
     uri: string,
     range: Lsp.Range,
@@ -31,10 +45,7 @@ export interface Session {
   /** Use this selector to register providers for the documents this connection serves. */
   readonly selector: vscode.DocumentSelector;
 
-  /**
-   * Resolves a server notification against the last version sent.
-   * Ignore reports for documents that have changed or closed.
-   */
+  /** Resolves a notification only if its document and revision are still current. */
   readonly resolveDocument: (
     uri: string,
     version?: number,
@@ -64,6 +75,7 @@ export interface Session {
 export interface Interface extends Connection.Feature {
   /**
    * Opens the current documents and follows edits until the scope closes.
+   *
    * Each connection gets its own synchronization state, including after a restart.
    */
   readonly synchronize: (

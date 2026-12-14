@@ -136,9 +136,10 @@ export class NotebookCell implements vscode.NotebookCell {
     this.outputs = data.outputs ?? [];
     this.executionSummary = data.executionSummary;
 
-    // Create a minimal TextDocument for the cell
+    // Cells use a distinct scheme even when the notebook is a file. This
+    // keeps a closed cell from being mistaken for an external file.
     const cellUri = Uri.from({
-      scheme: notebook.uri.scheme,
+      scheme: "vscode-notebook-cell",
       authority: notebook.uri.authority,
       path: notebook.uri.path,
       query: notebook.uri.query,

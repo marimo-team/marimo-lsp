@@ -3,6 +3,10 @@
  * @module
  */
 import type * as Schemas from "@marimo-team/host-protocol/Schemas";
+import type * as vscode from "vscode";
+
+import { LanguageId } from "../../constants.ts";
+import type * as Analysis from "./Analysis.ts";
 
 type Position = typeof Schemas.Position.Type;
 type Range = typeof Schemas.Range.Type;
@@ -16,6 +20,8 @@ type Cell = Pick<typeof Schemas.CellInput.Type, "id" | "code">;
  * account for each cell's starting line separately.
  */
 export interface ProjectedCell {
+  /** The cell's tag, such as `mo_ab`, or `undefined` for unchanged source. */
+  readonly tag: string | undefined;
   /** The cell's source with a distinct spelling for each cell-local name. */
   readonly text: string;
   /** Maps an editor position to the server, keeping a cursor after a name at its new end. */
@@ -32,30 +38,66 @@ export interface ProjectedCell {
  * Rewrites the cell-local names that marimo identified in this revision.
  *
  * Pass the ranges in source order from the same revision as the cell.
- * Keep the result until the server responds so you can map its ranges
- * back to the text the user was editing.
+ * Use `fromSnapshot` when several cells share one type checker session.
  *
  * @example
  * const source = PythonSource.fromCell(cell, analysis[cell.id].local_name_ranges)
  * const cursor = source.toServerPosition(editorPosition)
  */
 export function fromCell(
+  cell: Cell,
+  localNameRanges: readonly Range[],
+): ProjectedCell {
+  return projectCell(cell, localNameRanges, tagPrefix(cell.code));
+}
+
+/**
+ * Projects the Python cells with local names in one notebook revision.
+ *
+ * A diagnostic can quote a name from any cell. Choose tags that appear
+ * nowhere in the notebook, including after Python normalizes identifiers.
+ * Only the collision check sees the normalized text.
+ */
+export function fromSnapshot({ cells, analysis }: Analysis.Snapshot) {
+  const prefix = tagPrefix(cells.map((cell) => cell.code).join("\n"));
+  const sources = new Map<vscode.TextDocument, ProjectedCell>();
+  const tags = [];
+  for (const input of cells) {
+    const ranges = analysis[input.id].local_name_ranges;
+    const document = input.cell.document;
+    if (document.languageId !== LanguageId.Python || !ranges.length) continue;
+    const source = projectCell(input, ranges, prefix);
+    sources.set(document, source);
+    if (source.tag) tags.push(source.tag);
+  }
+  return { sources, signature: tags.sort().join(",") };
+}
+
+// Choose a prefix once per revision so each cell can build its tag
+// without searching the whole notebook again.
+function tagPrefix(code: string) {
+  const normalized = code.normalize("NFKC");
+  let prefix = "mo_";
+  while (normalized.includes(prefix)) prefix = "m" + prefix;
+  return prefix;
+}
+
+function projectCell(
   { id, code }: Cell,
   localNameRanges: readonly Range[],
+  prefix: string,
 ): ProjectedCell {
   const rangesByLine = Map.groupBy(localNameRanges, ({ start }) => start.line);
   let text = code;
-  let suffix = "";
+  let tag: string | undefined;
+  let addedWidth = 0;
   if (rangesByLine.size > 0) {
     // Escape underscores too so IDs like "a-b" and "a_45_b" stay distinct.
-    let cellTag =
-      "mo_" +
+    tag =
+      prefix +
       id.replaceAll(/[^a-zA-Z0-9]/gu, (char) => `_${char.codePointAt(0)}_`);
-    // Python normalizes identifiers before comparing them. Avoid a tag
-    // that could make a cell variable collide with a function parameter.
-    const normalizedCode = code.normalize("NFKC");
-    while (normalizedCode.includes(cellTag)) cellTag = "m" + cellTag;
-    suffix = "__" + cellTag;
+    const suffix = "__" + tag;
+    addedWidth = suffix.length;
 
     // The split keeps each line ending immediately after its line.
     const parts = code.split(/(\r\n?|\n)/);
@@ -69,7 +111,7 @@ export function fromCell(
         // Names starting with two underscores can be public in marimo.
         // Keep one leading underscore and add the same width for every name.
         rewritten +=
-          name === "_" || name === "__" ? `_${cellTag}_${name}` : name + suffix;
+          name === "_" || name === "__" ? `_${tag}_${name}` : name + suffix;
         copyFrom = end.character;
       }
       parts[2 * line] = rewritten + original.slice(copyFrom);
@@ -81,7 +123,7 @@ export function fromCell(
     let serverColumn = character;
     for (const { end } of rangesByLine.get(line) ?? []) {
       if (character < end.character) break;
-      serverColumn += suffix.length;
+      serverColumn += addedWidth;
     }
     return { line, character: serverColumn };
   }
@@ -90,12 +132,13 @@ export function fromCell(
     let editorColumn = character;
     for (const { end } of rangesByLine.get(line) ?? []) {
       if (editorColumn <= end.character) break;
-      editorColumn = Math.max(end.character, editorColumn - suffix.length);
+      editorColumn = Math.max(end.character, editorColumn - addedWidth);
     }
     return { line, character: editorColumn };
   }
 
   return {
+    tag,
     text,
     toServerPosition,
     toEditorPosition,
@@ -107,5 +150,39 @@ export function fromCell(
       start: toEditorPosition(start),
       end: toEditorPosition(end),
     }),
+  };
+}
+
+/**
+ * Builds a translator for the names in one notebook revision.
+ *
+ * Map each cell's tag to its server URI. A tag can appear at either end
+ * of a name. For example, `_df__mo_ab` and `_mo_ab__` translate back to
+ * `_df` and `_` in the editor.
+ */
+export function makeNameMap(uriByTag: ReadonlyMap<string, string>) {
+  const uriByMarker = new Map<string, string>();
+  for (const [tag, uri] of uriByTag) {
+    uriByMarker.set(`__${tag}`, uri);
+    uriByMarker.set(`_${tag}_`, uri);
+  }
+  // Match the longest marker first when one cell ID starts with another.
+  // Tags contain only ASCII letters, digits and underscores.
+  const alternatives = [...uriByMarker.keys()].sort(
+    (a, b) => b.length - a.length,
+  );
+  const pattern = alternatives.length
+    ? new RegExp(alternatives.join("|"), "g")
+    : undefined;
+  return {
+    /** Removes this notebook's markers from any text the server returns. */
+    toEditorText(text: string) {
+      return pattern ? text.replace(pattern, "") : text;
+    },
+    /** Checks the original label before translation removes the owning cell's tag. */
+    isCompletionVisible(uri: string, label: string) {
+      const marker = pattern && label.match(pattern)?.[0];
+      return !marker || uriByMarker.get(marker) === uri;
+    },
   };
 }
