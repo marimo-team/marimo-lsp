@@ -24,6 +24,13 @@ export function onBuildClientCapabilities(draft: Lsp.ClientCapabilities) {
   draft.textDocument.definition = {};
   draft.textDocument.declaration = {};
   draft.textDocument.typeDefinition = {};
+  draft.textDocument.implementation = {};
+  draft.textDocument.semanticTokens = {
+    requests: { full: true },
+    tokenTypes: Object.values(Lsp.SemanticTokenTypes),
+    tokenModifiers: Object.values(Lsp.SemanticTokenModifiers),
+    formats: [Lsp.TokenFormat.Relative],
+  };
   draft.textDocument.documentHighlight = {};
   draft.textDocument.references = {};
   draft.textDocument.rename = { prepareSupport: true };
@@ -97,6 +104,42 @@ function toLocations(
         : sourceMap.toEditor(location.uri, location.range),
     ),
   );
+}
+
+/**
+ * Translates semantic token positions and lengths into editor coordinates.
+ *
+ * Each column offset is relative to the start of the previous token on
+ * the same line. Removing a cell-local tag changes both the token's length
+ * and the next offset. The first token on each line uses an absolute column.
+ */
+function toSemanticTokenData(
+  sourceMap: Documents.SourceMap,
+  result: Lsp.SemanticTokens | null,
+  uri: string,
+) {
+  if (!result) return undefined;
+  const data = new Uint32Array(result.data);
+  let line = 0;
+  let serverColumn = 0;
+  let editorColumn = 0;
+  // Each group stores the line delta, column delta, length, type and modifiers.
+  for (let i = 0; i < data.length; i += 5) {
+    if (data[i]) {
+      line += data[i];
+      serverColumn = 0;
+      editorColumn = 0;
+    }
+    serverColumn += data[i + 1];
+    const { start, end } = sourceMap.toEditorRange(
+      uri,
+      Lsp.Range.create(line, serverColumn, line, serverColumn + data[i + 2]),
+    );
+    data[i + 1] = start.character - editorColumn;
+    data[i + 2] = end.character - start.character;
+    editorColumn = start.character;
+  }
+  return data;
 }
 
 function toCompletionList(
@@ -242,14 +285,15 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
       ("start" in selection ? selection : new code.Range(selection, selection));
     const location = sourceMap.toServer(document, range);
     const result = yield* connection.request(type, toParams(location)).pipe(
-      // Pyrefly can cancel a rename while processing notebook changes.
-      // Only retry the query. VS Code applies the edits and interrupts this
-      // effect if the user cancels the request.
+      // Pyrefly can cancel a request while processing notebook edits.
+      // A retry only computes the result. VS Code applies any edits once
+      // and interrupts this effect if the user cancels the request.
       Effect.retry({
         times: 1,
         while: (error) =>
           error.code === Lsp.LSPErrorCodes.RequestCancelled &&
-          error.method === Lsp.RenameRequest.method &&
+          (error.method === Lsp.RenameRequest.method ||
+            error.method === Lsp.ImplementationRequest.method) &&
           sourceMap.isCurrent(),
       }),
       Effect.catchIf(
@@ -262,8 +306,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
       : undefined;
   });
 
-  // Definition, declaration and type definition all map a position to locations.
-  const navigation =
+  const navigationProvider =
     (type: typeof Lsp.DefinitionRequest.type) =>
     (document: vscode.TextDocument, position: vscode.Position) =>
       request(document, position, type, toPositionParams, toLocations);
@@ -308,13 +351,30 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
           )
       : undefined,
     definition: capabilities.definitionProvider
-      ? navigation(Lsp.DefinitionRequest.type)
+      ? navigationProvider(Lsp.DefinitionRequest.type)
       : undefined,
     declaration: capabilities.declarationProvider
-      ? navigation(Lsp.DeclarationRequest.type)
+      ? navigationProvider(Lsp.DeclarationRequest.type)
       : undefined,
     typeDefinition: capabilities.typeDefinitionProvider
-      ? navigation(Lsp.TypeDefinitionRequest.type)
+      ? navigationProvider(Lsp.TypeDefinitionRequest.type)
+      : undefined,
+    implementation: capabilities.implementationProvider
+      ? navigationProvider(Lsp.ImplementationRequest.type)
+      : undefined,
+    semanticTokens: capabilities.semanticTokensProvider?.full
+      ? {
+          legend: capabilities.semanticTokensProvider.legend,
+          changes: session.changes,
+          provide: (document) =>
+            request(
+              document,
+              undefined,
+              Lsp.SemanticTokensRequest.type,
+              ({ uri }) => ({ textDocument: { uri } }),
+              toSemanticTokenData,
+            ),
+        }
       : undefined,
     documentHighlights: capabilities.documentHighlightProvider
       ? (document, position) =>
