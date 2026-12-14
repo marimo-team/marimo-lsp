@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 import type * as vscode from "vscode";
 
-import builtinCommandCatalog from "../builtin-command-catalog.json";
+import type builtinCommandCatalog from "../builtin-command-catalog.json";
 
 const MarimoCommandTypeId: unique symbol = Symbol("MarimoCommand");
 
@@ -147,21 +147,6 @@ export function decodeCommandResult<
   return command[MarimoCommandTypeId].decodeResult(result);
 }
 
-export type CommandCallArgs<C extends MarimoCommand> =
-  C extends MarimoCommand<infer Args, infer _Handler, infer _Result, infer _R>
-    ? Args
-    : never;
-
-export type CommandHandlerArgs<C extends MarimoCommand> =
-  C extends MarimoCommand<infer _Call, infer Args, infer _Result, infer _R>
-    ? Args
-    : never;
-
-export type CommandResult<C extends MarimoCommand> =
-  C extends MarimoCommand<infer _Call, infer _Handler, infer Result, infer _R>
-    ? Result
-    : never;
-
 type NotebookCellRange = {
   readonly start: number;
   readonly end: number;
@@ -181,7 +166,7 @@ type NotebookCellCommandTarget = {
  * in the extension integration suite. `vscode.openWith` is executable but is
  * not returned by `commands.getCommands()`.
  */
-export interface VscodeCommandMap {
+interface VscodeCommandMap {
   readonly "extension.open": {
     readonly args: [extensionId: string];
     readonly result: void;
@@ -220,8 +205,7 @@ export interface VscodeCommandMap {
   };
 }
 
-export const VscodeBuiltinCommandCatalog = builtinCommandCatalog;
-export type VscodeBuiltinCommand = keyof typeof VscodeBuiltinCommandCatalog;
+export type VscodeBuiltinCommand = keyof typeof builtinCommandCatalog;
 export type VscodeCommandArgs<C extends VscodeBuiltinCommand> =
   VscodeCommandMap[C]["args"];
 export type VscodeCommandResult<C extends VscodeBuiltinCommand> =
