@@ -49,6 +49,7 @@ export interface Interface {
   readonly env: Env.Interface;
   readonly languages: Languages.Interface;
   readonly notebooks: Notebooks.Interface;
+  readonly DiagnosticSeverity: typeof vscode.DiagnosticSeverity;
   readonly NotebookData: typeof vscode.NotebookData;
   readonly NotebookCellData: typeof vscode.NotebookCellData;
   readonly NotebookCellKind: typeof vscode.NotebookCellKind;
@@ -121,6 +122,7 @@ export const layer = Layer.effect(
       languages: yield* Languages.Service,
       notebooks: yield* Notebooks.Service,
       // data types
+      DiagnosticSeverity: vscode.DiagnosticSeverity,
       NotebookData: vscode.NotebookData,
       NotebookCellData: vscode.NotebookCellData,
       NotebookCellKind: vscode.NotebookCellKind,

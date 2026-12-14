@@ -721,6 +721,64 @@ if __name__ == "__main__":
     );
   });
 
+  test("reports duplicate definitions and cycles across cells before any run", async function () {
+    const cells = ["a = b", "a = 2"].map(
+      (text) =>
+        new vscode.NotebookCellData(
+          vscode.NotebookCellKind.Code,
+          text,
+          "mo-python",
+        ),
+    );
+    const notebook = await vscode.workspace.openNotebookDocument(
+      "marimo-notebook",
+      new vscode.NotebookData(cells),
+    );
+    await vscode.window.showNotebookDocument(notebook);
+    const [first, second] = notebook.getCells().map((cell) => cell.document);
+    const reports = () =>
+      [first, second].map((document) =>
+        vscode.languages
+          .getDiagnostics(document.uri)
+          .filter((d) => d.source === "marimo"),
+      );
+
+    async function editSecond(/** @type {string} */ text) {
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(second.uri, second.lineAt(0).range, text);
+      assert.ok(await vscode.workspace.applyEdit(edit));
+    }
+
+    try {
+      await waitUntil(() =>
+        reports().every(([d]) => d?.code === "multiple-definitions"),
+      );
+      const [[duplicate]] = reports();
+      assert.equal(first.getText(duplicate.range), "a");
+      const other = duplicate.relatedInformation?.[0].location;
+      assert.ok(other);
+      assert.equal(other.uri.toString(), second.uri.toString());
+      assert.equal(second.getText(other.range), "a");
+
+      await editSecond("b = a");
+      await waitUntil(() =>
+        reports().every(([d]) => d?.code === "cycle-dependencies"),
+      );
+      assert.equal(
+        reports()[1][0].relatedInformation?.[0].location.uri.toString(),
+        first.uri.toString(),
+      );
+
+      // An incomplete assignment breaks the cycle. Syntax errors belong to the Python tools.
+      await editSecond("b =");
+      await waitUntil(() => reports().every((items) => items.length === 0));
+    } finally {
+      await vscode.commands.executeCommand(
+        "workbench.action.revertAndCloseActiveEditor",
+      );
+    }
+  });
+
   test("runs unsaved code, ends failed executions, and keeps previews on unexecuted cells", async function () {
     this.timeout(90_000);
     await using ctx = createTestContext();
@@ -786,6 +844,11 @@ if __name__ == "__main__":
     assert.equal(await runCell(cell), true);
     await edit("raise ValueError('error marker')");
     assert.equal(await runCell(cell), false, outputText(cell));
+    assert.ok(
+      !vscode.languages
+        .getDiagnostics(cell.document.uri)
+        .some((d) => d.source === "marimo"),
+    );
     const errors = cell.outputs.filter((output) =>
       output.items.some((item) =>
         Buffer.from(item.data).toString().includes("error marker"),

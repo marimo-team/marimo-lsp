@@ -1,6 +1,6 @@
 # Parked extension-host suites
 
-These are the extension-host suites from before the rebuild, copied unchanged
+These are the extension-host suites from before the rebuild, copied
 from `main`. They describe user-facing behavior the rebuild has to keep, but
 they drive the old extension, so they are parked here: the runner's
 `tests/vscode/*.test.cjs` glob does not reach them, and lint and type checks
@@ -21,4 +21,4 @@ they require (`tinyspy`, `@playwright/test`).
 | `saved-session-output` | saved outputs restore without a kernel and write a sidecar marimo accepts | `marimo.restartKernel`, `__marimo__` session files |
 | `command-context`      | cell status-bar commands receive their cell                               | `marimo.runStale`                                  |
 | `code-mode`            | code run through the API replays into the notebook                        | `experimental.kernels` API                         |
-| `diagnostics`          | multiple-definition and runtime errors show as diagnostics                | language server                                    |
+| `diagnostics`          | cross-cell hover and multiple-definition errors                           | language server                                    |
