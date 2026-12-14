@@ -6,6 +6,8 @@ import * as Environments from "../../src/python/Environments.ts";
 import * as VsCodeTest from "../fake/VsCode.ts";
 import * as EffectTest from "../lib/EffectTest.ts";
 
+// Other suites may have imported Environments with the empty extension mock.
+vi.hoisted(() => vi.resetModules());
 const api = vi.hoisted(() => vi.fn());
 vi.mock("@vscode/python-environments", () => ({ PythonEnvironments: { api } }));
 
