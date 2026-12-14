@@ -42,9 +42,13 @@ def _(user):
 
 @app.cell
 def _():
-    class _User:
+    class Base:
         def label(self): ...
-    class _Admin(_User):
+    return (Base,)
+
+@app.cell
+def _(Base):
+    class _User(Base):
         def label(self): return "admin"
     def load(name: str, limit: int) -> _User:
         return _User()
@@ -82,8 +86,14 @@ def _(load):
         "workbench.action.revertAndCloseActiveEditor",
       );
     });
-    const [definingCell, consumingCell, independentCell, classCell, callCell] =
-      notebook.getCells().map((cell) => cell.document);
+    const [
+      definingCell,
+      consumingCell,
+      independentCell,
+      baseCell,
+      classCell,
+      callCell,
+    ] = notebook.getCells().map((cell) => cell.document);
     await focusCell(2);
     const getDiagnostics = () =>
       vscode.languages
@@ -163,14 +173,13 @@ def _(load):
     /** @type {vscode.Location[]} */
     const implementations = await vscode.commands.executeCommand(
       "vscode.executeImplementationProvider",
-      classCell.uri,
+      baseCell.uri,
       new vscode.Position(1, 9),
     );
     assert.ok(
       implementations.some(
         ({ uri, range }) =>
           uri.toString() === classCell.uri.toString() &&
-          range.start.line === 3 &&
           classCell.getText(range) === "label",
       ),
     );

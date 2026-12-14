@@ -2,7 +2,15 @@
  * Manages language features registered with VS Code.
  * @module
  */
-import { Context, Effect, Equal, Equivalence, Layer, type Scope } from "effect";
+import {
+  Context,
+  Effect,
+  Equal,
+  Equivalence,
+  Layer,
+  type Scope,
+  Stream,
+} from "effect";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
@@ -84,6 +92,7 @@ export interface DocumentProviders {
   readonly implementation?: Provider<vscode.Location[]>;
   readonly semanticTokens?: {
     readonly legend: vscode.SemanticTokensLegend;
+    readonly changes: Stream.Stream<void>;
     readonly provide: Provider<Uint32Array, []>;
   };
   readonly documentHighlights?: Provider<vscode.DocumentHighlight[]>;
@@ -370,10 +379,21 @@ export const layer = Layer.effect(
         );
       }
       if (semanticTokens) {
+        const changed = yield* Scoped.acquireDisposable(
+          () => new vscode.EventEmitter<void>(),
+        );
+        // VS Code refreshes the edited cell automatically. A definition there
+        // can also change the highlighting of names in untouched cells.
+        yield* semanticTokens.changes.pipe(
+          Stream.debounce("100 millis"),
+          Stream.runForEach(() => Effect.sync(() => changed.fire())),
+          Effect.forkScoped,
+        );
         yield* Scoped.acquireDisposable(() =>
           vscode.languages.registerDocumentSemanticTokensProvider(
             selector,
             {
+              onDidChangeSemanticTokens: changed.event,
               async provideDocumentSemanticTokens(document, token) {
                 const data = await runRequest(token, () =>
                   semanticTokens.provide(document),

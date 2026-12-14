@@ -11,6 +11,7 @@ import {
   HashMap,
   Layer,
   Option,
+  PubSub,
   RcMap,
   Stream,
   SubscriptionRef,
@@ -213,6 +214,7 @@ const make = (mode: "original" | "typeChecker") =>
       const syncedSnapshots = yield* SubscriptionRef.make(
         HashMap.empty<vscode.NotebookDocument, SyncedNotebook>(),
       );
+      const changes = yield* PubSub.sliding<void>(1);
 
       // ty suppresses diagnostics outside its workspace. Share a server-only
       // folder for notebooks opened outside the workspace. Release it when the
@@ -267,6 +269,7 @@ const make = (mode: "original" | "typeChecker") =>
               mode === "typeChecker" ? ++revision : undefined,
               sent?.tagSet,
             );
+            const previous = sent;
             if (!sent) {
               yield* connection.notify(
                 Lsp.DidOpenNotebookDocumentNotification.type,
@@ -296,6 +299,10 @@ const make = (mode: "original" | "typeChecker") =>
               syncedSnapshots,
               HashMap.set(notebookKey, synced),
             );
+            // Opening a notebook already triggers requests for its visible cells.
+            if (previous && sent !== previous) {
+              yield* PubSub.publish(changes, undefined);
+            }
           }, Effect.uninterruptible);
 
           const closeNotebook = Effect.gen(function* () {
@@ -406,6 +413,7 @@ const make = (mode: "original" | "typeChecker") =>
         selector: [
           { notebookType: NOTEBOOK_TYPE, language: LanguageId.Python },
         ],
+        changes: Stream.fromPubSub(changes),
         resolveDocument,
         waitForSync,
       };
