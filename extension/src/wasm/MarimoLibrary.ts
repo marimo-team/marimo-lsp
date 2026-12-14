@@ -1,6 +1,5 @@
 /**
  * Calls bundled marimo without starting a notebook kernel.
- *
  * @module
  */
 import { Schemas } from "@marimo-team/host-protocol/experimental";
@@ -16,14 +15,24 @@ export const Notebook = Schema.Struct({
   header: Schema.NullOr(Schema.String).annotateKey({ default: null }),
 }).annotate({ identifier: "Notebook" });
 
-/** One editor revision, keyed by the lifetime of its incremental analysis cache. */
+/** Identifies one revision of an open notebook and the cache shared across its edits. */
 const AnalysisRequest = Schema.Struct({
+  /** Reuse this key until the editor calls `ReleaseAnalysis`. */
   key: Schema.String,
   cells: Notebook.fields.cells,
 }).annotate({ identifier: "AnalysisRequest" });
 
-/** Findings for every cell of a single editor revision. */
-export const Analysis = Schema.Record(Schemas.CellId, Schemas.CellAnalysis);
+/** Describes a cell's dependencies, diagnostics and cell-local names. */
+const CellAnalysis = Schema.Struct({
+  ...Schemas.CellAnalysis.fields,
+  /** The bundled analyzer always returns the IDs of direct dependencies. */
+  parents: Schema.Array(Schemas.CellId),
+  /** Definitions and references in source order, with zero-based UTF-16 columns. */
+  local_name_ranges: Schema.Array(Schemas.Range),
+}).annotate({ identifier: "CellAnalysis" });
+
+/** Maps cell IDs to findings for the exact revision supplied to `Analyze`. */
+export const Analysis = Schema.Record(Schemas.CellId, CellAnalysis);
 
 /** A failure to read or write a notebook with bundled marimo. */
 export class CodecError extends Schema.TaggedError<
@@ -52,6 +61,7 @@ export const Rpcs = RpcGroup.make(
     payload: AnalysisRequest,
     success: Analysis,
   }),
+  // Drop the notebook's cached graph and name ranges when its last reader leaves.
   Rpc.make("ReleaseAnalysis", {
     payload: Schema.String,
     success: Schema.Null,
