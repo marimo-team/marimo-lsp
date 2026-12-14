@@ -2,7 +2,7 @@
  * Forwards file changes requested by the language server.
  * @module
  */
-import { Effect, FiberMap, Layer, Stream } from "effect";
+import { Effect, Layer, Scope, ScopedCache, Stream } from "effect";
 import * as Lsp from "vscode-languageserver-protocol";
 
 import * as VsCode from "../../../platform/VsCode.ts";
@@ -20,10 +20,14 @@ export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const code = yield* VsCode.Service;
     const protocol = yield* Protocol.Service;
-    const registrations = yield* FiberMap.make<string>();
+    // Pyrefly adds patterns in batches under the same registration ID.
+    // Keep every batch alive until that ID is removed or the connection closes.
+    const registrations = yield* ScopedCache.make({
+      capacity: Infinity,
+      lookup: (_id: string) => Effect.scope,
+    });
     const method = Lsp.DidChangeWatchedFilesNotification;
 
-    // Each registration owns its watchers until the server removes it or disconnects.
     const watch = Effect.fnUntraced(function* (
       options: Lsp.DidChangeWatchedFilesRegistrationOptions,
     ) {
@@ -56,8 +60,7 @@ export const layer = Layer.effectDiscard(
           );
         }
       }
-      return yield* Effect.never;
-    }, Effect.scoped);
+    });
 
     yield* protocol.onRequest(Lsp.RegistrationRequest.type, (params) =>
       Effect.forEach(
@@ -66,10 +69,10 @@ export const layer = Layer.effectDiscard(
           if (registration.method !== method.method) {
             return Effect.void;
           }
-          return FiberMap.run(
-            registrations,
-            registration.id,
-            watch(registration.registerOptions),
+          return Effect.flatMap(
+            ScopedCache.get(registrations, registration.id),
+            (scope) =>
+              Scope.provide(watch(registration.registerOptions), scope),
           );
         },
         { discard: true },
@@ -78,7 +81,8 @@ export const layer = Layer.effectDiscard(
     yield* protocol.onRequest(Lsp.UnregistrationRequest.type, (params) =>
       Effect.forEach(
         params.unregisterations,
-        (registration) => FiberMap.remove(registrations, registration.id),
+        (registration) =>
+          ScopedCache.invalidate(registrations, registration.id),
         { discard: true },
       ),
     );
