@@ -14,6 +14,8 @@ import * as Renderer from "./binding/notebook/Renderer.ts";
 import * as Serializer from "./binding/notebook/Serializer.ts";
 import openAsMarimoNotebook from "./commands/openAsMarimoNotebook.ts";
 import * as Kernel from "./host/notebook/Kernel.ts";
+import * as Notebook from "./lsp/documents/Notebook.ts";
+import * as Ruff from "./lsp/servers/Ruff.ts";
 import * as Debug from "./platform/Debug.ts";
 import * as Logger from "./platform/Logger.ts";
 import * as OutputChannel from "./platform/OutputChannel.ts";
@@ -42,11 +44,12 @@ const commands = Layer.effectDiscard(
   }),
 );
 
-/** Registers commands, notebook serialization, controllers, and renderer messaging for one VS Code window. */
+/** Registers commands, notebook services, and language features for one VS Code window. */
 export const bindings = Layer.mergeAll(
   commands,
   Serializer.layer,
   Renderer.layer,
+  Ruff.layer.pipe(Layer.provide(Notebook.layer)),
 ).pipe(
   Layer.provide(Controllers.layer),
   Layer.provide(OpenNotebooks.layer),

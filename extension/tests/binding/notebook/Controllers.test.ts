@@ -36,6 +36,7 @@ it.effect(
       debuggerPackagePath: Effect.succeed(undefined),
       knownEnvironments: Effect.sync(() => known),
       subscribeEnvironmentChanges: Effect.succeed(Stream.fromQueue(changes)),
+      observeActiveEnvironment: () => Stream.never,
       resolveEnvironment: () =>
         Deferred.succeed(started, undefined).pipe(
           Effect.andThen(Effect.never),
