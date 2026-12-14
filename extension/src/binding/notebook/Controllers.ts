@@ -111,24 +111,21 @@ export const layer = Layer.effect(
           ),
       });
 
-      yield* controller.whileSelected((document) =>
-        Effect.gen(function* () {
+      yield* controller.whileSelected(
+        Effect.fnUntraced(function* (doc) {
           // Each selection has its own identity. A late cleanup for the previous
           // controller must leave the new selection intact.
           const selection = () => target;
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
-              if (selections.get(document) === selection) {
-                selections.delete(document);
+              if (selections.get(doc) === selection) {
+                selections.delete(doc);
               }
             }),
           );
-          selections.set(document, selection);
+          selections.set(doc, selection);
 
-          yield* CellOutputs.renderChanges(
-            controller,
-            notebooks.observe(document),
-          );
+          yield* CellOutputs.renderChanges(controller, notebooks.observe(doc));
         }),
       );
 
@@ -169,9 +166,9 @@ export const layer = Layer.effect(
           scope: controllerScope,
         });
         // The project selection can arrive before this environment is discovered.
-        for (const [document, id] of preferred) {
+        for (const [doc, id] of preferred) {
           if (id === environment.id) {
-            yield* registration.controller.setPreferred(document, true);
+            yield* registration.controller.setPreferred(doc, true);
           }
         }
       }
@@ -186,59 +183,59 @@ export const layer = Layer.effect(
 
     // VS Code remembers affinity by URI, even after the document closes.
     const clearPreferred = Effect.fnUntraced(function* (
-      document: vscode.NotebookDocument,
+      doc: vscode.NotebookDocument,
     ) {
-      const id = preferred.get(document);
-      preferred.delete(document);
+      const id = preferred.get(doc);
+      preferred.delete(doc);
       const previous = id && registrations.get(id);
       if (previous) {
-        yield* previous.controller.setPreferred(document, false);
+        yield* previous.controller.setPreferred(doc, false);
       }
     });
 
     const watchers = yield* FiberMap.make<vscode.NotebookDocument>();
-    const watchSelection = (document: vscode.NotebookDocument) =>
-      python.selection(document.uri).pipe(
+    const watchSelection = (doc: vscode.NotebookDocument) =>
+      python.selection(doc.uri).pipe(
         Stream.map(
           (selection) => Option.getOrUndefined(selection.environment)?.id,
         ),
         Stream.changes,
         Stream.runForEach((id) =>
           Effect.gen(function* () {
-            yield* clearPreferred(document);
+            yield* clearPreferred(doc);
             if (id === undefined) {
               return;
             }
-            preferred.set(document, id);
+            preferred.set(doc, id);
             const registration = registrations.get(id);
             if (registration) {
-              yield* registration.controller.setPreferred(document, true);
+              yield* registration.controller.setPreferred(doc, true);
             }
           }),
         ),
       );
 
     yield* code.workspace.watchNotebooks(NOTEBOOK_TYPE, {
-      opened: (document) =>
+      opened: (doc) =>
         Effect.gen(function* () {
           yield* startDiscovery;
           yield* FiberMap.run(
             watchers,
-            Equal.byReferenceUnsafe(document),
-            watchSelection(document),
+            Equal.byReferenceUnsafe(doc),
+            watchSelection(doc),
           );
         }),
       changed: () => Effect.void,
-      closed: (document) =>
+      closed: (doc) =>
         Effect.gen(function* () {
-          yield* FiberMap.remove(watchers, Equal.byReferenceUnsafe(document));
-          yield* clearPreferred(document);
+          yield* FiberMap.remove(watchers, Equal.byReferenceUnsafe(doc));
+          yield* clearPreferred(doc);
         }),
     });
 
     const resolveSelection = Effect.fn("Controllers.resolveSelection")(
-      function* (document: vscode.NotebookDocument) {
-        const selection = selections.get(document);
+      function* (doc: vscode.NotebookDocument) {
+        const selection = selections.get(doc);
         if (!selection) {
           return yield* new EnvironmentError({
             message: "Select a Python kernel for this notebook first.",
@@ -249,7 +246,7 @@ export const layer = Layer.effect(
         return {
           target,
           isCurrent: () =>
-            selections.get(document) === selection && selection() === target,
+            selections.get(doc) === selection && selection() === target,
         };
       },
     );

@@ -63,17 +63,28 @@ async function waitForReports(
   /** @type {vscode.TextDocument} */ document,
   /** @type {(reports: vscode.Diagnostic[]) => boolean} */ matches,
 ) {
-  for await (const _ of NodeTimers.setInterval(25, undefined, {
-    signal: AbortSignal.timeout(15_000),
-  })) {
-    const reports = vscode.languages
+  const deadline = Date.now() + 15_000;
+  /** @type {vscode.Diagnostic[]} */
+  let reports = [];
+  for await (const _ of NodeTimers.setInterval(25)) {
+    reports = vscode.languages
       .getDiagnostics(document.uri)
       .filter((report) => report.source === "Ruff");
     if (matches(reports)) {
       return reports;
     }
+    if (Date.now() >= deadline) {
+      break;
+    }
   }
-  throw new Error("No response from Ruff");
+  const messages = reports.map((report) => report.message);
+  throw new Error(
+    `Timed out waiting for Ruff on ${document.uri.toString()}. Last reports: ${JSON.stringify(messages)}`,
+  );
+}
+
+function rule(/** @type {vscode.Diagnostic} */ report) {
+  return typeof report.code === "object" ? report.code.value : report.code;
 }
 
 suite("Ruff", () => {
@@ -94,17 +105,20 @@ suite("Ruff", () => {
       vscode.Uri.joinPath(folder, "notebook.py"),
     );
     const cell = notebook.cellAt(0).document;
-    await waitForReports(cell, (reports) => reports.length === 1);
+    const reportsMissing = (/** @type {vscode.Diagnostic[]} */ reports) =>
+      reports.length === 1 && rule(reports[0]) === "F821";
+    await waitForReports(cell, reportsMissing);
 
     await NodeFs.writeFile(config, '[lint]\nselect = ["T201"]\n');
-    await waitForReports(cell, (reports) => reports.length === 2);
+    await waitForReports(
+      cell,
+      (reports) =>
+        reports.length === 2 &&
+        reports.every((report) => rule(report) === "T201"),
+    );
 
     await setSetting(cleanup, "ruff.lint.select", ["F821"]);
-    const [report] = await waitForReports(
-      cell,
-      (reports) => reports.length === 1,
-    );
-    NodeAssert.equal(cell.getText(report.range), "missing");
+    await waitForReports(cell, reportsMissing);
   });
 
   test("restarts Ruff with a fallback when interpreter lookup fails", async function () {
@@ -145,10 +159,7 @@ suite("Ruff", () => {
     );
     NodeAssert.equal(consumer.getText(report.range), "missing");
     NodeAssert.equal(report.severity, vscode.DiagnosticSeverity.Error);
-    NodeAssert.equal(
-      typeof report.code === "object" ? report.code.value : report.code,
-      "F821",
-    );
+    NodeAssert.equal(rule(report), "F821");
 
     // Only the definition changes. The report belongs to the unchanged first cell.
     const edit = new vscode.WorkspaceEdit();
