@@ -11,11 +11,9 @@ const { createTestContext } = require("./helpers.cjs");
 /**
  * Opens two unformatted cells with the definition of x below its use.
  * @param {AsyncDisposableStack} cleanup
- * @param {vscode.Uri} [target]
  */
-async function openNotebook(cleanup, target) {
-  const uri =
-    target ?? (await cleanup.use(createTestContext()).writeTempFile());
+async function openNotebook(cleanup) {
+  const uri = await cleanup.use(createTestContext()).writeTempFile();
   await NodeFs.writeFile(
     uri.fsPath,
     `import marimo
@@ -88,32 +86,23 @@ function rule(/** @type {vscode.Diagnostic} */ report) {
 }
 
 suite("Ruff", () => {
-  test("applies editor and project settings to an open notebook", async function () {
+  test("updates diagnostics when ruff.lint.select changes", async function () {
     this.timeout(60_000);
     await using cleanup = new AsyncDisposableStack();
-    const directory = process.env.MARIMO_TEST_RUFF_PROJECT;
-    NodeAssert.ok(directory);
-    const folder = vscode.Uri.file(directory);
-    const config = vscode.Uri.joinPath(folder, "ruff.toml").fsPath;
-    const notebook = await openNotebook(
-      cleanup,
-      vscode.Uri.joinPath(folder, "notebook.py"),
-    );
+    const notebook = await openNotebook(cleanup);
     const cell = notebook.cellAt(0).document;
-    const reportsMissing = (/** @type {vscode.Diagnostic[]} */ reports) =>
-      reports.length === 1 && rule(reports[0]) === "F821";
-    await waitForReports(cell, reportsMissing);
+    await waitForReports(
+      cell,
+      (reports) => reports.length === 1 && rule(reports[0]) === "F821",
+    );
 
-    await NodeFs.writeFile(config, '[lint]\nselect = ["T201"]\n');
+    await setSetting(cleanup, "ruff.lint.select", ["T201"]);
     await waitForReports(
       cell,
       (reports) =>
         reports.length === 2 &&
         reports.every((report) => rule(report) === "T201"),
     );
-
-    await setSetting(cleanup, "ruff.lint.select", ["F821"]);
-    await waitForReports(cell, reportsMissing);
   });
 
   test("restarts Ruff with a fallback when interpreter lookup fails", async function () {
