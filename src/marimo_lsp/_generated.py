@@ -35,6 +35,16 @@ class AnalysisRequest(msgspec.Struct, frozen=True):
     cells: list[protocol.CellInput]
 
 
+class CellAnalysis(msgspec.Struct, frozen=True):
+    """The CellAnalysis record used by the marimo library RPCs."""
+
+    defs: list[str]
+    refs: list[str]
+    parents: list[protocol.CellId]
+    diagnostics: list[protocol.CellDiagnostic]
+    private_names: list[protocol.Range]
+
+
 class Decode:
     """Call and result for the Decode RPC."""
 
@@ -65,9 +75,7 @@ class Analyze:
 
         payload: AnalysisRequest
 
-    type Result = result.Result[
-        dict[protocol.CellId, protocol.CellAnalysis], typing.Never
-    ]
+    type Result = result.Result[dict[protocol.CellId, CellAnalysis], typing.Never]
 
 
 class ReleaseAnalysis:

@@ -4,8 +4,9 @@
 
 import json
 from pathlib import Path
+from unittest.mock import call, patch
 
-from marimo_lsp import rpc
+from marimo_lsp import analysis, rpc
 
 NOTEBOOKS = Path(__file__).parents[1] / "extension" / "tests" / "fixtures" / "notebooks"
 
@@ -37,15 +38,30 @@ def test_invalid_source_returns_a_codec_error() -> None:
     }
 
 
-def test_analyze_and_release() -> None:
+def test_private_names_follow_the_analysis_cache_lifetime() -> None:
     key = "editor"
-    cells = [
-        {"id": "first", "code": "x = 1"},
-        {"id": "second", "code": "y = x + 1"},
-    ]
-    analysis = _call("Analyze", {"key": key, "cells": cells})
-    released = _call("ReleaseAnalysis", key)
+    first = {"id": "first", "code": "x = 1"}
+    second = {"id": "second", "code": "_y = x"}
+    edit = {"id": "second", "code": "_y = x\n_y."}
 
-    assert analysis["_tag"] == "Success"
-    assert analysis["value"]["second"]["parents"] == ["first"]
-    assert released == {"_tag": "Success", "value": None}
+    def analyze(*cells: dict) -> dict:
+        return _call("Analyze", {"key": key, "cells": cells})["value"]
+
+    with patch.object(
+        analysis, "private_names", wraps=analysis.private_names
+    ) as locate:
+        assert analyze(first, second)["second"]["parents"] == ["first"]
+        analyze(second, first)
+        edited = analyze(first, edit)["second"]
+        assert edited["diagnostics"][0]["kind"] == "invalid-syntax"
+        assert len(edited["private_names"]) == 2
+        analyze(edit)
+        analyze(first, edit)
+        assert _call("ReleaseAnalysis", key) == {"_tag": "Success", "value": None}
+        analyze(first)
+        _call("ReleaseAnalysis", key)
+
+    # Reordering reuses both cells. Removal and release each evict the first.
+    assert locate.call_args_list == [
+        call(cell["code"]) for cell in (first, second, edit, first, first)
+    ]

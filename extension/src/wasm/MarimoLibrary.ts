@@ -22,8 +22,15 @@ const AnalysisRequest = Schema.Struct({
   cells: Notebook.fields.cells,
 }).annotate({ identifier: "AnalysisRequest" });
 
+/** Adds the UTF-16 ranges of cell-local identifiers to marimo's findings. */
+const CellAnalysis = Schema.Struct({
+  ...Schemas.CellAnalysis.fields,
+  parents: Schema.Array(Schemas.CellId),
+  private_names: Schema.Array(Schemas.Range),
+}).annotate({ identifier: "CellAnalysis" });
+
 /** Findings for every cell of a single editor revision. */
-export const Analysis = Schema.Record(Schemas.CellId, Schemas.CellAnalysis);
+export const Analysis = Schema.Record(Schemas.CellId, CellAnalysis);
 
 /** A failure to read or write a notebook with bundled marimo. */
 export class CodecError extends Schema.TaggedError<

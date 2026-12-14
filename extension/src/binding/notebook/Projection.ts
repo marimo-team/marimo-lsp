@@ -21,8 +21,7 @@ export function fromSnapshot({ cells, analysis }: Analysis.Snapshot): Cells {
     );
 
     for (const { id } of cells) {
-      const parents = analysis[id].parents ?? [];
-      const dependencies = parents.map((parent) => nodes[parent]);
+      const dependencies = analysis[id].parents.map((parent) => nodes[parent]);
 
       for (const dependency of dependencies.sort((a, b) => a - b)) {
         Graph.addEdge(mutable, nodes[id], dependency, undefined);

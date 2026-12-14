@@ -33,6 +33,7 @@ function snapshot(
       {
         defs: [],
         refs: [],
+        private_names: [],
         parents: parents.map((i) => cells[i].id),
         diagnostics: [],
       },
