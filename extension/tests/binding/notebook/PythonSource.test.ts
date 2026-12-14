@@ -36,14 +36,14 @@ it("keeps _ and __ distinct from public names", () => {
   expect(source.toServerRange(range(0, 3, 5))).toEqual(range(0, 13, 25));
 });
 
-it("keeps a cell variable distinct from a function parameter", () => {
-  const code = "_x = 1\ndef f(_x__mo_abcd): return _x";
+it("keeps a cell variable distinct from a Unicode-equivalent parameter", () => {
+  const code = "_x = 1\ndef f(_x__ｍｏ_abcd): return _x";
   const source = PythonSource.fromCell({ id, code }, [
     range(0, 0, 2),
     range(1, 27, 29),
   ]);
   expect(source.text).toBe(
-    "_x__mmo_abcd = 1\ndef f(_x__mo_abcd): return _x__mmo_abcd",
+    "_x__mmo_abcd = 1\ndef f(_x__ｍｏ_abcd): return _x__mmo_abcd",
   );
 });
 
@@ -109,4 +109,23 @@ it("round trips every UTF-16 position without changing line endings", () => {
       );
     }
   }
+});
+
+it("removes this revision's tags and hides other cells' local names", () => {
+  const names = PythonSource.makeNameMap(
+    new Map([
+      ["mo_ab", "first"],
+      ["mo_abcd", "second"],
+      ["mmo_xy", "third"],
+    ]),
+  );
+  expect(
+    names.toEditorText(
+      "def _f__mo_ab(_mo_abcd__, _mo_abcd___) -> _X__mmo_xy: _v__mo_xy",
+    ),
+  ).toBe("def _f(_, __) -> _X: _v__mo_xy");
+  expect(names.isCompletionVisible("first", "_df__mo_ab")).toBe(true);
+  expect(names.isCompletionVisible("first", "_df__mo_abcd")).toBe(false);
+  expect(names.isCompletionVisible("first", "_mo_abcd___")).toBe(false);
+  expect(names.isCompletionVisible("first", "users")).toBe(true);
 });
