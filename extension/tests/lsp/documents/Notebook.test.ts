@@ -179,7 +179,8 @@ typeChecker.live(
       expect(report.uri).toBe(uri);
       const [diagnostic] = report.diagnostics;
       assert(typeof diagnostic.message === "string");
-      expect(diagnostic.message).toContain("_missing__mo_");
+      const tag = diagnostic.message.match(/__mo_\w+/)?.[0];
+      assert(tag);
       expect(diagnostic.range).toEqual(serverRange);
 
       const valueCell = notebook.cellAt(1).document;
@@ -197,20 +198,23 @@ typeChecker.live(
       expect(sourceMap.isCurrent()).toBe(false);
       expect(sourceMap.toEditorRange(uri, diagnostic.range)).toEqual(range);
       const external = VsCodeTest.Uri.file(NodePath.join(root, "other.py"));
-      const edits = Edits.fromWorkspaceEdit(sourceMap, {
+      const newName = "people" + tag;
+      const change = {
         documentChanges: [
           {
             textDocument: { uri: external.toString(), version: null },
-            edits: [{ range: diagnostic.range, newText: diagnostic.message }],
+            edits: [{ range: diagnostic.range, newText: newName }],
           },
         ],
-      });
+      };
+      const edits = Edits.fromWorkspaceEdit(sourceMap, change);
       assert(edits);
       const [edit] = edits;
       expect(edit.uri.toString()).toBe(external.toString());
       expect(edit.range.start.character).toBe(diagnostic.range.start.character);
-      expect(edit.newText).toContain("_missing");
-      expect(edit.newText).not.toContain("__mo_");
+      expect(edit.newText).toBe("people");
+      const rename = Edits.fromWorkspaceEdit(sourceMap, change, newName);
+      expect(rename?.[0].newText).toBe(newName);
     }).pipe(Effect.scoped, Effect.provide(tyLayer));
   }),
   30_000,

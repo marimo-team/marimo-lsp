@@ -23,12 +23,16 @@ export function fromTextEdits(
 /**
  * Collects the text edits for a rename or code action across cells and files.
  *
+ * Pass `newName` for renames. The user's replacement can contain a tag
+ * that was absent when the notebook was synchronized.
+ *
  * Returns `undefined` for the entire change if any location is unknown or
  * if it requires an unsupported operation such as creating a file.
  */
 export function fromWorkspaceEdit(
   sourceMap: Documents.SourceMap,
   edit: Lsp.WorkspaceEdit,
+  newName?: string,
 ) {
   const result: Languages.DocumentEdit[] = [];
   const changes = Object.entries(edit.changes ?? {}).map(([uri, edits]) => ({
@@ -44,7 +48,10 @@ export function fromWorkspaceEdit(
       // Even edits to external files can mention cell-local names.
       result.push({
         ...location.value,
-        newText: sourceMap.toEditorText(edit.newText),
+        newText:
+          edit.newText === newName
+            ? newName
+            : sourceMap.toEditorText(edit.newText),
       });
     }
   }

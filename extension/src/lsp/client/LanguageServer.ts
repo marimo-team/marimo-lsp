@@ -18,6 +18,7 @@ import * as Connection from "./Connection.ts";
 import * as Documents from "./Documents.ts";
 import * as CodeActions from "./features/CodeActions.ts";
 import * as Diagnostics from "./features/Diagnostics.ts";
+import * as DocumentFeatures from "./features/DocumentFeatures.ts";
 import * as Formatting from "./features/Formatting.ts";
 import * as Protocol from "./Protocol.ts";
 import * as Configuration from "./workspace/Configuration.ts";
@@ -87,6 +88,7 @@ const runSession = Effect.fn("LanguageServer.run")(function* (
       Diagnostics,
       Formatting,
       CodeActions,
+      DocumentFeatures,
       WatchedFiles,
       ...(options.resolveConfiguration ? [Configuration] : []),
     ],
@@ -110,6 +112,7 @@ const runSession = Effect.fn("LanguageServer.run")(function* (
   const session = yield* documents.synchronize(connection, workspaceFolders);
 
   yield* diagnostics.register(session);
+  yield* DocumentFeatures.register(connection, session);
   yield* Formatting.register(connection, session);
   yield* CodeActions.register(connection, session, diagnostics.forRange);
 

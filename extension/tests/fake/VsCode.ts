@@ -465,6 +465,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       registerCodeLensProvider: () => Effect.void,
       registerDocumentFormatter: () => Effect.void,
       registerRangeFormatter: () => Effect.void,
+      registerDocumentProviders: () => Effect.void,
       registerCodeActions: () => Effect.void,
     },
     notebooks: {
