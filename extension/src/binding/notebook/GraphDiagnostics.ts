@@ -14,24 +14,17 @@ import * as OpenNotebooks from "./OpenNotebooks.ts";
 /** Reports graph errors as the user edits, even before a kernel starts. */
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
-    const code = yield* VsCode.Service;
+    const { DiagnosticSeverity, Range, languages, workspace } =
+      yield* VsCode.Service;
     const notebooks = yield* OpenNotebooks.Service;
-    const collection =
-      yield* code.languages.createDiagnosticCollection("marimo");
+    const collection = yield* languages.createDiagnosticCollection("marimo");
     const scope = yield* Effect.scope;
 
-    // A cycle involves the whole cell. Anchor it at the start when marimo
-    // doesn't identify a particular definition.
+    // marimo reports cycles on the whole cell, without a source range.
     function toRange(range: typeof Schemas.Range.Type | null) {
-      if (!range) {
-        return new code.Range(0, 0, 0, 0);
-      }
-      return new code.Range(
-        range.start.line,
-        range.start.character,
-        range.end.line,
-        range.end.character,
-      );
+      if (!range) return new Range(0, 0, 0, 0);
+      const { start, end } = range;
+      return new Range(start.line, start.character, end.line, end.character);
     }
 
     const publish = Effect.fnUntraced(function* ({
@@ -43,7 +36,6 @@ export const layer = Layer.effectDiscard(
         const diagnostics: vscode.Diagnostic[] = [];
         for (const finding of analysis[id].diagnostics) {
           const { kind, source, message, range, related } = finding;
-
           const cycle = kind === "cycle-dependencies";
           if (!cycle && kind !== "multiple-definitions") {
             continue;
@@ -52,7 +44,7 @@ export const layer = Layer.effectDiscard(
           diagnostics.push({
             source,
             code: kind,
-            severity: code.DiagnosticSeverity.Error,
+            severity: DiagnosticSeverity.Error,
             message,
             range: toRange(range),
             relatedInformation: related
@@ -78,7 +70,7 @@ export const layer = Layer.effectDiscard(
     });
 
     // The shared analysis stream includes edits and ends on notebook close.
-    yield* code.workspace.watchNotebooks(NOTEBOOK_TYPE, {
+    yield* workspace.watchNotebooks(NOTEBOOK_TYPE, {
       opened: (document) =>
         notebooks
           .observeAnalysis(document)

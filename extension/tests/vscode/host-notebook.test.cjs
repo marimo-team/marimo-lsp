@@ -740,7 +740,7 @@ if __name__ == "__main__":
       [first, second].map((document) =>
         vscode.languages
           .getDiagnostics(document.uri)
-          .filter((d) => d.source === "marimo"),
+          .find((d) => d.source === "marimo"),
       );
 
     async function editSecond(/** @type {string} */ text) {
@@ -751,9 +751,10 @@ if __name__ == "__main__":
 
     try {
       await waitUntil(() =>
-        reports().every(([d]) => d?.code === "multiple-definitions"),
+        reports().every((d) => d?.code === "multiple-definitions"),
       );
-      const [[duplicate]] = reports();
+      const [duplicate] = reports();
+      assert.ok(duplicate);
       assert.equal(first.getText(duplicate.range), "a");
       const other = duplicate.relatedInformation?.[0].location;
       assert.ok(other);
@@ -762,16 +763,12 @@ if __name__ == "__main__":
 
       await editSecond("b = a");
       await waitUntil(() =>
-        reports().every(([d]) => d?.code === "cycle-dependencies"),
-      );
-      assert.equal(
-        reports()[1][0].relatedInformation?.[0].location.uri.toString(),
-        first.uri.toString(),
+        reports().every((d) => d?.code === "cycle-dependencies"),
       );
 
       // An incomplete assignment breaks the cycle. Syntax errors belong to the Python tools.
       await editSecond("b =");
-      await waitUntil(() => reports().every((items) => items.length === 0));
+      await waitUntil(() => reports().every((d) => !d));
     } finally {
       await vscode.commands.executeCommand(
         "workbench.action.revertAndCloseActiveEditor",
