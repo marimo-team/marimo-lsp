@@ -27,6 +27,9 @@ Platform-specific builds include `uv`, so no separate installation is needed.
 
 ## Python Language Features
 
+marimo flags duplicate definitions and dependency cycles as you edit, even
+before you run a cell. Runtime exceptions appear in the cell output.
+
 Install [ty](https://marketplace.visualstudio.com/items?itemName=astral-sh.ty)
 or [Pyrefly](https://marketplace.visualstudio.com/items?itemName=meta.pyrefly)
 for type checking, completions, and navigation. Install
