@@ -59,6 +59,12 @@ export interface Interface {
     name?: string,
   ) => Effect.Effect<DiagnosticCollection, never, Scope.Scope>;
 
+  /** Registers inline commands above matching lines of source. */
+  readonly registerCodeLensProvider: (
+    selector: vscode.DocumentSelector,
+    provider: vscode.CodeLensProvider,
+  ) => Effect.Effect<void, never, Scope.Scope>;
+
   /** Registers a formatter for entire documents, including individual notebook cells. */
   readonly registerDocumentFormatter: (
     selector: vscode.DocumentSelector,
@@ -104,6 +110,17 @@ export const layer = Layer.effect(
         set: (uri: vscode.Uri, diagnostics: readonly vscode.Diagnostic[]) =>
           Effect.sync(() => collection.set(uri, diagnostics)),
       };
+    });
+
+    const registerCodeLensProvider = Effect.fn(
+      "Languages.registerCodeLensProvider",
+    )(function* (
+      selector: vscode.DocumentSelector,
+      provider: vscode.CodeLensProvider,
+    ) {
+      yield* Scoped.acquireDisposable(() =>
+        vscode.languages.registerCodeLensProvider(selector, provider),
+      );
     });
 
     const registerDocumentFormatter = Effect.fn(
@@ -176,6 +193,7 @@ export const layer = Layer.effect(
 
     return Service.of({
       createDiagnosticCollection,
+      registerCodeLensProvider,
       registerDocumentFormatter,
       registerRangeFormatter,
       registerCodeActions,

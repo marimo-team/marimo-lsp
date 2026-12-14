@@ -174,14 +174,14 @@
       "editor/title": [
         {
           "command": "marimo.openAsMarimoNotebook",
-          "when": "resourceLangId == python && !notebookType",
+          "when": "resourceLangId == python && !notebookType && resource in marimo.notebookSources",
           "group": "navigation"
         }
       ]
     }
   },
   "activationEvents": [
-    "onStartupFinished"
+    "onLanguage:python"
   ],
   "extensionPack": [
     "ms-python.python",

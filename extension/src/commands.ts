@@ -163,8 +163,8 @@ type NotebookCellCommandTarget = {
  * VS Code exposes `executeCommand` as a string plus `any[]`; it does not
  * publish a machine-readable signature registry. Keep this small catalog
  * aligned with the call sites and verify its enumerable IDs against VS Code
- * in the extension integration suite. `vscode.openWith` is executable but is
- * not returned by `commands.getCommands()`.
+ * in the extension integration suite. `commands.getCommands()` omits some
+ * executable commands, including `setContext` and `vscode.openWith`.
  */
 interface VscodeCommandMap {
   readonly "extension.open": {
@@ -185,6 +185,10 @@ interface VscodeCommandMap {
   };
   readonly "outline.focus": {
     readonly args: [];
+    readonly result: void;
+  };
+  readonly setContext: {
+    readonly args: [key: string, value: unknown];
     readonly result: void;
   };
   readonly "vscode.openWith": {
