@@ -34,9 +34,10 @@ export function onBuildClientCapabilities(draft: Lsp.ClientCapabilities): void {
 export const register = Effect.fn("CodeActions.register")(function* (
   connection: Connection.Interface,
   session: Documents.Session,
-  toServerDiagnostics: (
-    diagnostics: readonly vscode.Diagnostic[],
-  ) => Lsp.Diagnostic[],
+  diagnosticsForRange: (
+    document: vscode.TextDocument,
+    range: vscode.Range,
+  ) => Effect.Effect<Lsp.Diagnostic[]>,
 ) {
   const provider = connection.capabilities.codeActionProvider;
   if (!provider) {
@@ -54,13 +55,22 @@ export const register = Effect.fn("CodeActions.register")(function* (
       return [];
     }
 
+    const only = context.only?.value;
+    const diagnostics =
+      !only || only.startsWith(Lsp.CodeActionKind.QuickFix)
+        ? yield* diagnosticsForRange(document, range)
+        : [];
+    if (!sourceMap.value.isCurrent()) {
+      return [];
+    }
+
     const serverLocation = sourceMap.value.toServer(document, range);
     const actions = yield* connection.request(Lsp.CodeActionRequest.type, {
       textDocument: { uri: serverLocation.uri },
       range: serverLocation.range,
       context: {
-        diagnostics: toServerDiagnostics(context.diagnostics),
-        only: context.only ? [context.only.value] : undefined,
+        diagnostics,
+        only: only ? [only] : undefined,
         triggerKind: context.triggerKind,
       },
     });

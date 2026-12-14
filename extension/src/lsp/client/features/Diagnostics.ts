@@ -2,13 +2,18 @@
  * Publishes language server diagnostics on the corresponding VS Code documents.
  * @module
  */
-import { Effect, Option, Stream } from "effect";
+import { Effect, Option, Stream, SubscriptionRef } from "effect";
 import type * as vscode from "vscode";
 import * as Lsp from "vscode-languageserver-protocol";
 
 import * as VsCode from "../../../platform/VsCode.ts";
 import type * as Connection from "../Connection.ts";
 import type * as Documents from "../Documents.ts";
+
+interface Report {
+  readonly isCurrent: () => boolean;
+  readonly entries: { range: vscode.Range; diagnostic: Lsp.Diagnostic }[];
+}
 
 /** Advertises the diagnostic fields we can display in VS Code. */
 export function onBuildClientCapabilities(draft: Lsp.ClientCapabilities): void {
@@ -40,22 +45,36 @@ export const subscribe = Effect.fn("Diagnostics.subscribe")(function* (
     connection.serverInfo?.name,
   );
 
-  // VS Code returns our diagnostic objects in code action requests. Keep the
-  // original reports so the server gets its private fix data back unchanged.
-  const originals = new WeakMap<
-    vscode.Diagnostic,
-    {
-      readonly isCurrent: () => boolean;
-      readonly diagnostic: Lsp.Diagnostic;
-    }
+  const latest = new WeakMap<
+    vscode.TextDocument,
+    SubscriptionRef.SubscriptionRef<Report>
   >();
 
-  /** A change in another cell can invalidate a fix in an unchanged cell. */
-  const toServer = (diagnostics: readonly vscode.Diagnostic[]) =>
-    diagnostics.flatMap((diagnostic) => {
-      const original = originals.get(diagnostic);
-      return original?.isCurrent() ? [original.diagnostic] : [];
-    });
+  // VS Code captures diagnostics before we wait for notebook edits. Ruff needs
+  // the private fix data from the report for the updated notebook.
+  const forRange = Effect.fn("Diagnostics.forRange")(function* (
+    document: vscode.TextDocument,
+    range: vscode.Range,
+  ) {
+    const reports = latest.get(document);
+    if (!reports) {
+      return [];
+    }
+
+    const current = yield* SubscriptionRef.changes(reports).pipe(
+      Stream.filter((report) => report.isCurrent()),
+      Stream.interruptWhen(connection.closed),
+      Stream.timeout("5 seconds"),
+      Stream.runHead,
+    );
+    if (Option.isNone(current)) {
+      return [];
+    }
+
+    return current.value.entries.flatMap((entry) =>
+      range.intersection(entry.range) ? [entry.diagnostic] : [],
+    );
+  });
 
   /** Publishes buffered and subsequent reports until the scope closes. */
   const register = Effect.fn("Diagnostics.register")(function* (
@@ -74,6 +93,7 @@ export const subscribe = Effect.fn("Diagnostics.subscribe")(function* (
         }
 
         const diagnostics: vscode.Diagnostic[] = [];
+        const entries: Report["entries"] = [];
         for (const diagnostic of report.diagnostics) {
           const editorLocation = target.value.sourceMap.toEditor(
             report.uri,
@@ -102,20 +122,25 @@ export const subscribe = Effect.fn("Diagnostics.subscribe")(function* (
                   }
                 : diagnostic.code,
           };
-          originals.set(editorDiagnostic, {
-            isCurrent: target.value.sourceMap.isCurrent,
-            diagnostic,
-          });
+          entries.push({ range: editorDiagnostic.range, diagnostic });
           diagnostics.push(editorDiagnostic);
         }
 
         // An empty report clears the previous diagnostics for this document.
-        yield* collection.set(target.value.document.uri, diagnostics);
+        const document = target.value.document;
+        const next = { isCurrent: target.value.sourceMap.isCurrent, entries };
+        const previous = latest.get(document);
+        if (previous) {
+          yield* SubscriptionRef.set(previous, next);
+        } else {
+          latest.set(document, yield* SubscriptionRef.make(next));
+        }
+        yield* collection.set(document.uri, diagnostics);
       }),
     );
 
     yield* Effect.forkScoped(publish);
   });
 
-  return { register, toServer };
+  return { register, forRange };
 });

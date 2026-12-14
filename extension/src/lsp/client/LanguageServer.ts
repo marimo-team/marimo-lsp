@@ -79,7 +79,7 @@ export const run = Effect.fn("LanguageServer.run")(function* (
 
   yield* diagnostics.register(session);
   yield* Formatting.register(connection, session);
-  yield* CodeActions.register(connection, session, diagnostics.toServer);
+  yield* CodeActions.register(connection, session, diagnostics.forRange);
 
   return yield* Effect.andThen(
     connection.closed,

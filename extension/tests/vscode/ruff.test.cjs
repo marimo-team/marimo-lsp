@@ -116,7 +116,7 @@ suite("Ruff", () => {
     await waitForReports(consumer, (reports) => reports.length === 0);
   });
 
-  test("applies the quick fix for an unused import", async function () {
+  test("offers a quick fix immediately after editing another cell", async function () {
     this.timeout(60_000);
     await using cleanup = new AsyncDisposableStack();
     const notebook = await openNotebook(cleanup);
@@ -129,6 +129,13 @@ suite("Ruff", () => {
       cell,
       (reports) => reports.length === 1,
     );
+
+    // Ask before Ruff has republished the unused import for the new snapshot.
+    const other = notebook.cellAt(0).document;
+    const change = new vscode.WorkspaceEdit();
+    change.insert(other.uri, other.positionAt(0), "print(x)\n");
+    NodeAssert.ok(await vscode.workspace.applyEdit(change));
+
     /** @type {vscode.CodeAction[]} */
     const actions = await vscode.commands.executeCommand(
       "vscode.executeCodeActionProvider",
