@@ -43,7 +43,9 @@ def _(user):
 @app.cell
 def _():
     class _User:
-        pass
+        def label(self): ...
+    class _Admin(_User):
+        def label(self): return "admin"
     def load(name: str, limit: int) -> _User:
         return _User()
     return (load,)
@@ -157,6 +159,41 @@ def _(load):
     );
     assert.equal(type.uri.toString(), classCell.uri.toString());
     assert.equal(classCell.getText(type.range), "_User");
+
+    /** @type {vscode.Location[]} */
+    const implementations = await vscode.commands.executeCommand(
+      "vscode.executeImplementationProvider",
+      classCell.uri,
+      new vscode.Position(1, 9),
+    );
+    assert.ok(
+      implementations.some(
+        ({ uri, range }) =>
+          uri.toString() === classCell.uri.toString() &&
+          range.start.line === 3 &&
+          classCell.getText(range) === "label",
+      ),
+    );
+
+    /** @type {vscode.SemanticTokens} */
+    const tokens = await vscode.commands.executeCommand(
+      "vscode.provideDocumentSemanticTokens",
+      consumingCell.uri,
+    );
+    // Both servers highlight the names. Pyrefly also highlights punctuation.
+    const names = [];
+    let line = 0;
+    let column = 0;
+    for (let i = 0; i < tokens.data.length; i += 5) {
+      const [lines, offset, length] = tokens.data.subarray(i, i + 3);
+      line += lines;
+      column = lines ? offset : column + offset;
+      const text = consumingCell
+        .lineAt(line)
+        .text.slice(column, column + length);
+      if (text === "_df" || text === "users") names.push(text);
+    }
+    assert.deepEqual(names, ["_df", "_df", "users"]);
 
     /** @type {vscode.DocumentHighlight[]} */
     const highlights = await vscode.commands.executeCommand(

@@ -81,6 +81,11 @@ export interface DocumentProviders {
   readonly definition?: Provider<vscode.Location[]>;
   readonly declaration?: Provider<vscode.Location[]>;
   readonly typeDefinition?: Provider<vscode.Location[]>;
+  readonly implementation?: Provider<vscode.Location[]>;
+  readonly semanticTokens?: {
+    readonly legend: vscode.SemanticTokensLegend;
+    readonly provide: Provider<Uint32Array, []>;
+  };
   readonly documentHighlights?: Provider<vscode.DocumentHighlight[]>;
   readonly references?: Provider<
     vscode.Location[],
@@ -287,6 +292,8 @@ export const layer = Layer.effect(
         definition,
         declaration,
         typeDefinition,
+        implementation,
+        semanticTokens,
         documentHighlights,
         references,
         prepareRename,
@@ -353,6 +360,29 @@ export const layer = Layer.effect(
           vscode.languages.registerTypeDefinitionProvider(selector, {
             provideTypeDefinition: atPosition(typeDefinition),
           }),
+        );
+      }
+      if (implementation) {
+        yield* Scoped.acquireDisposable(() =>
+          vscode.languages.registerImplementationProvider(selector, {
+            provideImplementation: atPosition(implementation),
+          }),
+        );
+      }
+      if (semanticTokens) {
+        yield* Scoped.acquireDisposable(() =>
+          vscode.languages.registerDocumentSemanticTokensProvider(
+            selector,
+            {
+              async provideDocumentSemanticTokens(document, token) {
+                const data = await runRequest(token, () =>
+                  semanticTokens.provide(document),
+                );
+                return data && new vscode.SemanticTokens(data);
+              },
+            },
+            semanticTokens.legend,
+          ),
         );
       }
       if (documentHighlights) {

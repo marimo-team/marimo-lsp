@@ -24,6 +24,13 @@ export function onBuildClientCapabilities(draft: Lsp.ClientCapabilities) {
   draft.textDocument.definition = {};
   draft.textDocument.declaration = {};
   draft.textDocument.typeDefinition = {};
+  draft.textDocument.implementation = {};
+  draft.textDocument.semanticTokens = {
+    requests: { full: true },
+    tokenTypes: Object.values(Lsp.SemanticTokenTypes),
+    tokenModifiers: Object.values(Lsp.SemanticTokenModifiers),
+    formats: [Lsp.TokenFormat.Relative],
+  };
   draft.textDocument.documentHighlight = {};
   draft.textDocument.references = {};
   draft.textDocument.rename = { prepareSupport: true };
@@ -97,6 +104,37 @@ function toLocations(
         : sourceMap.toEditor(location.uri, location.range),
     ),
   );
+}
+
+/** Maps each token's width and its distance from the previous token in the cell. */
+function toSemanticTokens(
+  sourceMap: Documents.SourceMap,
+  result: Lsp.SemanticTokens | null,
+  uri: string,
+) {
+  if (!result) return undefined;
+  const data = new Uint32Array(result.data);
+  let line = 0;
+  let serverColumn = 0;
+  let editorColumn = 0;
+  // Each group encodes a line delta, column delta, length, type and modifiers.
+  // A new line resets both columns. Rewriting a name never changes its line.
+  for (let i = 0; i < data.length; i += 5) {
+    if (data[i]) {
+      line += data[i];
+      serverColumn = 0;
+      editorColumn = 0;
+    }
+    serverColumn += data[i + 1];
+    const { start, end } = sourceMap.toEditorRange(
+      uri,
+      Lsp.Range.create(line, serverColumn, line, serverColumn + data[i + 2]),
+    );
+    data[i + 1] = start.character - editorColumn;
+    data[i + 2] = end.character - start.character;
+    editorColumn = start.character;
+  }
+  return data;
 }
 
 function toCompletionList(
@@ -262,7 +300,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
       : undefined;
   });
 
-  // Definition, declaration and type definition all map a position to locations.
+  // Navigation requests all map a position to locations.
   const navigation =
     (type: typeof Lsp.DefinitionRequest.type) =>
     (document: vscode.TextDocument, position: vscode.Position) =>
@@ -315,6 +353,22 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
       : undefined,
     typeDefinition: capabilities.typeDefinitionProvider
       ? navigation(Lsp.TypeDefinitionRequest.type)
+      : undefined,
+    implementation: capabilities.implementationProvider
+      ? navigation(Lsp.ImplementationRequest.type)
+      : undefined,
+    semanticTokens: capabilities.semanticTokensProvider?.full
+      ? {
+          legend: capabilities.semanticTokensProvider.legend,
+          provide: (document) =>
+            request(
+              document,
+              undefined,
+              Lsp.SemanticTokensRequest.type,
+              ({ uri }) => ({ textDocument: { uri } }),
+              toSemanticTokens,
+            ),
+        }
       : undefined,
     documentHighlights: capabilities.documentHighlightProvider
       ? (document, position) =>
