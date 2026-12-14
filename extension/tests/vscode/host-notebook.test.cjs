@@ -11,7 +11,7 @@ const {
   setTimeout: delay,
 } = require("node:timers/promises");
 const vscode = require("vscode");
-const { PythonExtension } = require("@vscode/python-extension");
+const { PythonEnvironments } = require("@vscode/python-environments");
 const { CommandIds } = require("../../src/commands/CommandIds.gen.ts");
 const { createTestContext } = require("./helpers.cjs");
 
@@ -65,33 +65,36 @@ function outputText(cell) {
  */
 async function selectKernel(notebook, environmentChoice = "repository") {
   const editor = await vscode.window.showNotebookDocument(notebook);
-  const python = await PythonExtension.api();
-  await python.environments.refreshEnvironments();
+  const python = await PythonEnvironments.api();
+  await python.refreshEnvironments(undefined);
+  const environments = await python.getEnvironments("all");
   const executable = path.resolve(
     __dirname,
     "../../../.venv",
     process.platform === "win32" ? "Scripts/python.exe" : "bin/python",
   );
-  const env = python.environments.known.find((env) => {
-    const isRepositoryEnvironment =
-      env.executable.uri?.fsPath === executable || env.path === executable;
+  const env = environments.find((env) => {
+    if (env.error) {
+      return false;
+    }
+    const isRepositoryEnvironment = env.execInfo.run.executable === executable;
     return environmentChoice === "repository"
       ? isRepositoryEnvironment
       : !isRepositoryEnvironment;
   });
   assert.ok(
     env,
-    `Python discovery did not find the ${environmentChoice} environment among ${python.environments.known.map((env) => env.path).join(", ")}`,
+    `Python discovery did not find the ${environmentChoice} environment among ${environments.map((env) => env.displayPath).join(", ")}`,
   );
   const selected = await vscode.commands.executeCommand(
     "notebook.selectKernel",
     {
       notebookEditor: editor,
-      id: `marimo-${env.path}`,
+      id: `marimo-${env.envId.managerId}:${env.environmentPath.toString()}`,
       extension: "marimo-team.vscode-marimo",
     },
   );
-  assert.ok(selected, `selected the controller for ${env.path}`);
+  assert.ok(selected, `selected the controller for ${env.displayPath}`);
   return editor;
 }
 

@@ -17,6 +17,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { MINIMUM_MARIMO_KERNEL_VERSION } from "../constants.ts";
 import * as ExtensionContext from "../platform/ExtensionContext.ts";
+import type * as Environments from "../python/Environments.ts";
 import * as WidgetHost from "../widgets/Host.ts";
 
 // The notebook stream also carries marimo's own notifications, such as widget updates.
@@ -49,8 +50,8 @@ export class StartError extends Data.TaggedError("Launcher.StartError")<{
 }> {}
 
 interface StartOptions {
-  /** Python executable used to import marimo and run the notebook. */
-  readonly pythonExecutable: string;
+  /** Python command used to import marimo and run the notebook. */
+  readonly python: Environments.Command;
   /** The child runs in the parent directory of this absolute notebook path. */
   readonly notebookPath: string;
 }
@@ -71,7 +72,7 @@ const decodeStartup = Schema.decodeUnknownEffect(
 );
 
 const startChild = Effect.fnUntraced(function* ({
-  pythonExecutable,
+  python,
   notebookPath,
 }: StartOptions) {
   const { extensionUri } = yield* ExtensionContext.Service;
@@ -81,8 +82,8 @@ const startChild = Effect.fnUntraced(function* ({
   const child = yield* spawner
     .spawn(
       ChildProcess.make(
-        pythonExecutable,
-        [hostDir, notebookPath, minimumVersion],
+        python.executable,
+        [...python.args, hostDir, notebookPath, minimumVersion],
         {
           cwd: NodePath.dirname(notebookPath),
           env: { PYTHONDONTWRITEBYTECODE: "1" },
@@ -126,7 +127,7 @@ const startChild = Effect.fnUntraced(function* ({
         ? "marimo is not installed"
         : `marimo ${startup.version} is installed`;
     return yield* new StartError({
-      message: `${installed} in the selected Python environment (${pythonExecutable}). Install marimo ${minimumVersion} or later there, or select another kernel.`,
+      message: `${installed} in the selected Python environment (${python.executable}). Install marimo ${minimumVersion} or later there, or select another kernel.`,
     });
   }
   yield* Effect.annotateCurrentSpan("marimo.version", startup.version);

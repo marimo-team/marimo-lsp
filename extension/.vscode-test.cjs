@@ -21,6 +21,7 @@ module.exports = defineConfig([
     env: { MARIMO_TEST_USER_DATA_DIR: userDataDir },
     installExtensions: [
       "ms-python.python",
+      "ms-python.vscode-python-envs",
       "ms-python.debugpy",
       "charliermarsh.ruff",
     ],

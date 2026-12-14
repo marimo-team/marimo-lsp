@@ -33,6 +33,7 @@ import * as Kernel from "../../host/notebook/Kernel.ts";
 import { LocalCell } from "../../host/notebook/planCellEdit.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 import type * as Workspace from "../../platform/Workspace.ts";
+import type * as Environments from "../../python/Environments.ts";
 import type {
   Client as WidgetClient,
   WidgetEvent,
@@ -731,8 +732,8 @@ const makeNotebookState = Effect.fnUntraced(function* (
 
 /** Selects the Python executable and controller to use when starting or reusing a kernel. */
 export interface RunTarget {
-  /** Path to the Python interpreter that launches the kernel. */
-  readonly pythonExecutable: string;
+  /** Python command used to launch the kernel. */
+  readonly python: Environments.Command;
   /** Identifies the VS Code controller that displays the results. Omit for runs without a controller. */
   readonly controllerId?: string;
 }
@@ -832,7 +833,7 @@ export const make = Effect.fnUntraced(function* (
     const kernel = yield* kernels
       .open({
         notebookId,
-        pythonExecutable: target.pythonExecutable,
+        python: target.python,
         notebookPath: document.uri.fsPath,
       })
       .pipe(Scope.provide(child));
@@ -874,8 +875,7 @@ export const make = Effect.fnUntraced(function* (
     const current = yield* Ref.get(connectionState);
     if (
       current._tag === "Live" &&
-      current.connection.target.pythonExecutable === target.pythonExecutable &&
-      current.connection.target.controllerId === target.controllerId
+      Equal.equals(current.connection.target, target)
     ) {
       return current.connection.kernel;
     }

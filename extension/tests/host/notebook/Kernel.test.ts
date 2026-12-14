@@ -24,7 +24,7 @@ EffectTest.make(HostProcess.layer).effect(
     const subscribed = Promise.withResolvers<void>();
     const opening = yield* open({
       notebookPath: "/pending.py",
-      pythonExecutable: TestEnvironment.pythonExecutable,
+      python: TestEnvironment.python,
       notebookId: Schemas.NotebookId.make("pending"),
     }).pipe(
       Effect.provideService(FetchHttpClient.Fetch, async () => {
@@ -113,7 +113,7 @@ it.live(
     const notebookId = Schemas.NotebookId.make("file:///notebooks/revision.py");
     const opening = yield* open({
       notebookPath,
-      pythonExecutable: TestEnvironment.pythonExecutable,
+      python: TestEnvironment.python,
       notebookId,
     }).pipe(
       Effect.provideService(FetchHttpClient.Fetch, observe),
@@ -192,7 +192,7 @@ it.live(
 
     const kernel = yield* open({
       notebookPath,
-      pythonExecutable: TestEnvironment.pythonExecutable,
+      python: TestEnvironment.python,
       notebookId: Schemas.NotebookId.make("widget"),
     });
 

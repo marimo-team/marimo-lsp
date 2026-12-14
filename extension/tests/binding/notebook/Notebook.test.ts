@@ -77,7 +77,7 @@ const startNotebook = Effect.fnUntraced(function* (
     Effect.provideService(Kernel.Service, kernels),
   );
   yield* notebook.withRuntime(
-    { pythonExecutable: "python" },
+    { python: { executable: "python", args: [] } },
     () => Effect.void,
   );
 
