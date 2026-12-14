@@ -8,7 +8,6 @@ from typing import override
 import msgspec
 from marimo._ast.parse import MarimoFileError
 from marimo._core.document import Document, DocumentCell
-from marimo._server.host.analysis import CellAnalyzer
 
 from marimo_lsp import codec
 from marimo_lsp._generated import (
@@ -19,18 +18,21 @@ from marimo_lsp._generated import (
     ReleaseAnalysis,
     Rpcs,
 )
+from marimo_lsp.analysis import NotebookAnalyzer
 from marimo_lsp.result import Err, Ok
 
 
 class _Handlers(Rpcs):
-    """VS Code supplies no filename. The .py suffix selects marimo's Python format."""
+    """Handle notebook analysis and file conversion in the bundled interpreter."""
 
     def __init__(self) -> None:
-        self._analyzers: defaultdict[str, CellAnalyzer] = defaultdict(CellAnalyzer)
+        self._analyzers: defaultdict[str, NotebookAnalyzer] = defaultdict(
+            NotebookAnalyzer
+        )
 
     @override
     def analyze(self, call: Analyze.Call, /) -> Analyze.Result:
-        # Analysis depends on source, order and names (including setup).
+        """Analyze the cells in editor order using this notebook's cached state."""
         cells = (
             DocumentCell(
                 cell.id, cell.code, "_" if cell.name is msgspec.UNSET else cell.name
@@ -42,11 +44,13 @@ class _Handlers(Rpcs):
 
     @override
     def release_analysis(self, call: ReleaseAnalysis.Call, /) -> ReleaseAnalysis.Result:
+        """Discard the dependency graph and name ranges for this notebook key."""
         self._analyzers.pop(call.payload, None)
         return Ok(None)
 
     @override
     def decode(self, call: Decode.Call, /) -> Decode.Result:
+        # VS Code supplies no filename. The .py suffix selects marimo's Python format.
         try:
             return Ok(codec.decode(call.payload, "notebook.py"))
         except (MarimoFileError, SyntaxError, ValueError) as exc:

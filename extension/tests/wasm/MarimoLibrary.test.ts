@@ -72,6 +72,10 @@ EffectTest.layer(Layer.merge(library(extensionDir), NodeFileSystem.layer))(
           diagnostics: [],
         });
         Vitest.expect(initial[definition].defs).toEqual(["x"]);
+        Vitest.expect(initial[definition].local_name_ranges).toEqual([
+          { start: { line: 0, character: 0 }, end: { line: 0, character: 4 } },
+          { start: { line: 1, character: 4 }, end: { line: 1, character: 8 } },
+        ]);
         const cells = ["x = 1", "x = 2", "z ="].map((code, i) => ({
           id: CellId.make(String(i)),
           code,
