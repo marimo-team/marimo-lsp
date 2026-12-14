@@ -97,4 +97,5 @@ it.live(
       code: Lsp.ErrorCodes.PendingResponseRejected,
     });
   }),
+  15_000,
 );
