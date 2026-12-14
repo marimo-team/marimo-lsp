@@ -23,24 +23,22 @@ scripts or apps.
    to manage the notebook's dependencies with `uv`, then run a cell
 
 Open an existing marimo `.py` file with **"marimo: Open as marimo notebook"**.
-The default marimo language server is bundled. Platform-specific builds also
-include `uv`, so no separate installation is needed.
+Platform-specific builds include `uv`, so no separate installation is needed.
 
 ## Python Language Features
 
-We recommend [ty](https://marketplace.visualstudio.com/items?itemName=astral-sh.ty)
-for Python completions and type diagnostics, and
+Install [ty](https://marketplace.visualstudio.com/items?itemName=astral-sh.ty)
+or [Pyrefly](https://marketplace.visualstudio.com/items?itemName=meta.pyrefly)
+for type checking, completions, and navigation. Install
 [Ruff](https://marketplace.visualstudio.com/items?itemName=charliermarsh.ruff)
-for linting and formatting. Both are optional; you can edit and run notebooks
-without them. marimo uses their extensions or binaries configured through
-`marimo.ty.path` / `marimo.ruff.path` and does not install them automatically.
+for linting and formatting. All three VS Code extensions are optional.
 
-## Commands and Settings
+marimo uses the extensions you enable and their existing settings. Configure
+each tool as you would for a Python file, including project rules in
+`pyproject.toml`. If both type checkers are enabled, both can report diagnostics.
 
-Search **marimo** in the Command Palette or VS Code Settings for available
-commands and configuration. Use **marimo: Show diagnostics** to troubleshoot.
-To use an external Python language server, enable
-`marimo.disableManagedLanguageFeatures`.
+Public names are available across cells. Names such as `_df` are local to
+their cell, so renaming `_df` leaves other cells alone.
 
 ## Support
 

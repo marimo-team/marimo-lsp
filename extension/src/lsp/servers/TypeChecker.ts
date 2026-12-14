@@ -25,6 +25,8 @@ export interface Options {
   readonly bundledDirectory: string;
   /** The section the server requests through `workspace/configuration`. */
   readonly configurationSection: string;
+  /** Checks whether the user has enabled notebook support. */
+  readonly isEnabled?: (config: vscode.WorkspaceConfiguration) => boolean;
   /** Reads the executable preferences and server arguments from the launch settings. */
   readonly getCommand: (config: vscode.WorkspaceConfiguration) => Effect.Effect<
     {
@@ -76,6 +78,13 @@ export const layer = (options: Options) =>
           executableName,
         );
         const root = code.Uri.file(cwd);
+        if (options.isEnabled) {
+          const settings = yield* code.workspace.getConfiguration(
+            options.configurationSection,
+            root,
+          );
+          if (!options.isEnabled(settings)) return;
+        }
         const launchSettings = yield* code.workspace.getConfiguration(
           options.name,
           root,
