@@ -364,6 +364,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
         },
       },
       getWorkspaceFolders: Effect.succeed([]),
+      subscribeConfigurationChanges: Effect.succeed(Stream.never),
       getNotebookDocuments: Effect.map(
         SubscriptionRef.get(notebooks),
         (state) => Array.from(state.documents),

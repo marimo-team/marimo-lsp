@@ -176,6 +176,12 @@ export interface Interface {
     section: string,
     scope?: vscode.ConfigurationScope,
   ) => Effect.Effect<vscode.WorkspaceConfiguration>;
+  /** Buffers settings changes from the moment the subscription is acquired. */
+  readonly subscribeConfigurationChanges: Effect.Effect<
+    Stream.Stream<vscode.ConfigurationChangeEvent>,
+    never,
+    Scope.Scope
+  >;
   readonly registerNotebookSerializer: (
     notebookType: string,
     impl: NotebookSerializer,
@@ -270,6 +276,9 @@ export const layer = Layer.effect(
       getNotebookDocuments: Effect.sync(() => api.notebookDocuments),
       getTextDocuments: Effect.sync(() => api.textDocuments),
       getConfiguration,
+      subscribeConfigurationChanges: Scoped.subscribeEvent(
+        api.onDidChangeConfiguration,
+      ),
       registerNotebookSerializer,
       watchNotebooks: makeWatchNotebooks(api),
       subscribeNotebookCloses: Scoped.subscribeEvent(

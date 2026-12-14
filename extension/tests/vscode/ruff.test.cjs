@@ -42,12 +42,12 @@ def _():
   return notebook;
 }
 
-async function setNotebookSetting(
+async function setSetting(
   /** @type {AsyncDisposableStack} */ cleanup,
   /** @type {string} */ key,
   /** @type {unknown} */ value,
 ) {
-  const config = vscode.workspace.getConfiguration("notebook");
+  const config = vscode.workspace.getConfiguration();
   const previous = config.inspect(key)?.globalValue;
   await config.update(key, value, vscode.ConfigurationTarget.Global);
   cleanup.defer(async () => {
@@ -73,6 +73,22 @@ async function waitForReports(
 }
 
 suite("Ruff", () => {
+  test("stops and restarts Ruff for an open notebook when the setting changes", async function () {
+    this.timeout(60_000);
+    await using cleanup = new AsyncDisposableStack();
+    const notebook = await openNotebook(cleanup);
+    const cell = notebook.cellAt(0).document;
+    await waitForReports(cell, (reports) => reports.length === 1);
+
+    {
+      await using settings = new AsyncDisposableStack();
+      await setSetting(settings, "ruff.enable", false);
+      await waitForReports(cell, (reports) => reports.length === 0);
+    }
+
+    await waitForReports(cell, (reports) => reports.length === 1);
+  });
+
   test("tracks dependencies across cells and clears reports for deleted cells", async function () {
     this.timeout(60_000);
     await using cleanup = new AsyncDisposableStack();
@@ -154,7 +170,7 @@ suite("Ruff", () => {
   test("organizes imports across cells and fixes unused imports on save", async function () {
     this.timeout(60_000);
     await using cleanup = new AsyncDisposableStack();
-    await setNotebookSetting(cleanup, "codeActionsOnSave", {
+    await setSetting(cleanup, "notebook.codeActionsOnSave", {
       "notebook.source.fixAll.ruff": "explicit",
     });
 
@@ -244,7 +260,7 @@ suite("Ruff", () => {
     this.timeout(60_000);
     await using cleanup = new AsyncDisposableStack();
     const notebook = await openNotebook(cleanup);
-    await setNotebookSetting(cleanup, "formatOnSave.enabled", true);
+    await setSetting(cleanup, "notebook.formatOnSave.enabled", true);
 
     const cell = notebook.cellAt(1).document;
     const edit = new vscode.WorkspaceEdit();
