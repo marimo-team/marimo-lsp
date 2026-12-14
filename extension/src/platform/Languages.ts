@@ -51,6 +51,61 @@ export interface CodeAction {
   readonly edits: readonly DocumentEdit[];
 }
 
+function toWorkspaceEdit(edits: readonly DocumentEdit[]) {
+  const result = new vscode.WorkspaceEdit();
+  for (const edit of edits) {
+    result.replace(edit.uri, edit.range, edit.newText);
+  }
+  return result;
+}
+
+type Provider<A, Args extends unknown[] = [position: vscode.Position]> = (
+  document: vscode.TextDocument,
+  ...args: Args
+) => Effect.Effect<A | undefined, Error>;
+
+/**
+ * Groups the document providers supported by one language server.
+ *
+ * Omit unsupported features. A provider can return `undefined` when its
+ * result no longer applies to the document.
+ */
+export interface DocumentProviders {
+  readonly hover?: Provider<vscode.Hover>;
+  readonly signatureHelp?: vscode.SignatureHelpProviderMetadata & {
+    readonly provide: Provider<vscode.SignatureHelp>;
+  };
+  readonly completion?: Provider<vscode.CompletionList>;
+  /** Characters that request completions automatically, such as `.` after a name. */
+  readonly completionTriggerCharacters?: readonly string[];
+  readonly definition?: Provider<vscode.Location[]>;
+  readonly references?: Provider<
+    vscode.Location[],
+    [position: vscode.Position, context: vscode.ReferenceContext]
+  >;
+  /** Selects the name to edit before VS Code prompts for its replacement. */
+  readonly prepareRename?: Provider<vscode.Range>;
+  readonly rename?: Provider<
+    readonly DocumentEdit[],
+    [position: vscode.Position, newName: string]
+  >;
+  readonly documentSymbols?: Provider<vscode.DocumentSymbol[], []>;
+  readonly inlayHints?: Provider<vscode.InlayHint[], [range: vscode.Range]>;
+}
+
+// VS Code distinguishes hierarchical symbols from SymbolInformation with instanceof.
+function toDocumentSymbol(item: vscode.DocumentSymbol): vscode.DocumentSymbol {
+  const symbol = new vscode.DocumentSymbol(
+    item.name,
+    item.detail,
+    item.kind,
+    item.range,
+    item.selectionRange,
+  );
+  symbol.children = item.children.map(toDocumentSymbol);
+  return symbol;
+}
+
 function toCodeActionKind(kind: string) {
   return vscode.CodeActionKind.Empty.append(kind);
 }
@@ -64,15 +119,20 @@ type CodeActionProvider = (
 /**
  * Registers language features for the current VS Code window.
  *
- * Each formatter returns edits for VS Code to apply, or `undefined` to skip
- * the request. Closing the registration scope removes the formatter and
- * interrupts any requests still in progress.
+ * Closing the registration scope removes its providers and interrupts
+ * their pending requests.
  */
 export interface Interface {
   /** Clears diagnostics when their documents close and disposes the collection with the scope. */
   readonly createDiagnosticCollection: (
     name?: string,
   ) => Effect.Effect<DiagnosticCollection, never, Scope.Scope>;
+
+  /** Registers the supplied providers for documents matching the selector. */
+  readonly registerDocumentProviders: (
+    selector: vscode.DocumentSelector,
+    providers: DocumentProviders,
+  ) => Effect.Effect<void, never, Scope.Scope>;
 
   /** Registers inline commands above matching lines of source. */
   readonly registerCodeLensProvider: (
@@ -100,10 +160,12 @@ export interface Interface {
   ) => Effect.Effect<void, never, Scope.Scope>;
 }
 
+/** Provides access to the current window's language registrations. */
 export class Service extends Context.Service<Service, Interface>()(
   "@marimo/Languages",
 ) {}
 
+/** Implements language registrations with the VS Code extension API. */
 export const layer = Layer.effect(
   Service,
   Effect.sync(() => {
@@ -195,10 +257,7 @@ export const layer = Layer.effect(
                 : undefined;
               const result = new vscode.CodeAction(action.title, kind);
               result.isPreferred = action.isPreferred;
-              result.edit = new vscode.WorkspaceEdit();
-              for (const edit of action.edits) {
-                result.edit.replace(edit.uri, edit.range, edit.newText);
-              }
+              result.edit = toWorkspaceEdit(action.edits);
               return result;
             });
           };
@@ -213,7 +272,112 @@ export const layer = Layer.effect(
       },
     );
 
+    const registerDocumentProviders = Effect.fn(
+      "Languages.registerDocumentProviders",
+    )(function* (
+      selector: vscode.DocumentSelector,
+      {
+        hover,
+        signatureHelp,
+        completion,
+        completionTriggerCharacters,
+        definition,
+        references,
+        prepareRename,
+        rename,
+        documentSymbols,
+        inlayHints,
+      }: DocumentProviders,
+    ) {
+      const runRequest = yield* Request.makeRunner;
+      if (hover) {
+        yield* Scoped.acquireDisposable(() =>
+          vscode.languages.registerHoverProvider(selector, {
+            provideHover: (document, position, token) =>
+              runRequest(token, () => hover(document, position)),
+          }),
+        );
+      }
+      if (signatureHelp) {
+        yield* Scoped.acquireDisposable(() =>
+          vscode.languages.registerSignatureHelpProvider(
+            selector,
+            {
+              provideSignatureHelp: (document, position, token) =>
+                runRequest(token, () =>
+                  signatureHelp.provide(document, position),
+                ),
+            },
+            signatureHelp,
+          ),
+        );
+      }
+      if (completion) {
+        yield* Scoped.acquireDisposable(() =>
+          vscode.languages.registerCompletionItemProvider(
+            selector,
+            {
+              provideCompletionItems: (document, position, token) =>
+                runRequest(token, () => completion(document, position)),
+            },
+            ...(completionTriggerCharacters ?? []),
+          ),
+        );
+      }
+      if (definition) {
+        yield* Scoped.acquireDisposable(() =>
+          vscode.languages.registerDefinitionProvider(selector, {
+            provideDefinition: (document, position, token) =>
+              runRequest(token, () => definition(document, position)),
+          }),
+        );
+      }
+      if (references) {
+        yield* Scoped.acquireDisposable(() =>
+          vscode.languages.registerReferenceProvider(selector, {
+            provideReferences: (document, position, context, token) =>
+              runRequest(token, () => references(document, position, context)),
+          }),
+        );
+      }
+      if (rename) {
+        yield* Scoped.acquireDisposable(() =>
+          vscode.languages.registerRenameProvider(selector, {
+            prepareRename: prepareRename
+              ? (document, position, token) =>
+                  runRequest(token, () => prepareRename(document, position))
+              : undefined,
+            async provideRenameEdits(document, position, newName, token) {
+              const edits = await runRequest(token, () =>
+                rename(document, position, newName),
+              );
+              return edits && toWorkspaceEdit(edits);
+            },
+          }),
+        );
+      }
+      if (documentSymbols) {
+        yield* Scoped.acquireDisposable(() =>
+          vscode.languages.registerDocumentSymbolProvider(selector, {
+            provideDocumentSymbols: async (document, token) =>
+              (await runRequest(token, () => documentSymbols(document)))?.map(
+                toDocumentSymbol,
+              ),
+          }),
+        );
+      }
+      if (inlayHints) {
+        yield* Scoped.acquireDisposable(() =>
+          vscode.languages.registerInlayHintsProvider(selector, {
+            provideInlayHints: (document, range, token) =>
+              runRequest(token, () => inlayHints(document, range)),
+          }),
+        );
+      }
+    });
+
     return Service.of({
+      registerDocumentProviders,
       createDiagnosticCollection,
       registerCodeLensProvider,
       registerDocumentFormatter,
