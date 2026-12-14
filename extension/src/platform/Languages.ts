@@ -6,6 +6,7 @@ import { Context, Effect, Layer, type Scope } from "effect";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
+import * as Request from "./VsCode/Request.ts";
 import * as Scoped from "./VsCode/Scoped.ts";
 
 /** Replaces the diagnostics for one editor document, including an empty report. */
@@ -108,7 +109,7 @@ export const layer = Layer.effect(
     const registerDocumentFormatter = Effect.fn(
       "Languages.registerDocumentFormatter",
     )(function* (selector: vscode.DocumentSelector, format: DocumentFormatter) {
-      const runRequest = yield* Scoped.makeRequestRunner;
+      const runRequest = yield* Request.makeRunner;
 
       yield* Scoped.acquireDisposable(() =>
         vscode.languages.registerDocumentFormattingEditProvider(selector, {
@@ -121,7 +122,7 @@ export const layer = Layer.effect(
     const registerRangeFormatter = Effect.fn(
       "Languages.registerRangeFormatter",
     )(function* (selector: vscode.DocumentSelector, format: RangeFormatter) {
-      const runRequest = yield* Scoped.makeRequestRunner;
+      const runRequest = yield* Request.makeRunner;
 
       yield* Scoped.acquireDisposable(() =>
         vscode.languages.registerDocumentRangeFormattingEditProvider(selector, {
@@ -141,7 +142,7 @@ export const layer = Layer.effect(
         kinds: readonly string[] | undefined,
         provide: CodeActionProvider,
       ) {
-        const runRequest = yield* Scoped.makeRequestRunner;
+        const runRequest = yield* Request.makeRunner;
 
         const provideCodeActions: vscode.CodeActionProvider["provideCodeActions"] =
           async (document, range, context, token) => {

@@ -1,32 +1,7 @@
 import * as Vitest from "@effect/vitest";
-import { Effect, Exit, Scope, Stream } from "effect";
+import { Effect, Stream } from "effect";
 
 import * as Scoped from "../../../src/platform/VsCode/Scoped.ts";
-
-Vitest.it.effect(
-  "reports pending requests as canceled when their provider closes",
-  () =>
-    Effect.gen(function* () {
-      const scope = yield* Scope.make();
-      const runRequest = yield* Scoped.makeRequestRunner.pipe(
-        Scope.provide(scope),
-      );
-      const pending = runRequest(
-        {
-          isCancellationRequested: false,
-          onCancellationRequested: () => ({ dispose() {} }),
-        },
-        () => Effect.never,
-      );
-      const canceled = Vitest.expect(pending).rejects.toMatchObject({
-        name: "Canceled",
-        message: "Canceled",
-      });
-
-      yield* Scope.close(scope, Exit.void);
-      yield* Effect.promise(() => canceled);
-    }),
-);
 
 Vitest.it.effect(
   "buffers events emitted during registration and disposes once",

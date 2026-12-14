@@ -7,6 +7,7 @@ import { Context, Data, Effect, Layer, Queue, Scope, Stream } from "effect";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
+import * as Request from "./VsCode/Request.ts";
 import * as Scoped from "./VsCode/Scoped.ts";
 
 export class FileSystemError extends Data.TaggedError(
@@ -120,7 +121,7 @@ export interface NotebookSerializer {
 export const makeNotebookSerializer = Effect.fnUntraced(function* (
   serializer: NotebookSerializer,
 ) {
-  const runRequest = yield* Scoped.makeRequestRunner;
+  const runRequest = yield* Request.makeRunner;
 
   const adapter: vscode.NotebookSerializer = {
     deserializeNotebook: (content, token) =>
