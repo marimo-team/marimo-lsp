@@ -18,7 +18,7 @@ const declaration = /^app[ \t]*(?::[^=\r\n]+)?=[ \t]*marimo\.App\(/m;
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const code = yield* VsCode.Service;
-    const sources = yield* code.createContextKey(
+    const sources = yield* VsCode.createContextKey(
       "marimo.notebookSources",
       Schema.Array(Schema.String),
     );

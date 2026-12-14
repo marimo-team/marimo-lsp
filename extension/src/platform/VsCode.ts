@@ -33,8 +33,6 @@ export interface Interface {
   readonly getExtensionUri: (
     id: string,
   ) => Effect.Effect<vscode.Uri | undefined>;
-  /** Creates a typed key for VS Code when clauses and clears it when the scope closes. */
-  readonly createContextKey: ReturnType<typeof makeCreateContextKey>;
   readonly window: Window.Interface;
   readonly commands: Commands.Interface;
   readonly workspace: Workspace.Interface;
@@ -59,19 +57,18 @@ export class Service extends Context.Service<Service, Interface>()(
   "@marimo/VsCode",
 ) {}
 
-/** Binds context keys to the commands for one VS Code window. */
-export const makeCreateContextKey = (commands: Commands.Interface) =>
-  Effect.fn("VsCode.createContextKey")(function* <A>(
-    key: string,
-    schema: Schema.Codec<A, unknown>,
-  ) {
-    const write = (value: unknown) =>
-      commands.executeVSCode("setContext", key, value);
-    yield* Effect.addFinalizer(() => write(undefined));
+/** Creates a typed key for VS Code when clauses and clears it when the scope closes. */
+export const createContextKey = Effect.fn("VsCode.createContextKey")(function* <
+  A,
+>(key: string, schema: Schema.Codec<A, unknown>) {
+  const code = yield* Service;
+  const write = (value: unknown) =>
+    code.commands.executeVSCode("setContext", key, value);
+  yield* Effect.addFinalizer(() => write(undefined));
 
-    const encode = Schema.encodeEffect(schema);
-    return { set: (value: A) => Effect.flatMap(encode(value), write) };
-  });
+  const encode = Schema.encodeEffect(schema);
+  return { set: (value: A) => Effect.flatMap(encode(value), write) };
+});
 
 export const layer = Layer.effect(
   Service,
@@ -93,14 +90,11 @@ export const layer = Layer.effect(
         catch: (cause) => new ParseUriError({ cause }),
       });
 
-    const commands = yield* Commands.Service;
-
     return Service.of({
       getExtensionUri,
-      createContextKey: makeCreateContextKey(commands),
       // namespaces
       window: yield* Window.Service,
-      commands,
+      commands: yield* Commands.Service,
       workspace: yield* Workspace.Service,
       env: yield* Env.Service,
       languages: yield* Languages.Service,
