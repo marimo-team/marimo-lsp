@@ -11,7 +11,10 @@ function createTestContext() {
 
   async function writeTempFile(fixture = "canonical.txt") {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "marimo-it-"));
-    stack.defer(() => fs.rm(dir, { recursive: true, force: true }));
+    // The kernel can finish writing __marimo__/session during cleanup.
+    stack.defer(() =>
+      fs.rm(dir, { recursive: true, force: true, maxRetries: 3 }),
+    );
     const file = path.join(dir, "notebook.py");
     await fs.copyFile(
       path.join(__dirname, "../fixtures/notebooks", fixture),
