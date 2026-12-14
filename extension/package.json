@@ -65,7 +65,8 @@
     "turbo": "^2.10.8",
     "vite": "npm:@voidzero-dev/vite-plus-core@1.4.0",
     "vite-plus": "1.4.0",
-    "vitest": "5.0.5"
+    "vitest": "5.0.5",
+    "vscode-languageserver-protocol": "3.18.0"
   },
   "contributes": {
     "configuration": {
