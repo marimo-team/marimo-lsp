@@ -38,7 +38,7 @@ def load_python(root: Path) -> dict | None:
     covered_branches = totals.get("covered_branches")
     num_branches = totals.get("num_branches")
     return {
-        "lines_pct": totals.get("percent_covered"),
+        "lines_pct": totals.get("percent_statements_covered"),
         "lines_covered": covered_lines,
         "lines_total": num_statements,
         "branches_pct": (
