@@ -19,5 +19,9 @@ const handlers = MarimoLibrary.Rpcs.toLayer({
 
 export const layer = Layer.effect(
   MarimoLibrary.Service,
-  RpcTest.makeClient(MarimoLibrary.Rpcs),
+  RpcTest.makeClient(MarimoLibrary.Rpcs).pipe(
+    Effect.map((client) =>
+      MarimoLibrary.Service.of({ ...client, preload: Effect.void }),
+    ),
+  ),
 ).pipe(Layer.provide(handlers));
