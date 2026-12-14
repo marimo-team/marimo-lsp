@@ -53,8 +53,8 @@ s = f"🍐 {«_π»}" """,
         "_x = 1\nfrom pkg import *",
     ],
 )
-def test_private_names(marked: str) -> None:
-    # Mark the exact source tokens. VS Code counts non-BMP characters twice.
+def test_find_local_name_ranges(marked: str) -> None:
+    # Each «...» marks one expected range. An emoji can occupy two UTF-16 units.
     code = marked.replace("«", "").replace("»", "")
     expected = []
     for line, text in enumerate(marked.splitlines()):
@@ -64,6 +64,6 @@ def test_private_names(marked: str) -> None:
             end = start + len(match[1].encode("utf-16-le")) // 2
             expected.append((line, start, line, end))
     assert [
-        (r.start.line, r.start.character, r.end.line, r.end.character)
-        for r in analysis.private_names(code)
+        (span.start.line, span.start.character, span.end.line, span.end.character)
+        for span in analysis.find_local_name_ranges(code)
     ] == expected

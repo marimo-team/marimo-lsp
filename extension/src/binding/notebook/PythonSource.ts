@@ -1,5 +1,5 @@
 /**
- * Gives cell-local Python names distinct spellings in a type checker's view of a notebook.
+ * Keeps cell-local names distinct when a type checker reads a notebook as one Python file.
  * @module
  */
 import type * as Schemas from "@marimo-team/host-protocol/Schemas";
@@ -8,74 +8,104 @@ type Position = typeof Schemas.Position.Type;
 type Range = typeof Schemas.Range.Type;
 type Cell = Pick<typeof Schemas.CellInput.Type, "id" | "code">;
 
-/** Projects a cell using the source-ordered private name ranges from the same revision. */
-export function make(
+/**
+ * Maps positions between the original cell and the Python text sent to the server.
+ *
+ * Lines and UTF-16 columns start at zero. Both sides measure positions
+ * from the start of this cell. If you combine cells into one document,
+ * account for each cell's starting line separately.
+ */
+export interface ProjectedCell {
+  /** The cell's source with a distinct spelling for each cell-local name. */
+  readonly text: string;
+  /** Maps an editor position to the server, keeping a cursor after a name at its new end. */
+  readonly toServerPosition: (position: Position) => Position;
+  /** Maps a server position back to the editor, collapsing added text to the name's end. */
+  readonly toEditorPosition: (position: Position) => Position;
+  /** Maps an editor selection to the corresponding range in the rewritten text. */
+  readonly toServerRange: (range: Range) => Range;
+  /** Maps a server range, such as a diagnostic, back to the original cell. */
+  readonly toEditorRange: (range: Range) => Range;
+}
+
+/**
+ * Rewrites the cell-local names that marimo identified in this revision.
+ *
+ * Pass the ranges in source order from the same revision as the cell.
+ * Keep the result until the server responds so you can map its ranges
+ * back to the text the user was editing.
+ *
+ * @example
+ * const source = PythonSource.fromCell(cell, analysis[cell.id].local_name_ranges)
+ * const cursor = source.toServerPosition(editorPosition)
+ */
+export function fromCell(
   { id, code }: Cell,
-  analysis: { readonly private_names: readonly Range[] },
-) {
-  const byLine = Map.groupBy(analysis.private_names, ({ end }) => end.line);
+  localNameRanges: readonly Range[],
+): ProjectedCell {
+  const rangesByLine = Map.groupBy(localNameRanges, ({ start }) => start.line);
   let text = code;
   let suffix = "";
-  if (byLine.size > 0) {
+  if (rangesByLine.size > 0) {
     // Escape underscores too so IDs like "a-b" and "a_45_b" stay distinct.
-    let tag =
-      "mo_" + id.replaceAll(/[^a-zA-Z0-9]/gu, (c) => `_${c.codePointAt(0)}_`);
-    // Avoid capturing references with an existing local or parameter.
-    const normalized = code.normalize("NFKC");
-    while (normalized.includes(tag)) tag = "m" + tag;
-    suffix = "__" + tag;
+    let cellTag =
+      "mo_" +
+      id.replaceAll(/[^a-zA-Z0-9]/gu, (char) => `_${char.codePointAt(0)}_`);
+    // Python normalizes identifiers before comparing them. Avoid a tag
+    // that could make a cell variable collide with a function parameter.
+    const normalizedCode = code.normalize("NFKC");
+    while (normalizedCode.includes(cellTag)) cellTag = "m" + cellTag;
+    suffix = "__" + cellTag;
 
-    // Capturing the separators preserves mixed line endings and trailing newlines.
+    // The split keeps each line ending immediately after its line.
     const parts = code.split(/(\r\n?|\n)/);
-    for (const [line, names] of byLine) {
+    for (const [line, ranges] of rangesByLine) {
       const original = parts[2 * line];
       let rewritten = "";
-      let from = 0;
-      for (const { start, end } of names) {
+      let copyFrom = 0;
+      for (const { start, end } of ranges) {
         const name = original.slice(start.character, end.character);
-        rewritten += original.slice(from, start.character);
-        // Keep exactly one leading underscore even for _ and __. Both
-        // spellings grow by suffix.length, so the same position map applies.
+        rewritten += original.slice(copyFrom, start.character);
+        // Names starting with two underscores can be public in marimo.
+        // Keep one leading underscore and add the same width for every name.
         rewritten +=
-          name === "_" || name === "__" ? `_${tag}_${name}` : name + suffix;
-        from = end.character;
+          name === "_" || name === "__" ? `_${cellTag}_${name}` : name + suffix;
+        copyFrom = end.character;
       }
-      parts[2 * line] = rewritten + original.slice(from);
+      parts[2 * line] = rewritten + original.slice(copyFrom);
     }
     text = parts.join("");
   }
 
-  /** A cursor just after a name stays after the entire generated name. */
-  function toServer({ line, character }: Position): Position {
-    let column = character;
-    for (const { end } of byLine.get(line) ?? []) {
+  function toServerPosition({ line, character }: Position): Position {
+    let serverColumn = character;
+    for (const { end } of rangesByLine.get(line) ?? []) {
       if (character < end.character) break;
-      column += suffix.length;
+      serverColumn += suffix.length;
     }
-    return { line, character: column };
+    return { line, character: serverColumn };
   }
 
-  /** Collapse the inserted suffix to the end of the original identifier. */
-  function toEditor({ line, character }: Position): Position {
-    let column = character;
-    for (const { end } of byLine.get(line) ?? []) {
-      if (column <= end.character) break;
-      column = Math.max(end.character, column - suffix.length);
+  function toEditorPosition({ line, character }: Position): Position {
+    let editorColumn = character;
+    for (const { end } of rangesByLine.get(line) ?? []) {
+      if (editorColumn <= end.character) break;
+      editorColumn = Math.max(end.character, editorColumn - suffix.length);
     }
-    return { line, character: column };
+    return { line, character: editorColumn };
   }
 
   return {
     text,
-    toServer,
-    toEditor,
-    toServerRange: ({ start, end }: Range): Range => ({
-      start: toServer(start),
-      end: toServer(end),
+    toServerPosition,
+    toEditorPosition,
+    toServerRange: ({ start, end }) => ({
+      start: toServerPosition(start),
+      end: toServerPosition(end),
     }),
-    toEditorRange: ({ start, end }: Range): Range => ({
-      start: toEditor(start),
-      end: toEditor(end),
+    toEditorRange: ({ start, end }) => ({
+      start: toEditorPosition(start),
+      end: toEditorPosition(end),
     }),
   };
 }

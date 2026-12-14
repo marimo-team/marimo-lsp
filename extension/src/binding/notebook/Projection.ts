@@ -1,6 +1,5 @@
 /**
  * Orders notebook cells for Python language servers.
- *
  * @module
  */
 import { Graph } from "effect";
@@ -10,29 +9,32 @@ import type * as Analysis from "./Analysis.ts";
 type Cells = Analysis.Snapshot["cells"];
 
 /**
- * Moves dependencies before their first use without changing the cell snapshots.
+ * Returns the original cell snapshots in dependency order.
  *
- * Visit cells and their parents in editor order.
+ * Visit cells and their dependencies in editor order. If an edit creates
+ * a cycle, include each cell once so the server can still analyze it.
  */
 export function fromSnapshot({ cells, analysis }: Analysis.Snapshot): Cells {
   const graph = Graph.directed<Cells[number], void>((mutable) => {
-    const nodes = Object.fromEntries(
+    const nodeByCellId = Object.fromEntries(
       cells.map((cell) => [cell.id, Graph.addNode(mutable, cell)]),
     );
 
     for (const { id } of cells) {
-      const dependencies = analysis[id].parents.map((parent) => nodes[parent]);
+      const dependencies = analysis[id].parents.map(
+        (parent) => nodeByCellId[parent],
+      );
 
+      // Node indices follow editor order, even when parent IDs arrive out of order.
       for (const dependency of dependencies.sort((a, b) => a - b)) {
-        Graph.addEdge(mutable, nodes[id], dependency, undefined);
+        Graph.addEdge(mutable, nodeByCellId[id], dependency, undefined);
       }
     }
   });
 
   const start = Array.from(Graph.indices(Graph.nodes(graph)));
 
-  // Prefer Graph.dfsPostOrder because Graph.topo throws on cycles. With edges
-  // pointing to dependencies, postorder gives a topological order for a DAG
-  // and still emits each cell once when an edit introduces a cycle.
+  // Edges point to dependencies, so postorder visits each dependency first.
+  // Graph.topo would throw on cycles.
   return Array.from(Graph.values(Graph.dfsPostOrder(graph, { start })));
 }

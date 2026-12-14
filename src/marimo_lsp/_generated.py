@@ -42,7 +42,7 @@ class CellAnalysis(msgspec.Struct, frozen=True):
     refs: list[str]
     parents: list[protocol.CellId]
     diagnostics: list[protocol.CellDiagnostic]
-    private_names: list[protocol.Range]
+    local_name_ranges: list[protocol.Range]
 
 
 class Decode:

@@ -38,7 +38,7 @@ def test_invalid_source_returns_a_codec_error() -> None:
     }
 
 
-def test_private_names_follow_the_analysis_cache_lifetime() -> None:
+def test_local_name_ranges_follow_the_analysis_cache_lifetime() -> None:
     key = "editor"
     first = {"id": "first", "code": "x = 1"}
     second = {"id": "second", "code": "_y = x"}
@@ -48,13 +48,13 @@ def test_private_names_follow_the_analysis_cache_lifetime() -> None:
         return _call("Analyze", {"key": key, "cells": cells})["value"]
 
     with patch.object(
-        analysis, "private_names", wraps=analysis.private_names
-    ) as locate:
+        analysis, "find_local_name_ranges", wraps=analysis.find_local_name_ranges
+    ) as find_ranges:
         assert analyze(first, second)["second"]["parents"] == ["first"]
         analyze(second, first)
         edited = analyze(first, edit)["second"]
         assert edited["diagnostics"][0]["kind"] == "invalid-syntax"
-        assert len(edited["private_names"]) == 2
+        assert len(edited["local_name_ranges"]) == 2
         analyze(edit)
         analyze(first, edit)
         assert _call("ReleaseAnalysis", key) == {"_tag": "Success", "value": None}
@@ -62,6 +62,6 @@ def test_private_names_follow_the_analysis_cache_lifetime() -> None:
         _call("ReleaseAnalysis", key)
 
     # Reordering reuses both cells. Removal and release each evict the first.
-    assert locate.call_args_list == [
+    assert find_ranges.call_args_list == [
         call(cell["code"]) for cell in (first, second, edit, first, first)
     ]

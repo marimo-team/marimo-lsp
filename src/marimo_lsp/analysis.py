@@ -1,6 +1,11 @@
 # Copyright 2026 Marimo. All rights reserved.
 
-"""Supplement marimo's dependency graph with cell-local Python identifiers."""
+"""Identify the names that marimo keeps local to each notebook cell.
+
+Two cells can each define `_data`. To keep those variables separate in a
+single Python document, the extension needs the location of every definition
+and reference that marimo would rename.
+"""
 
 from __future__ import annotations
 
@@ -23,89 +28,108 @@ if TYPE_CHECKING:
 
     from marimo._core.document import Document
 
-# This prefix cannot occur in a Python identifier. The tree is never executed.
-_MARKER = "cell:"
-_PREFIX = f"_{_MARKER}"
+# ScopedVisitor prefixes cell-local names with the cell ID. A colon makes
+# the prefix impossible to confuse with an identifier in the original code.
+_MARKER_CELL_ID = "cell:"
+_LOCAL_PREFIX = f"_{_MARKER_CELL_ID}"
+
+# Python's AST uses one-based line numbers and zero-based UTF-8 byte offsets.
+type _NameSpan = tuple[int, int, int]  # line, start, end (exclusive)
 
 
-class Analyzer:
-    """Keep only the current sources and their ranges for one open notebook."""
+class NotebookAnalyzer:
+    """Analyze successive revisions of one open notebook.
+
+    Reuse the same instance across edits. Each call updates marimo's dependency
+    graph and keeps name ranges only for cells in the current revision.
+    """
 
     def __init__(self) -> None:
-        self._analyze = CellAnalyzer()
-        self._ranges: dict[tuple[protocol.CellId, str], list[protocol.Range]] = {}
+        self._analyze_cells = CellAnalyzer()
+        self._range_cache: dict[tuple[protocol.CellId, str], list[protocol.Range]] = {}
 
     def __call__(self, document: Document) -> dict[protocol.CellId, CellAnalysis]:
-        """Reuse private ranges across edits that only affect other cells."""
-        findings = self._analyze(document)
-        ranges = {}
+        """Return dependencies, diagnostics and cell-local name ranges by cell ID."""
+        findings = self._analyze_cells(document)
+        current_ranges = {}
         result = {}
         for cell in document:
+            # Name ranges depend only on the cell's source, even if the graph changes.
             key = (cell.id, cell.code)
-            ranges[key] = (
-                self._ranges[key] if key in self._ranges else private_names(cell.code)
-            )
+            ranges = self._range_cache.get(key)
+            if ranges is None:
+                ranges = find_local_name_ranges(cell.code)
+            current_ranges[key] = ranges
             analysis = findings[cell.id]
             result[cell.id] = CellAnalysis(
                 defs=list(analysis.defs),
                 refs=list(analysis.refs),
                 parents=list(analysis.parents or ()),
                 diagnostics=list(analysis.diagnostics),
-                private_names=ranges[key],
+                local_name_ranges=ranges,
             )
-        self._ranges = ranges
+        self._range_cache = current_ranges
         return result
 
 
-def _parse(code: str, lines: list[str]) -> ast.Module:
+def _parse_for_names(code: str) -> ast.Module:
+    """Parse a cell, allowing a trailing dot while the user requests completion."""
     try:
         return module_compile(code)
     except SyntaxError as error:
         if not error.lineno or not error.offset or "." not in code:
             raise
-        # The parser points just past a dangling dot, often at a closing
-        # parenthesis. Ignore intervening whitespace and comments.
-        failure = (error.lineno, error.offset - 1)
+        # In `print(_df.)` the parser points at the closing parenthesis.
+        # Find the preceding token, skipping comments and line continuations.
+        error_position = (error.lineno, error.offset - 1)
         previous = None
         for token in tokenize.generate_tokens(io.StringIO(code).readline):
-            if token.start >= failure:
+            if token.start >= error_position:
                 break
             if token.type not in (tokenize.COMMENT, tokenize.NL):
                 previous = token
         if previous is None or previous.exact_type != tokenize.DOT:
             raise
-        # Blanking the dot preserves every original byte and UTF-16 offset.
-        row, col = previous.start
+        # Replace the dot with a space so later identifiers keep their offsets.
+        row, column = previous.start
+        lines = code.split("\n")
         line = lines[row - 1]
-        lines[row - 1] = line[:col] + " " + line[col + 1 :]
+        lines[row - 1] = line[:column] + " " + line[column + 1 :]
         return module_compile("\n".join(lines))
 
 
-def private_names(code: str) -> list[protocol.Range]:
-    """Locate the identifiers marimo mangles, in source order and UTF-16 units."""
+def find_local_name_ranges(code: str) -> list[protocol.Range]:
+    """Return the ranges of cell-local definitions and references in source order.
+
+    Each range covers one identifier in the original cell. Lines and UTF-16
+    columns start at zero and the end is exclusive. For example, in
+    `_x = obj._x` only the first `_x` belongs to the cell.
+
+    A trailing dot is allowed for completion. If analysis still fails, return
+    an empty list and leave syntax diagnostics to marimo's cell analyzer.
+    """
     if "_" not in code:
         return []
-    # Match compile_cell's normalization. Both spaces occupy one UTF-16 unit.
+    # Match compile_cell's handling of nonbreaking spaces.
     code = normalize_code(code).replace("\u00a0", " ")
-    lines = code.split("\n")
     try:
-        tree = _parse(code, lines)
-        ScopedVisitor(_MARKER).visit(tree)
+        tree = _parse_for_names(code)
+        ScopedVisitor(_MARKER_CELL_ID).visit(tree)
     except (SyntaxError, ValueError, tokenize.TokenError):
-        # CellAnalyzer reports syntax errors against the unmodified source.
         return []
 
-    # A later binding can undo an earlier rename in a nested function.
-    # Inspect the final tree, after the visitor has resolved forward references.
-    spans = []
+    # A later assignment can make an earlier reference local to a function.
+    # Wait for the visitor to resolve those references before collecting names.
+    spans: list[_NameSpan] = []
     bindings = []
     for node in ast.walk(tree):
         match node:
-            case ast.Name() if node.id.startswith(_PREFIX):
+            case ast.Name() if node.id.startswith(_LOCAL_PREFIX):
                 assert node.end_col_offset is not None
                 spans.append((node.lineno, node.col_offset, node.end_col_offset))
                 continue
-            # These names are strings on a larger node. Locate their tokens below.
+            # These nodes store names as strings. Their own ranges cover more
+            # than the identifier, so we need the original tokens as well.
             case (
                 ast.FunctionDef(name=name)
                 | ast.AsyncFunctionDef(name=name)
@@ -121,48 +145,54 @@ def private_names(code: str) -> list[protocol.Range]:
             case _:
                 continue
         bindings.extend(
-            (node, name.removeprefix(_PREFIX))
+            (node, name.removeprefix(_LOCAL_PREFIX))
             for name in names
-            if name and name.startswith(_PREFIX)
+            if name and name.startswith(_LOCAL_PREFIX)
         )
     if bindings:
         spans.extend(_binding_spans(code, bindings))
-    return [_range(lines, *span) for span in sorted(spans)]
+    utf8_lines = code.encode().split(b"\n")
+    return [_utf16_range(utf8_lines, span) for span in sorted(spans)]
 
 
 def _binding_spans(
     code: str,
     bindings: Sequence[tuple[ast.stmt | ast.alias | ast.pattern, str]],
-) -> Iterator[tuple[int, int, int]]:
-    # Token columns count code points. Index them by the AST's UTF-8 offsets.
-    tokens: dict[str, list[tuple[int, int, int]]] = {}
+) -> Iterator[_NameSpan]:
+    """Locate binding names within their enclosing AST nodes."""
+    tokens_by_name: dict[str, list[_NameSpan]] = {}
     for token in tokenize.generate_tokens(io.StringIO(code).readline):
         if token.type == tokenize.NAME and token.string.startswith("_"):
-            row, col = token.start
-            start = len(token.line[:col].encode())
+            # Python normalizes identifiers when parsing, but positions refer
+            # to the original spelling. Convert token columns to AST byte offsets.
+            row, column = token.start
+            start = len(token.line[:column].encode())
             end = start + len(token.string.encode())
-            tokens.setdefault(normalize("NFKC", token.string), []).append(
-                (row, start, end)
-            )
+            name = normalize("NFKC", token.string)
+            tokens_by_name.setdefault(name, []).append((row, start, end))
+
     for node, name in bindings:
         assert node.end_lineno is not None
         assert node.end_col_offset is not None
-        first = (node.lineno, node.col_offset)
-        last = (node.end_lineno, node.end_col_offset)
-        matches = tokens.get(name, [])
-        # In "from pkg import _x as _x" only the last name is the alias.
-        for row, start, end in (
-            reversed(matches) if isinstance(node, (ast.alias, ast.pattern)) else matches
-        ):
-            if first <= (row, start) and (row, end) <= last:
+        node_start = (node.lineno, node.col_offset)
+        node_end = (node.end_lineno, node.end_col_offset)
+        matches = tokens_by_name.get(name, [])
+        # Aliases and patterns bind the last match, as in `import _x as _x`.
+        if isinstance(node, (ast.alias, ast.pattern)):
+            matches = reversed(matches)
+        for row, start, end in matches:
+            if node_start <= (row, start) and (row, end) <= node_end:
                 yield row, start, end
+                # A global declaration can list the same name more than once.
                 if not isinstance(node, ast.Global):
                     break
 
 
-def _range(lines: list[str], row: int, start: int, end: int) -> protocol.Range:
+def _utf16_range(utf8_lines: list[bytes], span: _NameSpan) -> protocol.Range:
+    """Convert a Python identifier span to editor coordinates."""
+    row, start, end = span
     line = row - 1
-    encoded = lines[line].encode()
+    encoded = utf8_lines[line]
 
     def position(offset: int) -> protocol.Position:
         units = len(encoded[:offset].decode().encode("utf-16-le")) // 2
