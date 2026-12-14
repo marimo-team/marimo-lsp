@@ -1,6 +1,6 @@
 import * as NodePath from "node:path";
 
-import { expect } from "@effect/vitest";
+import { assert, expect } from "@effect/vitest";
 import { Effect, Fiber, FileSystem, Layer, Option, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import * as Lsp from "vscode-languageserver-protocol";
@@ -12,6 +12,7 @@ import * as Documents from "../../../src/lsp/client/Documents.ts";
 import * as Protocol from "../../../src/lsp/client/Protocol.ts";
 import * as Notebook from "../../../src/lsp/documents/Notebook.ts";
 import * as VsCodeTest from "../../fake/VsCode.ts";
+import { Range } from "../../fake/VsCode/Text.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
 import * as TestEnvironment from "../../lib/TestEnvironment.ts";
 
@@ -105,6 +106,97 @@ it.live(
       yield* code.closeNotebook(notebook);
       expect(yield* waitForSync).toEqual(Option.none());
     }).pipe(Effect.scoped, Effect.provide(ruffLayer));
+  }),
+  30_000,
+);
+
+const typeChecker = EffectTest.make(
+  Notebook.layerForTypeCheckers.pipe(
+    Layer.provide(OpenNotebooks.layer),
+    Layer.provideMerge([VsCodeTest.layer, TestEnvironment.layer]),
+  ),
+);
+
+typeChecker.live(
+  "keeps rewrites with their request and rejects late unversioned diagnostics",
+  Effect.fn(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const executable = NodePath.join(
+      NodePath.dirname(TestEnvironment.pythonExecutable),
+      process.platform === "win32" ? "ty.exe" : "ty",
+    );
+    const documents = yield* Documents.Service;
+    const tyLayer = Connection.layer({
+      features: [documents],
+      initialize: {
+        processId: process.pid,
+        rootUri: null,
+        workspaceFolders: [],
+      },
+    }).pipe(
+      Layer.provide(
+        Protocol.layer(
+          ChildProcess.make(executable, ["server"], { cwd: root }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const connection = yield* Connection.Service;
+      const code = yield* VsCodeTest.Service;
+      const notebook = new VsCodeTest.NotebookDocument(
+        NOTEBOOK_TYPE,
+        VsCodeTest.Uri.file(NodePath.join(root, "example.py")),
+        new VsCodeTest.NotebookData([
+          new VsCodeTest.NotebookCellData(
+            2,
+            "_x = _missing",
+            LanguageId.Python,
+          ),
+          new VsCodeTest.NotebookCellData(2, "value = 1", LanguageId.Python),
+        ]),
+      );
+      const editedCell = notebook.cellAt(0).document;
+      yield* code.openNotebook(notebook);
+      const reports = yield* connection.subscribe(
+        Lsp.PublishDiagnosticsNotification.type,
+      );
+      const session = yield* documents.synchronize(connection);
+      const waitForSync = session
+        .waitForSync(editedCell)
+        .pipe(Effect.flatMap(Effect.fromOption));
+      // Cold Pyodide startup can exceed the editor's request timeout.
+      // Wait for ty to report the only error before requesting the source map.
+      const report = yield* reports.pipe(
+        Stream.filter((report) => report.diagnostics.length > 0),
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption),
+      );
+      const sourceMap = yield* waitForSync;
+      const range = new Range(0, 5, 0, 13);
+      const { uri, range: serverRange } = sourceMap.toServer(editedCell, range);
+      expect(report.uri).toBe(uri);
+      const [diagnostic] = report.diagnostics;
+      assert(typeof diagnostic.message === "string");
+      expect(diagnostic.message).toContain("_missing__mo_");
+      expect(diagnostic.range).toEqual(serverRange);
+
+      const valueCell = notebook.cellAt(1).document;
+      const valueRange = new Range(0, 0, 0, 5);
+      const valueUri = sourceMap.toServer(valueCell, valueRange).uri;
+      yield* code.notebookChange(notebook.editCell(0, "_x = 123"));
+      const updated = yield* waitForSync;
+      // An ordinary edit only replaces the edited cell. Removing the last
+      // tagged name also changes how reports for the other cell are read.
+      expect(updated.toServer(valueCell, valueRange).uri).toBe(valueUri);
+      expect(yield* session.resolveDocument(uri)).toEqual(Option.none());
+      yield* code.notebookChange(notebook.editCell(0, "public = 1"));
+      yield* waitForSync;
+      expect(yield* session.resolveDocument(valueUri)).toEqual(Option.none());
+      expect(sourceMap.isCurrent()).toBe(false);
+      expect(sourceMap.toEditorRange(uri, diagnostic.range)).toEqual(range);
+      expect(sourceMap.toEditorText(diagnostic.message)).not.toContain("__mo_");
+    }).pipe(Effect.scoped, Effect.provide(tyLayer));
   }),
   30_000,
 );

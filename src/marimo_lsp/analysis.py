@@ -73,11 +73,11 @@ class NotebookAnalyzer:
 
 
 def _parse_for_names(code: str) -> ast.Module:
-    """Parse a cell, allowing a trailing dot while the user requests completion."""
+    """Recover names while the user is typing an attribute or assignment."""
     try:
         return module_compile(code)
     except SyntaxError as error:
-        if not error.lineno or not error.offset or "." not in code:
+        if not error.lineno or not error.offset:
             raise
         # In `print(_df.)` the parser points at the closing parenthesis.
         # Find the preceding token, skipping comments and line continuations.
@@ -88,13 +88,19 @@ def _parse_for_names(code: str) -> ast.Module:
                 break
             if token.type not in (tokenize.COMMENT, tokenize.NL):
                 previous = token
-        if previous is None or previous.exact_type != tokenize.DOT:
+        if previous is None:
             raise
-        # Replace the dot with a space so later identifiers keep their offsets.
+        # Only repair the parse tree. Keep every identifier at its original
+        # offset and send the incomplete expression to the type checker.
         row, column = previous.start
         lines = code.split("\n")
         line = lines[row - 1]
-        lines[row - 1] = line[:column] + " " + line[column + 1 :]
+        if previous.exact_type == tokenize.DOT:
+            lines[row - 1] = line[:column] + " " + line[column + 1 :]
+        elif previous.exact_type == tokenize.EQUAL and not line[column + 1 :].strip():
+            lines[row - 1] = line + " 0"
+        else:
+            raise
         return module_compile("\n".join(lines))
 
 
@@ -105,8 +111,9 @@ def find_local_name_ranges(code: str) -> list[protocol.Range]:
     columns start at zero and the end is exclusive. For example, in
     `_x = obj._x` only the first `_x` belongs to the cell.
 
-    A trailing dot is allowed for completion. If analysis still fails, return
-    an empty list and leave syntax diagnostics to marimo's cell analyzer.
+    A trailing dot or unfinished assignment is allowed. If analysis still
+    fails, return no ranges. The type checker then sees the original cell
+    and may suggest its private names in other cells until the next edit.
     """
     if "_" not in code:
         return []

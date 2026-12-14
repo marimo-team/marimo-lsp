@@ -50,7 +50,7 @@ export const share = Effect.fnUntraced(function* (
       return changes.pipe(
         Stream.map((model) => model.cells),
         Stream.changesWith(sameSources),
-        Stream.debounce("150 millis"),
+        // Start immediately. While analysis runs, keep only the latest edit.
         Stream.buffer({ capacity: 1, strategy: "sliding" }),
         Stream.filter(() => !document.isClosed),
         Stream.mapEffect(

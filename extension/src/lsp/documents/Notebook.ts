@@ -2,6 +2,8 @@
  * Sends notebook cells to a Python language server in dependency order.
  * @module
  */
+import * as NodePath from "node:path";
+
 import {
   Effect,
   Equal,
@@ -9,6 +11,7 @@ import {
   HashMap,
   Layer,
   Option,
+  RcMap,
   Stream,
   SubscriptionRef,
 } from "effect";
@@ -18,6 +21,7 @@ import * as Lsp from "vscode-languageserver-protocol";
 import * as Analysis from "../../binding/notebook/Analysis.ts";
 import * as OpenNotebooks from "../../binding/notebook/OpenNotebooks.ts";
 import * as Projection from "../../binding/notebook/Projection.ts";
+import * as PythonSource from "../../binding/notebook/PythonSource.ts";
 import { LanguageId, NOTEBOOK_TYPE } from "../../constants.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 import type * as Connection from "../client/Connection.ts";
@@ -25,47 +29,67 @@ import * as Documents from "../client/Documents.ts";
 
 interface SyncedNotebook {
   readonly sourceMap: Documents.SourceMap;
-  readonly version: number;
+  readonly notebookVersion: number;
   readonly cells: ReadonlyMap<string, vscode.TextDocument>;
 }
 
-// VS Code serializes a Range as an array. LSP expects named start and end positions.
-function toServer(
-  document: vscode.TextDocument,
-  range?: vscode.Range,
-): Lsp.Location {
-  const start = range?.start ?? document.positionAt(0);
-  const end = range?.end ?? document.lineAt(document.lineCount - 1).range.end;
-  return Lsp.Location.create(
-    document.uri.toString(),
-    Lsp.Range.create(start, end),
-  );
+/** Records the revision when the notebook's set of generated tags last changed. */
+interface TagSet {
+  readonly signature: string;
+  readonly revision: number;
 }
 
-/** Builds the server's view of the notebook from one analyzed snapshot. */
-function toDidOpenParams(
+/** Builds the server documents and their source map from the same analysis. */
+function projectNotebook(
+  code: VsCode.Interface,
   notebook: vscode.NotebookDocument,
   snapshot: Analysis.Snapshot,
-): Lsp.DidOpenNotebookDocumentParams {
+  revision?: number,
+  previous?: TagSet,
+) {
   const cells: Lsp.NotebookCell[] = [];
   const cellTextDocuments: Lsp.TextDocumentItem[] = [];
+  const documents = new Map<string, vscode.TextDocument>();
+  const serverUris = new Map<vscode.TextDocument, string>();
+  const uriByTag = new Map<string, string>();
 
-  for (const cellSnapshot of Projection.fromSnapshot(snapshot)) {
-    const cell = cellSnapshot.cell;
-    const uri = cell.document.uri.toString();
-    const languageId = cell.document.languageId;
+  // Pyrefly can omit the version on diagnostics, so the URI must identify
+  // both the cell text and the tags needed to read the message. Replace
+  // only the edited cell's URI unless the set of tags changes.
+  let sources:
+    | ReadonlyMap<vscode.TextDocument, PythonSource.ProjectedCell>
+    | undefined;
+  let tagSet: TagSet | undefined;
+  if (revision !== undefined) {
+    const projection = PythonSource.fromSnapshot(snapshot);
+    sources = projection.sources;
+    const { signature } = projection;
+    tagSet =
+      previous?.signature === signature ? previous : { signature, revision };
+  }
 
+  for (const input of Projection.fromSnapshot(snapshot)) {
+    const { cell, version } = input;
+    const document = cell.document;
+    const uri = tagSet
+      ? `${document.uri.toString()}-${tagSet.revision}-${version}`
+      : document.uri.toString();
+    const languageId = document.languageId;
+    const source = sources?.get(document);
+    if (source?.tag) uriByTag.set(source.tag, uri);
+    serverUris.set(document, uri);
+    documents.set(uri, document);
     cells.push(Lsp.NotebookCell.create(cell.kind, uri));
     cellTextDocuments.push({
       uri,
       // The extension uses `mo-python` to avoid duplicate providers in VS Code.
       languageId: languageId === LanguageId.Python ? "python" : languageId,
-      version: cellSnapshot.version,
-      text: cellSnapshot.code,
+      version,
+      text: source?.text ?? input.code,
     });
   }
 
-  return {
+  const params: Lsp.DidOpenNotebookDocumentParams = {
     notebookDocument: {
       uri: notebook.uri.toString(),
       notebookType: notebook.notebookType,
@@ -74,6 +98,43 @@ function toDidOpenParams(
     },
     cellTextDocuments,
   };
+
+  function toEditorRange(uri: string, range: Lsp.Range) {
+    const document = documents.get(uri);
+    const { start, end } =
+      (document && sources?.get(document)?.toEditorRange(range)) ?? range;
+    return new code.Range(start.line, start.character, end.line, end.character);
+  }
+
+  const sourceMap: Documents.SourceMap = {
+    toEditorRange,
+    ...PythonSource.makeNameMap(uriByTag),
+    isCurrent: () =>
+      !notebook.isClosed &&
+      (notebook.version === params.notebookDocument.version ||
+        Analysis.isCurrent(notebook, snapshot)),
+    toServer(document, range) {
+      const uri = serverUris.get(document) ?? document.uri.toString();
+      // VS Code serializes ranges as arrays. LSP requires named endpoints.
+      const selection = Lsp.Range.create(
+        range?.start ?? document.positionAt(0),
+        range?.end ?? document.lineAt(document.lineCount - 1).range.end,
+      );
+      return Lsp.Location.create(
+        uri,
+        sources?.get(document)?.toServerRange(selection) ?? selection,
+      );
+    },
+    toEditor(uri, range) {
+      const target =
+        documents.get(uri)?.uri ??
+        (uri.startsWith("file:") ? code.Uri.parse(uri) : undefined);
+      return target
+        ? Option.some({ uri: target, range: toEditorRange(uri, range) })
+        : Option.none();
+    },
+  };
+  return { params, documents, sourceMap, tagSet };
 }
 
 /** Compares the latest snapshot with the cells last sent to the server. */
@@ -138,8 +199,7 @@ function toDidChangeParams(
  * Start synchronization after subscribing to diagnostics. A server can publish
  * its first report as soon as it receives an open notebook.
  */
-export const layer = Layer.effect(
-  Documents.Service,
+const make = (mode: "original" | "typeChecker") =>
   Effect.gen(function* () {
     const code = yield* VsCode.Service;
     const notebooks = yield* OpenNotebooks.Service;
@@ -148,76 +208,89 @@ export const layer = Layer.effect(
       connection: Connection.Interface,
     ) {
       // Each server can be at a different point in the shared analysis stream.
+      let revision = 0;
       const syncedSnapshots = yield* SubscriptionRef.make(
         HashMap.empty<vscode.NotebookDocument, SyncedNotebook>(),
       );
 
+      // ty suppresses diagnostics outside its workspace. Share a server-only
+      // folder for notebooks opened outside the workspace. Release it when the
+      // last notebook in the directory closes.
+      const folders = yield* code.workspace.getWorkspaceFolders;
+      const additionalFolders = yield* RcMap.make({
+        lookup: (directory: string) => {
+          const folder = {
+            name: NodePath.basename(directory),
+            uri: code.Uri.file(directory).toString(),
+          };
+          const change = Lsp.DidChangeWorkspaceFoldersNotification.type;
+          return Effect.acquireRelease(
+            connection.notify(change, {
+              event: { added: [folder], removed: [] },
+            }),
+            () =>
+              connection
+                .notify(change, { event: { added: [], removed: [folder] } })
+                .pipe(Effect.ignore({ log: true })),
+          );
+        },
+      });
+
       const syncNotebook = Effect.fnUntraced(
         function* (notebook: vscode.NotebookDocument) {
+          if (
+            mode === "typeChecker" &&
+            notebook.uri.scheme === "file" &&
+            connection.capabilities.workspace?.workspaceFolders
+              ?.changeNotifications &&
+            !folders.some((folder) =>
+              notebook.uri.toString().startsWith(folder.uri.toString() + "/"),
+            )
+          ) {
+            yield* RcMap.get(
+              additionalFolders,
+              NodePath.dirname(notebook.uri.fsPath),
+            );
+          }
           // VS Code can reopen the same URI as a different notebook.
           const notebookKey = Equal.byReferenceUnsafe(notebook);
-          let sent: Lsp.DidOpenNotebookDocumentParams | undefined;
+          let sent: ReturnType<typeof projectNotebook> | undefined;
 
           // Finish the write before releasing waiting requests or sending `didClose`.
           const sendSnapshot = Effect.fnUntraced(function* (
             snapshot: Analysis.Snapshot,
           ) {
-            const nextNotebook = toDidOpenParams(notebook, snapshot);
+            const next = projectNotebook(
+              code,
+              notebook,
+              snapshot,
+              mode === "typeChecker" ? ++revision : undefined,
+              sent?.tagSet,
+            );
             if (!sent) {
               yield* connection.notify(
                 Lsp.DidOpenNotebookDocumentNotification.type,
-                nextNotebook,
+                next.params,
               );
-              sent = nextNotebook;
+              sent = next;
             } else {
               const changeParams = toDidChangeParams(
-                sent.cellTextDocuments,
-                nextNotebook,
+                sent.params.cellTextDocuments,
+                next.params,
               );
               if (changeParams) {
                 yield* connection.notify(
                   Lsp.DidChangeNotebookDocumentNotification.type,
                   changeParams,
                 );
-                sent = nextNotebook;
+                sent = next;
               }
             }
 
-            const cells = new Map(
-              snapshot.cells.map((source) => [
-                source.cell.document.uri.toString(),
-                source.cell.document,
-              ]),
-            );
-            const version = sent.notebookDocument.version;
             const synced: SyncedNotebook = {
-              version,
-              cells,
-              // Reordering preserves positions. A notebook action can edit
-              // several cells, but every edit must belong to this snapshot.
-              sourceMap: {
-                isCurrent: () =>
-                  !notebook.isClosed &&
-                  (notebook.version === version ||
-                    Analysis.isCurrent(notebook, snapshot)),
-                toServer,
-                toEditor(uri, range) {
-                  const document = cells.get(uri);
-                  if (!document) {
-                    return Option.none();
-                  }
-
-                  return Option.some({
-                    uri: document.uri,
-                    range: new code.Range(
-                      range.start.line,
-                      range.start.character,
-                      range.end.line,
-                      range.end.character,
-                    ),
-                  });
-                },
-              },
+              notebookVersion: sent.params.notebookDocument.version,
+              cells: next.documents,
+              sourceMap: next.sourceMap,
             };
             yield* SubscriptionRef.update(
               syncedSnapshots,
@@ -235,9 +308,11 @@ export const layer = Layer.effect(
                 Lsp.DidCloseNotebookDocumentNotification.type,
                 {
                   notebookDocument: { uri: notebook.uri.toString() },
-                  cellTextDocuments: sent.cellTextDocuments.map((cell) => ({
-                    uri: cell.uri,
-                  })),
+                  cellTextDocuments: sent.params.cellTextDocuments.map(
+                    (cell) => ({
+                      uri: cell.uri,
+                    }),
+                  ),
                 },
               );
             }
@@ -251,6 +326,7 @@ export const layer = Layer.effect(
               Effect.ensuring(closeNotebook.pipe(Effect.ignore({ log: true }))),
             );
         },
+        Effect.scoped,
         Effect.ignore({ log: true }),
       );
 
@@ -279,11 +355,12 @@ export const layer = Layer.effect(
             continue;
           }
 
-          // Ruff pairs cell URIs with the version of the notebook we sent.
-          // The editor can already have newer source while analysis catches up.
+          // Ruff reports notebook versions. Type checkers report cell versions.
+          const expectedVersion =
+            mode === "typeChecker" ? document.version : synced.notebookVersion;
           if (
             document.isClosed ||
-            (version !== undefined && version !== synced.version) ||
+            (version !== undefined && version !== expectedVersion) ||
             !synced.sourceMap.isCurrent()
           ) {
             return Option.none();
@@ -336,9 +413,26 @@ export const layer = Layer.effect(
 
     return Documents.Service.of({
       onBuildClientCapabilities(draft) {
+        if (mode === "typeChecker") {
+          draft.workspace ??= {};
+          draft.workspace.workspaceFolders = true;
+        }
         draft.notebookDocument ??= { synchronization: {} };
       },
       synchronize,
     });
-  }),
+  });
+
+/** Preserves the original text and URIs for Ruff. */
+export const layer = Layer.effect(Documents.Service, make("original"));
+
+/**
+ * Gives type checkers a distinct spelling for each cell's local names.
+ *
+ * Cells keep their own line numbers. Use the session's source map to
+ * translate columns, cell URIs, and names in server responses.
+ */
+export const layerForTypeCheckers = Layer.effect(
+  Documents.Service,
+  make("typeChecker"),
 );
