@@ -8,7 +8,6 @@ import * as NodePath from "node:path";
 import { expect } from "@effect/vitest";
 import { Effect, FileSystem, Option, Result, Stream } from "effect";
 import { FetchHttpClient } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { MINIMUM_MARIMO_KERNEL_VERSION } from "../../src/constants.ts";
 import * as Launcher from "../../src/host/Launcher.ts";
@@ -23,7 +22,7 @@ const it = EffectTest.make(TestEnvironment.dependencies);
 const startTestHost = (notebookPath: string) =>
   Launcher.start({
     notebookPath,
-    pythonExecutable: TestEnvironment.pythonExecutable,
+    python: TestEnvironment.python,
   });
 
 it.live(
@@ -165,30 +164,15 @@ it.live(
   Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped();
-    const venv = NodePath.join(directory, "empty venv");
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const exitCode = yield* spawner.exitCode(
-      ChildProcess.make(
-        "uv",
-        ["venv", "--python", TestEnvironment.pythonExecutable, venv],
-        {
-          extendEnv: true,
-        },
-      ),
-    );
-    expect(exitCode).toBe(0);
-    const interpreter = NodePath.join(
-      venv,
-      process.platform === "win32" ? "Scripts/python.exe" : "bin/python",
-    );
+    // Ignore PYTHONPATH and site-packages. Dropping these flags would start a real host.
     const error = yield* Effect.flip(
       Launcher.start({
-        pythonExecutable: interpreter,
+        python: { ...TestEnvironment.python, args: ["-I", "-S"] },
         notebookPath: NodePath.join(directory, "notebook.py"),
       }),
     );
     expect(error.message).toContain("marimo is not installed");
-    expect(error.message).toContain(interpreter);
+    expect(error.message).toContain(TestEnvironment.pythonExecutable);
   }),
 );
 
@@ -238,7 +222,7 @@ it.live(
     yield* fs.makeDirectory(host, { recursive: true });
     yield* fs.writeFileString(NodePath.join(host, "__main__.py"), "pass\n");
     const error = yield* Launcher.start({
-      pythonExecutable: TestEnvironment.pythonExecutable,
+      python: TestEnvironment.python,
       notebookPath: NodePath.join(directory, "notebook.py"),
     }).pipe(
       Effect.provideService(ExtensionContext.Service, {

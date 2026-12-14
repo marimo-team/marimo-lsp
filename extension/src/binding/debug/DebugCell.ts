@@ -8,8 +8,8 @@ import type * as vscode from "vscode";
 
 import { defineCommand } from "../../commands.ts";
 import { MarimoCommands } from "../../commands/MarimoCommands.ts";
+import * as Debug from "../../platform/Debug.ts";
 import * as VsCode from "../../platform/VsCode.ts";
-import * as PythonExtension from "../../python/PythonExtension.ts";
 import * as Controllers from "../notebook/Controllers.ts";
 import * as OpenNotebooks from "../notebook/OpenNotebooks.ts";
 import * as Debugpy from "./Debugpy.ts";
@@ -18,7 +18,7 @@ import * as Debugpy from "./Debugpy.ts";
 export const make = Effect.gen(function* () {
   const code = yield* VsCode.Service;
   const controllers = yield* Controllers.Service;
-  const python = yield* PythonExtension.Service;
+  const debug = yield* Debug.Service;
   const notebooks = yield* OpenNotebooks.Service;
   const sessions = yield* FiberMap.make<vscode.NotebookDocument>();
 
@@ -39,14 +39,7 @@ export const make = Effect.gen(function* () {
 
     const start = Effect.gen(function* () {
       const selection = yield* controllers.resolveSelection(document);
-      const packagePath = yield* python.debuggerPackagePath;
-      if (!packagePath) {
-        yield* code.window.showErrorMessage(
-          "Install or enable the Python Debugger extension (ms-python.debugpy) to debug marimo cells.",
-        );
-        return;
-      }
-
+      const packagePath = yield* debug.debugpyPath;
       const isCurrent = () =>
         selection.isCurrent() &&
         !document.isClosed &&

@@ -41,7 +41,7 @@ const host = EffectTest.make(
     Layer.provideMerge([VsCodeTest.layer, TestEnvironment.layer]),
   ),
 );
-const target = { pythonExecutable: TestEnvironment.pythonExecutable };
+const target = { python: TestEnvironment.python };
 const cell = (source: string) =>
   new VsCodeTest.NotebookCellData(2, source, LanguageId.Python);
 
@@ -308,7 +308,10 @@ host.live(
 
     const firstCell = document.cellAt(0);
     const failed = yield* runCells(notebook, [firstCell], {
-      pythonExecutable: NodePath.join(directory, "missing-python"),
+      python: {
+        executable: NodePath.join(directory, "missing-python"),
+        args: [],
+      },
     }).pipe(Effect.result);
     expect(Result.isFailure(failed)).toBe(true);
     const resumed = yield* runCells(notebook, [firstCell]);
@@ -371,7 +374,7 @@ it.effect(
     const before = yield* snapshot;
     const replacement = yield* runCells(notebooks, [second], {
       controllerId: "B",
-      pythonExecutable: "/other/python",
+      python: { executable: "/other/python", args: [] },
     });
     yield* replacement.changes.pipe(Run.completed);
     const after = yield* snapshot;
@@ -443,15 +446,10 @@ host.live(
     expect((yield* Fiber.join(pending)).message).toContain("interrupted");
     expect(yield* Deferred.await(outcome)).toBe("cancelled");
     document.replaceCells([cell("12345")]);
-    // Two spellings of the repo interpreter exercise the target switch on every platform.
-    const executable = [
-      NodePath.dirname(TestEnvironment.pythonExecutable),
-      ".",
-      NodePath.basename(TestEnvironment.pythonExecutable),
-    ].join(NodePath.sep);
-    yield* runCells(notebook, document.getCells(), {
-      pythonExecutable: executable,
+    const replacement = yield* runCells(notebook, document.getCells(), {
+      python: { ...TestEnvironment.python, args: ["-u"] },
     });
+    expect(replacement.receipt.runtime_id).not.toBe(run.receipt.runtime_id);
     expect((yield* Fiber.join(reader)).cell).toBe(document.cellAt(0));
   }),
   { timeout: 30_000, concurrent: true },
