@@ -22,6 +22,9 @@ export function onBuildClientCapabilities(draft: Lsp.ClientCapabilities) {
   };
   draft.textDocument.completion = { completionItem: {} };
   draft.textDocument.definition = {};
+  draft.textDocument.declaration = {};
+  draft.textDocument.typeDefinition = {};
+  draft.textDocument.documentHighlight = {};
   draft.textDocument.references = {};
   draft.textDocument.rename = { prepareSupport: true };
   draft.textDocument.documentSymbol = {
@@ -252,6 +255,12 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
       : undefined;
   });
 
+  // Definition, declaration and type definition all map a position to locations.
+  const navigation =
+    (type: typeof Lsp.DefinitionRequest.type) =>
+    (document: vscode.TextDocument, position: vscode.Position) =>
+      request(document, position, type, toPositionParams, toLocations);
+
   yield* code.languages.registerDocumentProviders(session.selector, {
     hover: capabilities.hoverProvider
       ? (document, position) =>
@@ -292,13 +301,35 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
           )
       : undefined,
     definition: capabilities.definitionProvider
+      ? navigation(Lsp.DefinitionRequest.type)
+      : undefined,
+    declaration: capabilities.declarationProvider
+      ? navigation(Lsp.DeclarationRequest.type)
+      : undefined,
+    typeDefinition: capabilities.typeDefinitionProvider
+      ? navigation(Lsp.TypeDefinitionRequest.type)
+      : undefined,
+    documentHighlights: capabilities.documentHighlightProvider
       ? (document, position) =>
           request(
             document,
             position,
-            Lsp.DefinitionRequest.type,
+            Lsp.DocumentHighlightRequest.type,
             toPositionParams,
-            toLocations,
+            (sourceMap, highlights, uri) => {
+              // Pyrefly can include a definition from another cell. Highlights
+              // carry no URI, so check the name at each range in this cell.
+              const word = document.getWordRangeAtPosition(position);
+              if (!word) return undefined;
+              const name = document.getText(word);
+              return highlights
+                ?.map(({ range, kind }) => ({
+                  range: sourceMap.toEditorRange(uri, range),
+                  // LSP numbers Text, Read and Write from one, VS Code from zero.
+                  kind: (kind ?? Lsp.DocumentHighlightKind.Text) - 1,
+                }))
+                .filter(({ range }) => document.getText(range) === name);
+            },
           )
       : undefined,
     references: capabilities.referencesProvider
