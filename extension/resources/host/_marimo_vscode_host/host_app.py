@@ -142,6 +142,7 @@ def create_host_app(notebook_path: str, *, port: int, token: str) -> Starlette:
 
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncGenerator[None, None]:
+        """Keep the notebook session and editor bridge open while the app serves requests."""
         bridge = _EditorBridge(session_manager, config_manager)
         await bridge.open()
         context = HostContext(bridge=bridge, token=token, port=port)

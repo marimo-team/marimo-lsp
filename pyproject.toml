@@ -105,4 +105,5 @@ exclude_also = [
 
 [tool.uv]
 exclude-newer = "7 days"
+# Use a shorter cutoff for ty so we can test new releases with return type inference.
 exclude-newer-package = { marimo-base = false, ty = "24 hours" }
