@@ -83,7 +83,7 @@ export class Position implements vscode.Position {
   }
 }
 
-class Range implements vscode.Range {
+export class Range implements vscode.Range {
   readonly start: Position;
   readonly end: Position;
 

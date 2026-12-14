@@ -28,6 +28,10 @@ export class ParseUriError extends Data.TaggedError("VsCode.ParseUriError")<{
 }> {}
 
 export interface Interface {
+  /** Locates an installed extension without activating it. */
+  readonly getExtensionUri: (
+    id: string,
+  ) => Effect.Effect<vscode.Uri | undefined>;
   readonly window: Window.Interface;
   readonly commands: Commands.Interface;
   readonly workspace: Workspace.Interface;
@@ -38,6 +42,7 @@ export interface Interface {
   readonly NotebookCellKind: typeof vscode.NotebookCellKind;
   readonly NotebookEditorRevealType: typeof vscode.NotebookEditorRevealType;
   readonly NotebookRange: typeof vscode.NotebookRange;
+  readonly Range: typeof vscode.Range;
   readonly Uri: typeof vscode.Uri;
   readonly utils: {
     readonly parseUri: (
@@ -67,6 +72,8 @@ export const layer = Layer.effect(
       });
 
     return Service.of({
+      getExtensionUri: (id) =>
+        Effect.sync(() => vscode.extensions.getExtension(id)?.extensionUri),
       // namespaces
       window: yield* Window.Service,
       commands: yield* Commands.Service,
@@ -79,6 +86,7 @@ export const layer = Layer.effect(
       NotebookCellKind: vscode.NotebookCellKind,
       NotebookEditorRevealType: vscode.NotebookEditorRevealType,
       NotebookRange: vscode.NotebookRange,
+      Range: vscode.Range,
       Uri: vscode.Uri,
       utils: { parseUri },
     });

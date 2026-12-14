@@ -185,6 +185,10 @@ export interface FileSystem {
 
 export interface Interface {
   readonly fs: FileSystem;
+  /** Returns the open workspace folders in VS Code order, or an empty list for a loose file. */
+  readonly getWorkspaceFolders: Effect.Effect<
+    readonly vscode.WorkspaceFolder[]
+  >;
   readonly getNotebookDocuments: Effect.Effect<
     readonly vscode.NotebookDocument[]
   >;
@@ -283,6 +287,7 @@ export const layer = Layer.effect(
       fs: {
         writeFile,
       },
+      getWorkspaceFolders: Effect.sync(() => api.workspaceFolders ?? []),
       getNotebookDocuments: Effect.sync(() => api.notebookDocuments),
       getTextDocuments: Effect.sync(() => api.textDocuments),
       getConfiguration,

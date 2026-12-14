@@ -27,45 +27,30 @@ import * as Run from "../../../src/binding/notebook/Run.ts";
 import { NOTEBOOK_TYPE, LanguageId } from "../../../src/constants.ts";
 import * as FakeKernel from "../../fake/Kernel.ts";
 import * as FakeLibrary from "../../fake/MarimoLibrary.ts";
-import * as Fake from "../../fake/VsCode.ts";
+import * as VsCodeTest from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
-import { layer, pythonExecutable } from "../../lib/hostLayer.ts";
+import * as TestEnvironment from "../../lib/TestEnvironment.ts";
 
 const it = EffectTest.make(
   OpenNotebooks.layer.pipe(
-    Layer.provideMerge([Fake.layer, FakeKernel.layer, FakeLibrary.layer]),
+    Layer.provideMerge([VsCodeTest.layer, FakeKernel.layer, FakeLibrary.layer]),
   ),
 );
 const host = EffectTest.make(
-  OpenNotebooks.layer.pipe(Layer.provideMerge([Fake.layer, layer])),
+  OpenNotebooks.layer.pipe(
+    Layer.provideMerge([VsCodeTest.layer, TestEnvironment.layer]),
+  ),
 );
-const target = { pythonExecutable };
+const target = { pythonExecutable: TestEnvironment.pythonExecutable };
 const cell = (source: string) =>
-  new Fake.NotebookCellData(2, source, LanguageId.Python);
+  new VsCodeTest.NotebookCellData(2, source, LanguageId.Python);
 
 function editorDocument(...sources: string[]) {
-  return new Fake.NotebookDocument(
+  return new VsCodeTest.NotebookDocument(
     NOTEBOOK_TYPE,
-    Fake.Uri.file("/notebook.py"),
-    new Fake.NotebookData(sources.map(cell)),
+    VsCodeTest.Uri.file("/notebook.py"),
+    new VsCodeTest.NotebookData(sources.map(cell)),
   );
-}
-
-function replaceCell(doc: Fake.NotebookDocument, source: string) {
-  const removedCells = doc.getCells();
-  doc.replaceCells([cell(source)]);
-  return {
-    notebook: doc,
-    metadata: undefined,
-    cellChanges: [],
-    contentChanges: [
-      {
-        range: new Fake.NotebookRange(0, 1),
-        removedCells,
-        addedCells: doc.getCells(),
-      },
-    ],
-  };
 }
 
 const makeDocument = Effect.fnUntraced(function* (...sources: string[]) {
@@ -75,10 +60,10 @@ const makeDocument = Effect.fnUntraced(function* (...sources: string[]) {
     "notebook.py",
   );
   yield* fs.writeFileString(path, "import marimo\napp = marimo.App()\n");
-  return new Fake.NotebookDocument(
+  return new VsCodeTest.NotebookDocument(
     NOTEBOOK_TYPE,
-    Fake.Uri.file(path),
-    new Fake.NotebookData(sources.map(cell)),
+    VsCodeTest.Uri.file(path),
+    new VsCodeTest.NotebookData(sources.map(cell)),
   );
 });
 
@@ -102,36 +87,36 @@ function cellResults(state: Model) {
 it.effect(
   "lists open marimo documents and observes unsaved edits before a host exists",
   Effect.fn(function* () {
-    const fake = yield* Fake.Service;
+    const code = yield* VsCodeTest.Service;
     const notebooks = yield* OpenNotebooks.Service;
-    const doc = editorDocument("10");
-    yield* fake.openNotebook(doc);
-    yield* fake.openNotebook(
-      new Fake.NotebookDocument(
+    const document = editorDocument("10");
+    yield* code.openNotebook(document);
+    yield* code.openNotebook(
+      new VsCodeTest.NotebookDocument(
         "jupyter-notebook",
-        Fake.Uri.file("/other.ipynb"),
+        VsCodeTest.Uri.file("/other.ipynb"),
       ),
     );
-    expect(yield* notebooks.list).toEqual([doc]);
-    const changes = notebooks.observe(doc);
+    expect(yield* notebooks.list).toEqual([document]);
+    const changes = notebooks.observe(document);
     const first = yield* changes.pipe(
       Stream.runHead,
       Effect.flatMap(Effect.fromOption),
     );
-    expect(first.cells[0].cell).toBe(doc.cellAt(0));
+    expect(first.cells[0].cell).toBe(document.cellAt(0));
     expect(first.cells.map((c) => c.code)).toEqual(["10"]);
     expect(Option.isNone(first.runtime)).toBe(true);
 
-    yield* fake.notebookChange(replaceCell(doc, "20"));
+    yield* code.notebookChange(document.replaceCells([cell("20")]));
     const edited = yield* changes.pipe(
       Stream.filter((state) => state.cells[0]?.code === "20"),
       Stream.runHead,
       Effect.flatMap(Effect.fromOption),
     );
     expect(edited.id).toBe(first.id);
-    expect(edited.cells.map((c) => c.cell)).toEqual(doc.getCells());
+    expect(edited.cells.map((c) => c.cell)).toEqual(document.getCells());
     expect(first.cells[0].code).toBe("10");
-    yield* fake.closeNotebook(doc);
+    yield* code.closeNotebook(document);
     expect(yield* notebooks.list).toEqual([]);
   }),
 );
@@ -139,12 +124,12 @@ it.effect(
 it.live(
   "shares analysis and skips stale snapshots when a reader joins during an edit",
   Effect.fn(function* () {
-    const fake = yield* Fake.Service;
+    const code = yield* VsCodeTest.Service;
     const notebooks = yield* OpenNotebooks.Service;
-    const doc = editorDocument("before");
-    yield* fake.openNotebook(doc);
+    const document = editorDocument("before");
+    yield* code.openNotebook(document);
     const snapshots = yield* Queue.unbounded<Analysis.Snapshot>();
-    const stream = notebooks.observeAnalysis(doc);
+    const stream = notebooks.observeAnalysis(document);
     const reader = yield* stream.pipe(
       Stream.runForEach((snapshot) => Queue.offer(snapshots, snapshot)),
       Effect.forkScoped,
@@ -158,12 +143,12 @@ it.live(
     );
     expect(yield* current).toBe(initial);
 
-    yield* fake.notebookChange(replaceCell(doc, "after"));
+    yield* code.notebookChange(document.replaceCells([cell("after")]));
     const edited = yield* current;
     expect(edited).toBe(yield* Queue.take(snapshots));
     expect(edited.cells[0].code).toBe("after");
 
-    yield* fake.closeNotebook(doc);
+    yield* code.closeNotebook(document);
     yield* Fiber.join(reader);
   }),
 );
@@ -182,10 +167,10 @@ host.live(
     );
     const hidden = cell("1");
     hidden.metadata = { config: { hide_code: true } };
-    const document = new Fake.NotebookDocument(
+    const document = new VsCodeTest.NotebookDocument(
       NOTEBOOK_TYPE,
-      Fake.Uri.file(path),
-      new Fake.NotebookData([hidden]),
+      VsCodeTest.Uri.file(path),
+      new VsCodeTest.NotebookData([hidden]),
     );
     const notebook = yield* OpenNotebooks.Service;
     const state = yield* notebook
@@ -282,14 +267,14 @@ host.live(
     const source =
       "import marimo\napp = marimo.App()\n\n@app.cell\ndef _():\n    1\n    return\n";
     yield* fs.writeFileString(path, source);
-    const document = new Fake.NotebookDocument(
+    const document = new VsCodeTest.NotebookDocument(
       NOTEBOOK_TYPE,
-      Fake.Uri.file(path),
-      new Fake.NotebookData([cell("x = 23"), cell("print(x)\nx * 2")]),
+      VsCodeTest.Uri.file(path),
+      new VsCodeTest.NotebookData([cell("x = 23"), cell("print(x)\nx * 2")]),
     );
     const notebook = yield* OpenNotebooks.Service;
-    const fake = yield* Fake.Service;
-    yield* fake.openNotebook(document);
+    const code = yield* VsCodeTest.Service;
+    yield* code.openNotebook(document);
     const stream = notebook.observe(document);
     const ready = yield* Deferred.make<void>();
     const seen: ReturnType<typeof cellResults> = [];
@@ -358,7 +343,7 @@ host.live(
     );
     expect(HashMap.has(replaced.results, replaced.cells[0].id)).toBe(false);
     expect(yield* fs.readFileString(path)).toBe(source);
-    yield* fake.closeNotebook(document);
+    yield* code.closeNotebook(document);
     yield* Fiber.join(reader);
     expect(
       seen.some(({ results }) =>
@@ -460,9 +445,9 @@ host.live(
     document.replaceCells([cell("12345")]);
     // Two spellings of the repo interpreter exercise the target switch on every platform.
     const executable = [
-      NodePath.dirname(pythonExecutable),
+      NodePath.dirname(TestEnvironment.pythonExecutable),
       ".",
-      NodePath.basename(pythonExecutable),
+      NodePath.basename(TestEnvironment.pythonExecutable),
     ].join(NodePath.sep);
     yield* runCells(notebook, document.getCells(), {
       pythonExecutable: executable,
@@ -505,49 +490,52 @@ it.effect(
   Effect.fn(function* () {
     const first = editorDocument("x = 1");
     const second = editorDocument("x = 2");
-    const firstWindow = yield* OpenNotebooks.Service;
-    const firstEditor = yield* Fake.Service;
+    const firstWindowNotebooks = yield* OpenNotebooks.Service;
+    const firstWindow = yield* VsCodeTest.Service;
     const run = Effect.fnUntraced(function* (
       notebooks: OpenNotebooks.Interface,
-      doc: Fake.NotebookDocument,
+      document: VsCodeTest.NotebookDocument,
     ) {
-      const submitted = yield* runCells(notebooks, doc.getCells());
+      const submitted = yield* runCells(notebooks, document.getCells());
       const finished = yield* submitted.changes.pipe(Run.completed);
       return {
         runtime: submitted.receipt.runtime_id,
         source: finished.executions[0].execution.code_fingerprint,
       };
     });
-    yield* firstEditor.openNotebook(first);
-    const firstResult = yield* run(firstWindow, first);
+    yield* firstWindow.openNotebook(first);
+    const firstResult = yield* run(firstWindowNotebooks, first);
     expect(firstResult.source).toBe("x = 1");
-    const firstClosed = yield* firstWindow
+    const firstClosed = yield* firstWindowNotebooks
       .observe(first)
       .pipe(Stream.runDrain, Effect.forkScoped);
 
     yield* Effect.gen(function* () {
-      const notebooks = yield* OpenNotebooks.Service;
-      yield* (yield* Fake.Service).openNotebook(second);
-      const initial = yield* notebooks
+      const secondWindowNotebooks = yield* OpenNotebooks.Service;
+      const secondWindow = yield* VsCodeTest.Service;
+      yield* secondWindow.openNotebook(second);
+      const initial = yield* secondWindowNotebooks
         .observe(second)
         .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
       expect(initial.id).toBe(first.uri.toString());
       expect(Option.isNone(initial.runtime)).toBe(true);
       expect(HashMap.size(initial.results)).toBe(0);
-      const secondResult = yield* run(notebooks, second);
+      const secondResult = yield* run(secondWindowNotebooks, second);
       expect(secondResult.source).toBe("x = 2");
       expect(secondResult.runtime).not.toBe(firstResult.runtime);
 
-      yield* firstEditor.closeNotebook(first);
+      yield* firstWindow.closeNotebook(first);
       yield* Fiber.join(firstClosed);
-      expect(yield* run(notebooks, second)).toEqual(secondResult);
+      expect(yield* run(secondWindowNotebooks, second)).toEqual(secondResult);
     }).pipe(
-      Effect.provide(OpenNotebooks.layer.pipe(Layer.provideMerge(Fake.layer))),
+      Effect.provide(
+        OpenNotebooks.layer.pipe(Layer.provideMerge(VsCodeTest.layer)),
+      ),
     );
   }),
 );
 
-EffectTest.make(layer).live(
+EffectTest.make(TestEnvironment.layer).live(
   "keeps a code-mode insertion and its output when a run arrives during the workspace edit",
   Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -559,22 +547,25 @@ EffectTest.make(layer).live(
       "import marimo\napp = marimo.App()\n\n@app.cell\ndef _():\n    1\n    return\n\n@app.cell\ndef _():\n    2\n    return\n";
     yield* fs.writeFileString(path, source);
     // The user already deleted the second cell before first run.
-    const document = new Fake.NotebookDocument(
+    const document = new VsCodeTest.NotebookDocument(
       NOTEBOOK_TYPE,
-      Fake.Uri.file(path),
-      new Fake.NotebookData([cell("1")]),
+      VsCodeTest.Uri.file(path),
+      new VsCodeTest.NotebookData([cell("1")]),
     );
     const inserting = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
-    const editor = Fake.layerWith(
+    const vsCodeLayer = VsCodeTest.layerWith(
       {},
       {
         workspace: {
-          insertNotebookCells: (doc, insertions) =>
+          insertNotebookCells: (notebook, insertions) =>
             Effect.gen(function* () {
               yield* Deferred.succeed(inserting, undefined);
               yield* Deferred.await(release);
-              return yield* Fake.insertNotebookCells(doc, insertions);
+              return yield* VsCodeTest.insertNotebookCells(
+                notebook,
+                insertions,
+              );
             }),
         },
       },
@@ -617,7 +608,9 @@ async with cm.get_context() as ctx:
       expect(result.cell.metadata.name).toBe("external");
       expect(document.cellAt(1)).toBe(first);
       expect(yield* fs.readFileString(path)).toBe(source);
-    }).pipe(Effect.provide(OpenNotebooks.layer.pipe(Layer.provide(editor))));
+    }).pipe(
+      Effect.provide(OpenNotebooks.layer.pipe(Layer.provide(vsCodeLayer))),
+    );
   }),
   30_000,
 );
