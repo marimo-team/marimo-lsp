@@ -17,6 +17,7 @@ import * as vscode from "vscode";
 
 import * as Commands from "./Commands.ts";
 import * as Env from "./Env.ts";
+import * as Languages from "./Languages.ts";
 import * as Notebooks from "./Notebooks.ts";
 import * as Window from "./Window.ts";
 import * as Workspace from "./Workspace.ts";
@@ -36,6 +37,7 @@ export interface Interface {
   readonly commands: Commands.Interface;
   readonly workspace: Workspace.Interface;
   readonly env: Env.Interface;
+  readonly languages: Languages.Interface;
   readonly notebooks: Notebooks.Interface;
   readonly NotebookData: typeof vscode.NotebookData;
   readonly NotebookCellData: typeof vscode.NotebookCellData;
@@ -82,6 +84,7 @@ export const layer = Layer.effect(
       commands: yield* Commands.Service,
       workspace: yield* Workspace.Service,
       env: yield* Env.Service,
+      languages: yield* Languages.Service,
       notebooks: yield* Notebooks.Service,
       // data types
       NotebookData: vscode.NotebookData,
@@ -100,6 +103,7 @@ export const layer = Layer.effect(
     Workspace.layer,
     Commands.defaultLayer,
     Env.layer,
+    Languages.layer,
     Notebooks.layer,
   ]),
 );

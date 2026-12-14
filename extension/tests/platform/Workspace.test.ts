@@ -90,7 +90,10 @@ it.effect(
           },
         }),
       );
-      const rejected = expect(pending).rejects.toBeDefined();
+      const rejected = expect(pending).rejects.toMatchObject({
+        name: "Canceled",
+        message: "Canceled",
+      });
       yield* Deferred.await(started);
       cancel?.();
       yield* Effect.promise(() => rejected);

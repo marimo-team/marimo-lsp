@@ -1,6 +1,5 @@
 /**
- * Ties VS Code disposables and event listeners to the caller's scope.
- *
+ * Manages VS Code registrations and event listeners in the caller's scope.
  * @module
  */
 import { Effect, Queue, Scope, Stream } from "effect";

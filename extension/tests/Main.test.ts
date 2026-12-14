@@ -21,6 +21,7 @@ it.effect("routes command registration logs through the extension logger", () =>
     const python = Layer.succeed(PythonExtension.Service, {
       debuggerPackagePath: Effect.succeed(undefined),
       knownEnvironments: Effect.succeed([]),
+      observeActiveEnvironment: () => Stream.never,
       subscribeEnvironmentChanges: Effect.succeed(Stream.never),
       resolveEnvironment: () => Effect.succeed(Option.none()),
     });
