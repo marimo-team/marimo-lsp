@@ -45,6 +45,13 @@ test-py *args:
 test-ts *args:
     pnpm -C extension test {{args}}
 
+# Combine Vitest and VS Code hits in extension/coverage/typescript.
+[group('test')]
+coverage-ts:
+    just test-ts --coverage --coverage.reportsDirectory=coverage/typescript-vitest
+    MARIMO_TEST_COVERAGE=coverage/typescript-vscode/coverage-final.json just test-vscode
+    pnpm -C extension exec node scripts/coverage-report.mjs
+
 [group('test')]
 test-vscode *args:
     pnpm -C extension test:extension {{args}}

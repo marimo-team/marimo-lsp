@@ -1,7 +1,7 @@
-const { defineConfig } = require("@vscode/test-cli");
+const NodeFs = require("node:fs");
 const NodePath = require("node:path");
 
-const NodeFs = require("node:fs");
+const VsCodeTest = require("@vscode/test-cli");
 
 NodeFs.mkdirSync(NodePath.join(__dirname, ".vscode-test"), { recursive: true });
 
@@ -9,7 +9,7 @@ const userDataDir = NodeFs.mkdtempSync(
   NodePath.join(__dirname, ".vscode-test", "user-data-"),
 );
 
-module.exports = defineConfig([
+const tests = VsCodeTest.defineConfig([
   {
     label: "extension",
     files: "tests/vscode/*.test.cjs",
@@ -32,3 +32,18 @@ module.exports = defineConfig([
     },
   },
 ]);
+
+const coverage = process.env.MARIMO_TEST_COVERAGE;
+if (coverage) {
+  const [test] = tests;
+  test.mocha.require = [require.resolve("./scripts/vscode-coverage.mjs")];
+  test.env.MARIMO_TEST_COVERAGE = NodePath.resolve(coverage);
+  module.exports = import("./scripts/build-extension.mjs").then(
+    async (Build) => {
+      test.extensionDevelopmentPath = await Build.buildForCoverage();
+      return tests;
+    },
+  );
+} else {
+  module.exports = tests;
+}

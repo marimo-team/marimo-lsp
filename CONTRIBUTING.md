@@ -40,7 +40,12 @@ Run `just --list` to see all recipes, grouped into `lint`, `fix`, `test`,
 | `just fix`         | Autofix + format everything (py + ts)           |
 | `just test`        | Run all tests (`test-py` + `test-ts`)           |
 | `just test-vscode` | VS Code extension integration tests (slow)      |
+| `just coverage-ts` | Combine Vitest and VS Code extension coverage   |
 | `just build`       | Bundle the extension                            |
+
+Open `extension/coverage/typescript/lcov-report/index.html` to browse the combined report.
+The `typescript-vitest` and `typescript-vscode` directories under `coverage/`
+contain each suite’s results. The renderer runs in a separate webview and is excluded.
 
 Recipes that wrap pytest or vitest forward trailing args:
 

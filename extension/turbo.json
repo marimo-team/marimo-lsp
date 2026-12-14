@@ -16,7 +16,7 @@
     },
     "build:extension": {
       "outputs": ["dist/extension.js", "dist/extension.js.map"],
-      "inputs": ["src/**/*.ts", "package.json"],
+      "inputs": ["src/**/*.ts", "scripts/build-extension.mjs", "package.json"],
       "env": ["BUILD_NODE_VERSION", "MARIMO_FRONTEND_SOURCE_HASH"],
       "outputLogs": "new-only"
     },
