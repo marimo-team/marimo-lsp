@@ -33,7 +33,7 @@ export interface Interface {
   readonly closeTextEditorTab: (
     uri: vscode.Uri,
   ) => Effect.Effect<boolean | void>;
-  /** Emits visible documents initially and when editors or their text change. */
+  /** Emits visible documents when the editors, text, or language mode change. */
   readonly visibleTextDocumentChanges: Stream.Stream<
     readonly vscode.TextDocument[]
   >;
@@ -54,22 +54,25 @@ export const layer = Layer.effect(
     const visibleDocuments = () =>
       api.visibleTextEditors.map((editor) => editor.document);
     const visibleTextDocumentChanges = Stream.unwrap(
-      Scoped.subscribeEvent(
-        (emit) =>
-          vscode.Disposable.from(
-            api.onDidChangeVisibleTextEditors(() => emit(visibleDocuments())),
-            vscode.workspace.onDidChangeTextDocument((event) => {
-              if (event.contentChanges.length === 0) {
-                return;
-              }
-              const documents = visibleDocuments();
-              if (documents.includes(event.document)) {
-                emit(documents);
-              }
-            }),
-          ),
-        visibleDocuments,
-      ),
+      Scoped.subscribeEvent((emit) => {
+        const updateIfVisible = (document: vscode.TextDocument) => {
+          const documents = visibleDocuments();
+          if (documents.includes(document)) {
+            emit(documents);
+          }
+        };
+
+        return vscode.Disposable.from(
+          api.onDidChangeVisibleTextEditors(() => emit(visibleDocuments())),
+          // Changing a document's language reopens it without editing its contents.
+          vscode.workspace.onDidOpenTextDocument(updateIfVisible),
+          vscode.workspace.onDidChangeTextDocument((event) => {
+            if (event.contentChanges.length > 0) {
+              updateIfVisible(event.document);
+            }
+          }),
+        );
+      }, visibleDocuments),
     );
 
     const showSaveDialog = Effect.fn("Window.showSaveDialog")(function* (

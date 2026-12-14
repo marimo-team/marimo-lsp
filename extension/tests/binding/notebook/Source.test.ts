@@ -18,7 +18,7 @@ it.effect(
       const editor = VsCode.createTestTextEditor(document);
       yield* code.setActiveTextEditor(Option.some(editor));
       yield* TestClock.adjust("1 second");
-      return document.uri.toString();
+      return document.uri;
     });
 
     yield* Effect.scoped(

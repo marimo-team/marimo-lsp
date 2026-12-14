@@ -20,7 +20,7 @@ export const layer = Layer.effectDiscard(
     const code = yield* VsCode.Service;
     const sources = yield* VsCode.createContextKey(
       "marimo.notebookSources",
-      Schema.Array(Schema.String),
+      Schema.Array(VsCode.Schema.Uri),
     );
 
     yield* code.languages.registerCodeLensProvider(pythonFile, {
@@ -56,7 +56,8 @@ export const layer = Layer.effectDiscard(
               document.uri.scheme === pythonFile.scheme &&
               declaration.test(document.getText()),
           )
-          .map((document) => document.uri.toString()),
+          // VS Code translates URI objects to the correct scheme on remote hosts.
+          .map((document) => document.uri),
       ),
       Stream.changes,
       Stream.runForEach((uris) =>
