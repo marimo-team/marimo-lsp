@@ -8,6 +8,7 @@ from the notebook's own directory.
 """
 
 import json
+import logging
 import sys
 from typing import NoReturn
 
@@ -32,6 +33,19 @@ if __name__ == "__main__":
     if Version(marimo.__version__) < Version(sys.argv[2]):
         _fail(_tag="Outdated", version=marimo.__version__)
 
-    from _marimo_vscode_host.child import main
+    # Importing marimo's server mounts the browser UI, which marimo-base
+    # intentionally omits. VS Code only needs the API and virtual files.
+    def _host_log(record: logging.LogRecord) -> bool:
+        return not (
+            record.module == "assets"
+            and record.msg == "Static files not found, skipping mount"
+        )
+
+    logger = logging.getLogger("marimo")
+    logger.addFilter(_host_log)
+    try:
+        from _marimo_vscode_host.child import main
+    finally:
+        logger.removeFilter(_host_log)
 
     main()
