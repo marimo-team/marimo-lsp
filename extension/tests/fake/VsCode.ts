@@ -113,6 +113,7 @@ export interface Snapshot {
   readonly serializers: ReadonlyArray<string>;
   readonly controllers: ReadonlyArray<string>;
   readonly executions: ReadonlyArray<CommandExecution>;
+  readonly watchedPatterns: readonly string[];
   readonly openNotebookUris: ReadonlyArray<string>;
   readonly activeNotebookUri: Option.Option<string>;
   readonly visibleNotebookUris: ReadonlyArray<string>;
@@ -238,6 +239,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       ),
     );
   const files = new Map<string, Uint8Array | Error>(options.fileSystem);
+  const watchers = new Map<vscode.FileSystemWatcher, string>();
 
   const commandResultsPubSub =
     yield* PubSub.unbounded<Result.Result<string, string>>();
@@ -387,7 +389,22 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       getWorkspaceFolders: Effect.succeed([]),
       subscribeConfigurationChanges: Effect.succeed(Stream.never),
       subscribeWorkspaceFolderChanges: Effect.succeed(Stream.never),
-      createFileSystemWatcher: () => Effect.die("Unexpected file watcher"),
+      createFileSystemWatcher: (pattern) =>
+        Scoped.acquireDisposable(() => {
+          const watcher: vscode.FileSystemWatcher = {
+            ignoreCreateEvents: false,
+            ignoreChangeEvents: false,
+            ignoreDeleteEvents: false,
+            onDidCreate: new EventEmitter<vscode.Uri>().event,
+            onDidChange: new EventEmitter<vscode.Uri>().event,
+            onDidDelete: new EventEmitter<vscode.Uri>().event,
+            dispose() {
+              watchers.delete(watcher);
+            },
+          };
+          watchers.set(watcher, pattern);
+          return watcher;
+        }),
       getNotebookDocuments: Effect.map(
         SubscriptionRef.get(notebooks),
         (state) => Array.from(state.documents),
@@ -647,6 +664,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
         command: entry.command,
         args: [...entry.args],
       })),
+      watchedPatterns: Array.from(watchers.values()),
       openNotebookUris: Array.from(currentDocuments, (document) =>
         document.uri.toString(),
       ).toSorted(),

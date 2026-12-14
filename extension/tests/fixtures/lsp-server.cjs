@@ -16,6 +16,19 @@ connection.onRequest(Lsp.InitializeRequest.type, async (params) => {
     ],
   });
   events.push({ settings });
+  // Pyrefly sends multiple batches with one registration ID.
+  const register = (globPattern) =>
+    connection.sendRequest(Lsp.RegistrationRequest.type, {
+      registrations: [
+        {
+          id: "FILEWATCHER",
+          method: Lsp.DidChangeWatchedFilesNotification.method,
+          registerOptions: { watchers: [{ globPattern }] },
+        },
+      ],
+    });
+  await register("**/pyproject.toml");
+  await register("**/*.pyc");
   return { capabilities: {} };
 });
 connection.onNotification(Lsp.InitializedNotification.type, () => {
