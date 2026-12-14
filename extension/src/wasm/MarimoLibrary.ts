@@ -3,10 +3,9 @@
  *
  * @module
  */
-import { Schemas as Experimental } from "@marimo-team/host-protocol/experimental";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
-import { Context, Layer, Schema } from "effect";
-import { Rpc, RpcClient, type RpcClientError, RpcGroup } from "effect/rpc";
+import { Schemas } from "@marimo-team/host-protocol/experimental";
+import { Context, Effect, Layer, Schema } from "effect";
+import { Rpc, RpcClient, RpcClientError, RpcGroup } from "effect/rpc";
 
 import * as Pyodide from "./Pyodide.ts";
 
@@ -24,10 +23,7 @@ const AnalysisRequest = Schema.Struct({
 }).annotate({ identifier: "AnalysisRequest" });
 
 /** Findings for every cell of a single editor revision. */
-export const Analysis = Schema.Record(
-  Schemas.CellId,
-  Experimental.CellAnalysis,
-);
+export const Analysis = Schema.Record(Schemas.CellId, Schemas.CellAnalysis);
 
 /** A failure to read or write a notebook with bundled marimo. */
 export class CodecError extends Schema.TaggedError<
@@ -67,6 +63,37 @@ export class Service extends Context.Service<
   RpcClient.FromGroup<typeof Rpcs, RpcClientError.RpcClientError>
 >()("@marimo/MarimoLibrary") {}
 
-export const layer = Layer.effect(Service, RpcClient.make(Rpcs)).pipe(
-  Layer.provide(Pyodide.layer),
+const makeClient = Effect.gen(function* () {
+  const protocol = yield* Layer.build(Pyodide.layer);
+
+  return yield* RpcClient.make(Rpcs).pipe(Effect.provideContext(protocol));
+});
+
+export const layer = Layer.effect(
+  Service,
+  Effect.gen(function* () {
+    const context = yield* Effect.context<Effect.Services<typeof makeClient>>();
+
+    // Defer the worker pool until the first call, then keep it for the activation.
+    const client = yield* Effect.cached(
+      makeClient.pipe(
+        Effect.provideContext(context),
+        Effect.mapError(
+          ({ reason }) => new RpcClientError.RpcClientError({ reason }),
+        ),
+      ),
+    );
+
+    return Service.of({
+      Decode: (...args) => Effect.flatMap(client, (rpc) => rpc.Decode(...args)),
+
+      Encode: (...args) => Effect.flatMap(client, (rpc) => rpc.Encode(...args)),
+
+      Analyze: (...args) =>
+        Effect.flatMap(client, (rpc) => rpc.Analyze(...args)),
+
+      ReleaseAnalysis: (...args) =>
+        Effect.flatMap(client, (rpc) => rpc.ReleaseAnalysis(...args)),
+    });
+  }),
 );

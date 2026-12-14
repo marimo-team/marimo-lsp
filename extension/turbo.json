@@ -20,6 +20,12 @@
       "env": ["BUILD_NODE_VERSION", "MARIMO_FRONTEND_SOURCE_HASH"],
       "outputLogs": "new-only"
     },
+    "build:wasm:worker": {
+      "outputs": ["dist/pyodideWorker.js", "dist/pyodideWorker.js.map"],
+      "inputs": ["src/wasm/**", "package.json"],
+      "env": ["BUILD_NODE_VERSION"],
+      "outputLogs": "new-only"
+    },
     "build:wasm:bundle": {
       "outputs": ["bundled/wasm/**"],
       "inputs": [
