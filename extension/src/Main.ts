@@ -12,6 +12,7 @@ import * as Controllers from "./binding/notebook/Controllers.ts";
 import * as OpenNotebooks from "./binding/notebook/OpenNotebooks.ts";
 import * as Renderer from "./binding/notebook/Renderer.ts";
 import * as Serializer from "./binding/notebook/Serializer.ts";
+import * as Source from "./binding/notebook/Source.ts";
 import openAsMarimoNotebook from "./commands/openAsMarimoNotebook.ts";
 import * as Kernel from "./host/notebook/Kernel.ts";
 import * as Notebook from "./lsp/documents/Notebook.ts";
@@ -48,6 +49,7 @@ const commands = Layer.effectDiscard(
 export const bindings = Layer.mergeAll(
   commands,
   Serializer.layer,
+  Source.layer,
   Renderer.layer,
   Ruff.layer.pipe(Layer.provide(Notebook.layer)),
 ).pipe(

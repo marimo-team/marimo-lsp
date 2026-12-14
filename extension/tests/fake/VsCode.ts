@@ -318,6 +318,9 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
         SubscriptionRef.get(notebooks),
         (state) => state.active,
       ),
+      visibleTextDocumentChanges: SubscriptionRef.changes(textEditors).pipe(
+        Stream.map((state) => state.visible.map((editor) => editor.document)),
+      ),
       visibleNotebookEditorsChanges: SubscriptionRef.changes(notebooks).pipe(
         Stream.map((state) => state.visible),
         Stream.changesWith((left, right) => left === right),
@@ -447,6 +450,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     languages: {
       createDiagnosticCollection: () =>
         Effect.succeed({ set: () => Effect.void }),
+      registerCodeLensProvider: () => Effect.void,
       registerDocumentFormatter: () => Effect.void,
       registerRangeFormatter: () => Effect.void,
       registerCodeActions: () => Effect.void,

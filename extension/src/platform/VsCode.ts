@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Layer, Result } from "effect";
+import { Context, Data, Effect, Layer, Result, Schema } from "effect";
 
 declare global {
   // oxlint-disable-next-line eslint/no-var, eslint/no-underscore-dangle
@@ -56,6 +56,19 @@ export interface Interface {
 export class Service extends Context.Service<Service, Interface>()(
   "@marimo/VsCode",
 ) {}
+
+/** Creates a typed key for VS Code when clauses and clears it when the scope closes. */
+export const createContextKey = Effect.fn("VsCode.createContextKey")(function* <
+  A,
+>(key: string, schema: Schema.Codec<A, unknown>) {
+  const code = yield* Service;
+  const write = (value: unknown) =>
+    code.commands.executeVSCode("setContext", key, value);
+  yield* Effect.addFinalizer(() => write(undefined));
+
+  const encode = Schema.encodeEffect(schema);
+  return { set: (value: A) => Effect.flatMap(encode(value), write) };
+});
 
 export const layer = Layer.effect(
   Service,
