@@ -91,21 +91,10 @@ suite("Ruff", () => {
   test("applies editor and project settings to an open notebook", async function () {
     this.timeout(60_000);
     await using cleanup = new AsyncDisposableStack();
-    const root = vscode.workspace.workspaceFolders?.[0]?.uri;
-    NodeAssert.ok(root);
-    const directory = await NodeFs.mkdtemp(
-      vscode.Uri.joinPath(root, "ruff-test-").fsPath,
-    );
-    cleanup.defer(() => NodeFs.rm(directory, { recursive: true, force: true }));
+    const directory = process.env.MARIMO_TEST_RUFF_PROJECT;
+    NodeAssert.ok(directory);
     const folder = vscode.Uri.file(directory);
     const config = vscode.Uri.joinPath(folder, "ruff.toml").fsPath;
-    // Start Ruff with the project in place. Linux can miss a file created
-    // before the workspace watcher starts watching its new directory.
-    {
-      await using settings = new AsyncDisposableStack();
-      await setSetting(settings, "ruff.enable", false);
-      await NodeFs.writeFile(config, '[lint]\nselect = ["F821"]\n');
-    }
     const notebook = await openNotebook(
       cleanup,
       vscode.Uri.joinPath(folder, "notebook.py"),
