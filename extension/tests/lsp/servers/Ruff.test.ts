@@ -11,7 +11,11 @@ import * as VsCodeTest from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
 import * as TestEnvironment from "../../lib/TestEnvironment.ts";
 
-const folder = VsCodeTest.Uri.file("/project");
+const folder = VsCodeTest.Uri.file(NodePath.dirname(process.execPath));
+const paths = [
+  "${workspaceFolder}/missing-ruff",
+  NodePath.join("${workspaceFolder}", NodePath.basename(process.execPath)),
+];
 const code = VsCodeTest.layerWith(
   {
     extensionUris: new Map([
@@ -20,6 +24,15 @@ const code = VsCodeTest.layerWith(
   },
   {
     workspace: {
+      getConfiguration: () =>
+        Effect.succeed({
+          get: <T>(key: string, fallback?: T) =>
+            // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+            (key === "path" ? paths : fallback) as T,
+          has: (key: string) => key === "path",
+          inspect: () => undefined,
+          async update() {},
+        }),
       getWorkspaceFolders: Effect.succeed([
         { uri: folder, name: "project", index: 0 },
       ]),
@@ -47,9 +60,14 @@ it.live(
       "../../fixtures/lsp-restart.cjs",
     );
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const server = ChildProcessSpawner.make(() =>
-      spawner.spawn(ChildProcess.make(process.execPath, [fixture, events])),
-    );
+    const server = ChildProcessSpawner.make((command) => {
+      if (command._tag !== "StandardCommand") {
+        return Effect.die("Expected a single server process");
+      }
+      return spawner.spawn(
+        ChildProcess.make(command.command, [fixture, events]),
+      );
+    });
 
     const uri = notebook.uri.toString();
     yield* fs.readFileString(events).pipe(

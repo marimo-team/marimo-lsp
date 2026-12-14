@@ -2,7 +2,9 @@
  * Runs Ruff for marimo notebooks using the installed Ruff extension's settings.
  * @module
  */
-import { Effect, Layer, Schedule } from "effect";
+import * as NodeOs from "node:os";
+
+import { Config, Effect, FileSystem, Layer, Schedule } from "effect";
 import { ChildProcess } from "effect/process";
 
 import * as VsCode from "../../platform/VsCode.ts";
@@ -18,26 +20,62 @@ export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const code = yield* VsCode.Service;
     const extension = yield* code.getExtensionUri("charliermarsh.ruff");
-    const config = yield* code.workspace.getConfiguration("ruff");
+    const folders = yield* code.workspace.getWorkspaceFolders;
+    const root = folders[0]?.uri;
+    const config = yield* code.workspace.getConfiguration("ruff", root);
     if (!extension || config.get("enable") === false) {
       return;
     }
 
-    const executable =
-      config.get<string[]>("path")?.[0] ??
-      code.Uri.joinPath(
-        extension,
-        "bundled",
-        "libs",
-        "bin",
-        process.platform === "win32" ? "ruff.exe" : "ruff",
-      ).fsPath;
+    // Ruff uses the first workspace folder for the server's executable.
+    const expandPath = Effect.fnUntraced(function* (path: string) {
+      let expanded = path
+        .replaceAll("${userHome}", NodeOs.homedir())
+        .replaceAll("${cwd}", process.cwd());
+      if (root) {
+        expanded = expanded.replaceAll("${workspaceFolder}", root.fsPath);
+      }
+      for (const folder of folders) {
+        expanded = expanded.replaceAll(
+          `\${workspaceFolder:${folder.name}}`,
+          folder.uri.fsPath,
+        );
+      }
+      for (const [variable, name] of expanded.matchAll(/\$\{env:([^}]+)\}/g)) {
+        const value = yield* Config.String(name).pipe(
+          Effect.orElseSucceed(() => ""),
+        );
+        expanded = expanded.replace(variable, value);
+      }
+      return expanded;
+    });
+
+    const fs = yield* FileSystem.FileSystem;
+    let executable = code.Uri.joinPath(
+      extension,
+      "bundled",
+      "libs",
+      "bin",
+      process.platform === "win32" ? "ruff.exe" : "ruff",
+    ).fsPath;
+    for (const path of config.get<string[]>("path") ?? []) {
+      const candidate = yield* expandPath(path);
+      if (yield* Effect.isSuccess(fs.access(candidate))) {
+        executable = candidate;
+        break;
+      }
+    }
+
+    const configuration = config.get("configuration");
 
     yield* LanguageServer.run({
       command: ChildProcess.make(executable, ["server"]),
       initializationOptions: {
         settings: {
-          configuration: config.get("configuration"),
+          configuration:
+            typeof configuration === "string"
+              ? yield* expandPath(configuration)
+              : configuration,
           configurationPreference: config.get("configurationPreference"),
           lineLength: config.get("lineLength"),
           exclude: config.get("exclude"),
