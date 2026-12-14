@@ -243,8 +243,17 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
       selection &&
       ("start" in selection ? selection : new code.Range(selection, selection));
     const location = sourceMap.toServer(document, range);
-    // A newer request can supersede this one before VS Code cancels it.
     const result = yield* connection.request(type, toParams(location)).pipe(
+      // Pyrefly can cancel a rename while processing notebook changes.
+      // Only retry the query. VS Code applies the edits and interrupts this
+      // effect if the user cancels the request.
+      Effect.retry({
+        times: 1,
+        while: (error) =>
+          error.code === Lsp.LSPErrorCodes.RequestCancelled &&
+          error.method === Lsp.RenameRequest.method &&
+          sourceMap.isCurrent(),
+      }),
       Effect.catchIf(
         (error) => error.code === Lsp.LSPErrorCodes.RequestCancelled,
         () => Effect.succeed(undefined),

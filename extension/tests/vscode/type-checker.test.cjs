@@ -112,15 +112,21 @@ def _(load):
         (item) => item.label === "_df" && item.insertText === "_df",
       ),
     );
-    /** @type {vscode.CompletionList} */
-    const otherCellCompletions = await vscode.commands.executeCommand(
-      "vscode.executeCompletionItemProvider",
-      independentCell.uri,
-      new vscode.Position(1, 8),
-    );
-    const labels = otherCellCompletions.items.map(({ label }) =>
-      typeof label === "string" ? label : label.label,
-    );
+    /** @param {number} column */
+    async function completionsAt(column) {
+      /** @type {vscode.CompletionList} */
+      const completions = await vscode.commands.executeCommand(
+        "vscode.executeCompletionItemProvider",
+        independentCell.uri,
+        new vscode.Position(1, column),
+      );
+      return completions.items.map(({ label }) =>
+        typeof label === "string" ? label : label.label,
+      );
+    }
+    assert.ok((await completionsAt(8)).includes("users"));
+    // At print(us|er) the server can already exclude _df by prefix.
+    const labels = await completionsAt(6);
     assert.ok(labels.includes("users"));
     assert.ok(!labels.some((label) => label.startsWith("_df")));
 
