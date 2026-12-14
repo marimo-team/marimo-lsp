@@ -46,8 +46,8 @@ def _():
 
 @app.cell
 def _(load):
-    load("Ada", 1)
-    return
+    user = load("Ada", 1)
+    return (user,)
 `,
     );
     const notebook = await vscode.workspace.openNotebookDocument(uri);
@@ -76,9 +76,8 @@ def _(load):
         "workbench.action.revertAndCloseActiveEditor",
       );
     });
-    const [definingCell, consumingCell, independentCell] = notebook
-      .getCells()
-      .map((cell) => cell.document);
+    const [definingCell, consumingCell, independentCell, classCell, callCell] =
+      notebook.getCells().map((cell) => cell.document);
     await focusCell(2);
     let report;
     for await (const _ of timers.setInterval(25, undefined, {
@@ -116,14 +115,53 @@ def _(load):
     assert.ok(labels.includes("users"));
     assert.ok(!labels.some((label) => label.startsWith("_df")));
 
+    // The private name before users changes its column on the server.
+    const users = new vscode.Position(1, 12);
     /** @type {vscode.Location[]} */
-    const definitions = await vscode.commands.executeCommand(
+    const [definition] = await vscode.commands.executeCommand(
       "vscode.executeDefinitionProvider",
       consumingCell.uri,
-      new vscode.Position(1, 12),
+      users,
     );
-    assert.equal(definitions[0].uri.toString(), definingCell.uri.toString());
-    assert.equal(definingCell.getText(definitions[0].range), "users");
+    /** @type {vscode.Location[]} */
+    const [declaration] = await vscode.commands.executeCommand(
+      "vscode.executeDeclarationProvider",
+      consumingCell.uri,
+      users,
+    );
+    for (const target of [definition, declaration]) {
+      assert.equal(target.uri.toString(), definingCell.uri.toString());
+      assert.equal(definingCell.getText(target.range), "users");
+    }
+
+    /** @type {vscode.Location[]} */
+    const [type] = await vscode.commands.executeCommand(
+      "vscode.executeTypeDefinitionProvider",
+      callCell.uri,
+      new vscode.Position(0, 1),
+    );
+    assert.equal(type.uri.toString(), classCell.uri.toString());
+    assert.equal(classCell.getText(type.range), "_User");
+
+    /** @type {vscode.DocumentHighlight[]} */
+    const highlights = await vscode.commands.executeCommand(
+      "vscode.executeDocumentHighlights",
+      consumingCell.uri,
+      new vscode.Position(1, 7),
+    );
+    assert.deepEqual(
+      highlights
+        .sort((a, b) => a.range.start.line - b.range.start.line)
+        .map(({ range, kind }) => [
+          range.start.line,
+          consumingCell.getText(range),
+          kind,
+        ]),
+      [
+        [0, "_df", vscode.DocumentHighlightKind.Write],
+        [1, "_df", vscode.DocumentHighlightKind.Read],
+      ],
+    );
 
     /** @type {vscode.DocumentSymbol[]} */
     const symbols = await vscode.commands.executeCommand(
@@ -135,8 +173,8 @@ def _(load):
     /** @type {vscode.SignatureHelp} */
     const help = await vscode.commands.executeCommand(
       "vscode.executeSignatureHelpProvider",
-      notebook.cellAt(4).document.uri,
-      new vscode.Position(0, 12),
+      callCell.uri,
+      new vscode.Position(0, 19),
     );
     const signature = help.signatures[help.activeSignature];
     assert.match(signature.label, /_User\b/);
