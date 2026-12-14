@@ -270,7 +270,7 @@ host.live(
     // The retry restores the source the user requested before running it.
     expect(edits).toBe(2);
   }),
-  30_000,
+  { timeout: 30_000, concurrent: true },
 );
 
 host.live(
@@ -366,7 +366,7 @@ host.live(
       ),
     ).toBe(true);
   }),
-  60_000,
+  { timeout: 60_000, concurrent: true },
 );
 
 it.effect(
@@ -469,7 +469,7 @@ host.live(
     });
     expect((yield* Fiber.join(reader)).cell).toBe(document.cellAt(0));
   }),
-  30_000,
+  { timeout: 30_000, concurrent: true },
 );
 
 host.live(
@@ -497,7 +497,7 @@ host.live(
     expect(cancelled.state).toMatchObject({ outcome: { kind: "cancelled" } });
     expect(yield* fs.exists(unexpected)).toBe(false);
   }),
-  30_000,
+  { timeout: 30_000, concurrent: true },
 );
 
 it.effect(
@@ -619,7 +619,7 @@ async with cm.get_context() as ctx:
       expect(yield* fs.readFileString(path)).toBe(source);
     }).pipe(Effect.provide(OpenNotebooks.layer.pipe(Layer.provide(editor))));
   }),
-  30_000,
+  { timeout: 30_000, concurrent: true },
 );
 
 host.live(
@@ -666,7 +666,7 @@ host.live(
       }),
     );
   }),
-  30_000,
+  { timeout: 30_000, concurrent: true },
 );
 
 host.live(
@@ -697,7 +697,7 @@ host.live(
       expect(scratch?.output?.media?.data).toContain("42");
     }
   }),
-  30_000,
+  { timeout: 30_000, concurrent: true },
 );
 
 it.effect(
