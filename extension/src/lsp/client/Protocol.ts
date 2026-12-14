@@ -115,7 +115,11 @@ export const layer = (command: ChildProcess.Command) =>
       yield* child.stderr.pipe(
         Stream.decodeText(),
         Stream.splitLines,
-        Stream.runForEach((line) => Effect.logDebug(line)),
+        Stream.runForEach((line) =>
+          Effect.logDebug("Language server stderr").pipe(
+            Effect.annotateLogs({ pid: child.pid, line }),
+          ),
+        ),
         Effect.ignore({ log: true }),
         Effect.forkScoped,
       );
