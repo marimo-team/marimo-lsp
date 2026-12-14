@@ -10,7 +10,7 @@ import * as Connection from "../../../../src/lsp/client/Connection.ts";
 import * as Protocol from "../../../../src/lsp/client/Protocol.ts";
 import * as Configuration from "../../../../src/lsp/client/workspace/Configuration.ts";
 import * as EffectTest from "../../../lib/EffectTest.ts";
-import * as TestEnvironment from "../../../lib/hostLayer.ts";
+import * as TestEnvironment from "../../../lib/TestEnvironment.ts";
 
 const it = EffectTest.make(TestEnvironment.dependencies);
 

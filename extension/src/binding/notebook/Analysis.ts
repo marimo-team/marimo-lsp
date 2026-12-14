@@ -77,16 +77,30 @@ export const share = Effect.fnUntraced(function* (
   // Both a delayed result and the value replayed to a new reader can be stale.
   return shared.pipe(
     Stream.interruptWhen(Deferred.await(closed)),
-    Stream.filter(
-      ({ cells }) =>
-        !document.isClosed &&
-        document.cellCount === cells.length &&
-        cells.every(
-          ({ cell, version, metadata }, index) =>
-            cell === document.cellAt(index) &&
-            cell.document.version === version &&
-            cell.metadata.name === metadata.name,
-        ),
-    ),
+    Stream.filter((snapshot) => isCurrent(document, snapshot)),
   );
 });
+
+/**
+ * Returns whether the notebook is open and its analysis inputs still match the snapshot.
+ *
+ * The same cells must appear in the same order with unchanged source versions
+ * and names. Output changes alone leave the analysis valid.
+ */
+export function isCurrent(
+  notebook: vscode.NotebookDocument,
+  snapshot: Snapshot,
+): boolean {
+  return (
+    !notebook.isClosed &&
+    notebook.cellCount === snapshot.cells.length &&
+    snapshot.cells.every((cellSnapshot, index) => {
+      const cell = notebook.cellAt(index);
+      return (
+        cell === cellSnapshot.cell &&
+        cell.document.version === cellSnapshot.version &&
+        cell.metadata.name === cellSnapshot.metadata.name
+      );
+    })
+  );
+}

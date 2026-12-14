@@ -4,19 +4,22 @@ import { Deferred, Effect, Layer, Queue, Stream } from "effect";
 
 import * as Controllers from "../../../src/binding/notebook/Controllers.ts";
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
+import { LanguageId } from "../../../src/constants.ts";
 import * as PythonExtension from "../../../src/python/PythonExtension.ts";
-import * as Fake from "../../fake/VsCode.ts";
+import * as VsCodeTest from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
-import { layer } from "../../lib/hostLayer.ts";
+import * as TestEnvironment from "../../lib/TestEnvironment.ts";
 
 const it = EffectTest.make(
-  OpenNotebooks.layer.pipe(Layer.provideMerge([Fake.layer, layer])),
+  OpenNotebooks.layer.pipe(
+    Layer.provideMerge([VsCodeTest.layer, TestEnvironment.layer]),
+  ),
 );
 
 it.effect(
   "removing a controller cancels pending environment resolution without showing an error",
   Effect.fn(function* () {
-    const fake = yield* Fake.Service;
+    const code = yield* VsCodeTest.Service;
     const environment: py.Environment = {
       id: "env",
       path: "/env",
@@ -43,15 +46,15 @@ it.effect(
       Effect.provideService(PythonExtension.Service, python),
     );
 
-    const [controller] = yield* fake.controllers;
-    const { notebook } = Fake.makeNotebookEditor("/test/notebook.py", {
-      data: new Fake.NotebookData([
-        new Fake.NotebookCellData(2, "1", "mo-python"),
+    const [controller] = yield* code.controllers;
+    const editor = VsCodeTest.makeNotebookEditor("/test/notebook.py", {
+      data: new VsCodeTest.NotebookData([
+        new VsCodeTest.NotebookCellData(2, "1", LanguageId.Python),
       ]),
     });
     const done = controller.executeHandler(
-      notebook.getCells(),
-      notebook,
+      editor.notebook.getCells(),
+      editor.notebook,
       controller,
     );
     yield* Deferred.await(started);
@@ -59,6 +62,6 @@ it.effect(
     yield* Queue.offer(changes, { type: "remove", env: environment });
     yield* Deferred.await(interrupted);
     yield* Effect.promise(() => Promise.resolve(done));
-    expect((yield* fake.snapshot).errorMessages).toEqual([]);
+    expect((yield* code.snapshot).errorMessages).toEqual([]);
   }),
 );
