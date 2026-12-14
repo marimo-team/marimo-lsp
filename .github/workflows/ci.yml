@@ -25,7 +25,6 @@ jobs:
     runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
     permissions:
       contents: read
-      id-token: write # required for Doppler OIDC
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -44,37 +43,29 @@ jobs:
           ref: ${{ steps.marimo-version.outputs.ref }}
           path: ${{ env.MARIMO_SOURCE_PATH }}
 
-      - name: 🔐 Fetch Doppler secrets
-        # Skip on PRs from forks: id-token write is downgraded to read, so OIDC fails.
-        # TURBO_TOKEN is optional and tolerates empty.
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        uses: dopplerhq/secrets-fetch-action@cd2efbf9a404504316435873eff298b82f7e0562 # v1.3.0
-        id: secrets
-        with:
-          auth-method: oidc
-          doppler-identity-id: ${{ vars.DOPPLER_IDENTITY_ID }}
-          doppler-project: marimo-lsp
-          doppler-config: dev
-
       - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
         with:
           package_json_file: marimo-lsp/extension/package.json
 
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
+      - &setup-node
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
         with:
           node-version-file: marimo-lsp/.node-version
           cache: "pnpm"
           cache-dependency-path: |
             ${{ env.MARIMO_SOURCE_PATH }}/pnpm-lock.yaml
+            ${{ env.MARIMO_SOURCE_PATH }}/pnpm-workspace.yaml
             marimo-lsp/extension/pnpm-lock.yaml
+            marimo-lsp/extension/pnpm-workspace.yaml
 
-      - name: Build marimo packages
-        env:
-          TURBO_TOKEN: ${{ steps.secrets.outputs.TURBO_TOKEN }}
+      # Install runs prepare for client and host-protocol. Only llm-info
+      # needs generated files that aren't already in the pinned checkout.
+      - &install-marimo
+        name: Prepare marimo dependencies
+        working-directory: ${{ env.MARIMO_SOURCE_PATH }}
         run: |
-          cd "${{ env.MARIMO_SOURCE_PATH }}"
-          pnpm install --frozen-lockfile
-          pnpm turbo run build --filter="./packages/*"
+          pnpm --filter "@marimo-team/frontend..." --filter "@marimo-team/host-protocol" install --frozen-lockfile
+          pnpm --filter "@marimo-team/llm-info" codegen
 
       - name: Check (lint + format)
         run: |
@@ -141,22 +132,8 @@ jobs:
         with:
           package_json_file: marimo-lsp/extension/package.json
 
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
-        with:
-          node-version-file: marimo-lsp/.node-version
-          cache: "pnpm"
-          cache-dependency-path: |
-            ${{ env.MARIMO_SOURCE_PATH }}/pnpm-lock.yaml
-            marimo-lsp/extension/pnpm-lock.yaml
-
-      - name: Build marimo packages
-        env:
-          TURBO_TOKEN: ${{ steps.secrets.outputs.TURBO_TOKEN }}
-        run: |
-          cd "${{ env.MARIMO_SOURCE_PATH }}"
-          pnpm install --frozen-lockfile
-          pnpm --recursive --filter "./packages/*" codegen
-          pnpm --recursive --filter "./packages/*" build
+      - *setup-node
+      - *install-marimo
 
       - name: Install and build the extension
         working-directory: marimo-lsp/extension
