@@ -49,7 +49,8 @@ export const bindings = Layer.mergeAll(
   Renderer.layer,
 ).pipe(
   Layer.provide(Controllers.layer),
-  Layer.provide([MarimoLibrary.layer, OpenNotebooks.layer]),
+  Layer.provide(OpenNotebooks.layer),
+  Layer.provide(MarimoLibrary.layer),
   Layer.provide(Kernel.layer),
   Layer.provide(NodeServices.layer),
   Layer.provide(FetchHttpClient.layer),

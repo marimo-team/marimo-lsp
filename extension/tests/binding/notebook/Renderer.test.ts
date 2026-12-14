@@ -7,6 +7,7 @@ import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
 import * as Renderer from "../../../src/binding/notebook/Renderer.ts";
 import * as Kernel from "../../../src/host/notebook/Kernel.ts";
 import * as ExtensionContext from "../../fake/ExtensionContext.ts";
+import * as MarimoLibrary from "../../fake/MarimoLibrary.ts";
 import * as Fake from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
 
@@ -14,7 +15,7 @@ const rendererTests = (vscode = Fake.layer, http = FetchHttpClient.layer) =>
   EffectTest.make(
     Renderer.layer.pipe(
       Layer.provide(OpenNotebooks.layer),
-      Layer.provide(Kernel.layer),
+      Layer.provide([Kernel.layer, MarimoLibrary.layer]),
       Layer.provideMerge(vscode),
       Layer.provide([NodeServices.layer, http, ExtensionContext.layer]),
     ),

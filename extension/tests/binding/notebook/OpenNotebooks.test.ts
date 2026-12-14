@@ -10,12 +10,14 @@ import {
   Layer,
   HashMap,
   Option,
+  Queue,
   Result,
   Stream,
 } from "effect";
 import { FetchHttpClient } from "effect/http";
 import type * as vscode from "vscode";
 
+import type * as Analysis from "../../../src/binding/notebook/Analysis.ts";
 import {
   type Model,
   type RunTarget,
@@ -116,6 +118,73 @@ it.live(
     yield* fake.closeNotebook(doc);
     expect(yield* notebooks.list).toEqual([]);
   }),
+);
+
+it.live(
+  "shares kernel-free analysis and skips stale findings when a reader joins during an edit",
+  Effect.fn(function* () {
+    const fake = yield* Fake.Service;
+    const notebooks = yield* OpenNotebooks.Service;
+    const doc = new Fake.NotebookDocument(
+      NOTEBOOK_TYPE,
+      Fake.Uri.file("/unsaved.py"),
+      new Fake.NotebookData([
+        cell("_tmp = 's'\ny = x"),
+        cell("_tmp = 10\nx = _tmp"),
+      ]),
+    );
+    yield* fake.openNotebook(doc);
+    const snapshots = yield* Queue.unbounded<Analysis.Snapshot>();
+    const stream = notebooks.observeAnalysis(doc);
+    const reader = yield* stream.pipe(
+      Stream.runForEach((snapshot) => Queue.offer(snapshots, snapshot)),
+      Effect.forkScoped,
+    );
+    const initial = yield* Queue.take(snapshots);
+    const [use, definition] = initial.cells;
+    expect(initial.analysis[use.id]).toMatchObject({
+      defs: ["y"],
+      refs: ["x"],
+      parents: [definition.id],
+      diagnostics: [],
+    });
+    expect(initial.analysis[definition.id].defs).toEqual(["x"]);
+    const current = stream.pipe(
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+    );
+    expect(yield* current).toBe(initial);
+
+    const removedCells = doc.getCells();
+    doc.replaceCells([cell("x = 1"), cell("x = 2"), cell("z =")]);
+    yield* fake.notebookChange({
+      notebook: doc,
+      metadata: undefined,
+      cellChanges: [],
+      contentChanges: [
+        {
+          range: new Fake.NotebookRange(0, 2),
+          removedCells,
+          addedCells: doc.getCells(),
+        },
+      ],
+    });
+    const edited = yield* current;
+    expect(edited).toBe(yield* Queue.take(snapshots));
+    expect(
+      edited.cells.map(({ id }) =>
+        edited.analysis[id].diagnostics.map((d) => d.kind),
+      ),
+    ).toEqual([
+      ["multiple-definitions"],
+      ["multiple-definitions"],
+      ["invalid-syntax"],
+    ]);
+    expect(edited.analysis[definition.id]).toBeUndefined();
+    yield* fake.closeNotebook(doc);
+    yield* Fiber.join(reader);
+  }),
+  30_000,
 );
 
 it.live(

@@ -12,6 +12,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as Kernel from "../../src/host/notebook/Kernel.ts";
 import * as ExtensionContext from "../../src/platform/ExtensionContext.ts";
+import * as MarimoLibrary from "../../src/wasm/MarimoLibrary.ts";
 import * as ExtensionContextTest from "../fake/ExtensionContext.ts";
 import { Uri } from "../fake/VsCode.ts";
 
@@ -49,4 +50,6 @@ export const dependencies = Layer.mergeAll(
   ),
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
-export const layer = Kernel.layer.pipe(Layer.provideMerge(dependencies));
+export const layer = Layer.merge(Kernel.layer, MarimoLibrary.layer).pipe(
+  Layer.provideMerge(dependencies),
+);

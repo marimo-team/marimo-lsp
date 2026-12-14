@@ -1,6 +1,10 @@
-/** Derive the Python library's calls, results, and handlers from its Effect RPC group. */
+/**
+ * Derives the Python library's calls, results, and handlers from its Effect RPC group.
+ *
+ * @module
+ */
+import { Schemas as Core } from "@marimo-team/host-protocol/experimental";
 import { referencePolicy } from "@marimo-team/host-protocol/Host";
-import * as Core from "@marimo-team/host-protocol/Schemas";
 import { Schema, SchemaRepresentation } from "effect";
 
 import { Rpcs } from "../src/wasm/MarimoLibrary.ts";
