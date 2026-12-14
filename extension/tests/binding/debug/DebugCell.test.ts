@@ -16,12 +16,12 @@ import {
 import * as DebugCell from "../../../src/binding/debug/DebugCell.ts";
 import * as Controllers from "../../../src/binding/notebook/Controllers.ts";
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
-import { NOTEBOOK_TYPE } from "../../../src/constants.ts";
+import { LanguageId, NOTEBOOK_TYPE } from "../../../src/constants.ts";
 import * as Debug from "../../../src/platform/Debug.ts";
 import * as PythonExtension from "../../../src/python/PythonExtension.ts";
-import * as Fake from "../../fake/VsCode.ts";
+import * as VsCodeTest from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
-import { layer, pythonExecutable } from "../../lib/hostLayer.ts";
+import * as TestEnvironment from "../../lib/TestEnvironment.ts";
 
 interface Attachment {
   readonly ready: Deferred.Deferred<void, Debug.Error>;
@@ -63,12 +63,12 @@ const debuggerLayer = Layer.unwrap(
         knownEnvironments: Effect.succeed([
           {
             id: "test",
-            path: pythonExecutable,
+            path: TestEnvironment.pythonExecutable,
             environment: undefined,
             version: undefined,
             tools: [],
             executable: {
-              uri: Fake.Uri.file(pythonExecutable),
+              uri: VsCodeTest.Uri.file(TestEnvironment.pythonExecutable),
               bitness: undefined,
               sysPrefix: undefined,
             },
@@ -86,27 +86,29 @@ const it = EffectTest.make(
   Controllers.layer.pipe(
     Layer.provideMerge(OpenNotebooks.layer),
     Layer.provideMerge(debuggerLayer),
-    Layer.provideMerge([layer, Fake.layer]),
+    Layer.provideMerge([TestEnvironment.layer, VsCodeTest.layer]),
   ),
 );
 
-const open = Effect.fnUntraced(function* () {
+const openNotebook = Effect.fnUntraced(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = NodePath.join(yield* fs.makeTempDirectoryScoped(), "debug.py");
   yield* fs.writeFileString(path, "import marimo\napp = marimo.App()\n");
-  const doc = new Fake.NotebookDocument(
+  const notebook = new VsCodeTest.NotebookDocument(
     NOTEBOOK_TYPE,
-    Fake.Uri.file(path),
-    new Fake.NotebookData([new Fake.NotebookCellData(2, "42", "mo-python")]),
+    VsCodeTest.Uri.file(path),
+    new VsCodeTest.NotebookData([
+      new VsCodeTest.NotebookCellData(2, "42", LanguageId.Python),
+    ]),
   );
 
-  const fake = yield* Fake.Service;
-  yield* fake.openNotebook(doc);
-  const [controller] = yield* fake.controllers;
-  controller.select(doc, true);
+  const code = yield* VsCodeTest.Service;
+  yield* code.openNotebook(notebook);
+  const [controller] = yield* code.controllers;
+  controller.select(notebook, true);
   const controllers = yield* Controllers.Service;
-  yield* controllers.resolveSelection(doc).pipe(Effect.eventually);
-  return doc;
+  yield* controllers.resolveSelection(notebook).pipe(Effect.eventually);
+  return notebook;
 });
 
 it.live(
@@ -121,11 +123,11 @@ it.live(
     );
 
     const command = yield* DebugCell.make;
-    const doc = yield* open();
-    yield* command.invoke(Option.some(doc.cellAt(0)));
+    const notebook = yield* openNotebook();
+    yield* command.invoke(Option.some(notebook.cellAt(0)));
 
-    const fake = yield* Fake.Service;
-    expect((yield* fake.snapshot).errorMessages).toEqual([
+    const code = yield* VsCodeTest.Service;
+    expect((yield* code.snapshot).errorMessages).toEqual([
       expect.stringContaining("unsupported Python version"),
     ]);
   }),
@@ -136,9 +138,9 @@ it.live(
 const startDebugging = Effect.gen(function* () {
   const adapter = yield* Adapter;
   const command = yield* DebugCell.make;
-  return Effect.fnUntraced(function* (doc: Fake.NotebookDocument) {
+  return Effect.fnUntraced(function* (notebook: VsCodeTest.NotebookDocument) {
     const pending = yield* command
-      .invoke(Option.some(doc.cellAt(0)))
+      .invoke(Option.some(notebook.cellAt(0)))
       .pipe(Effect.forkScoped);
     const session = yield* adapter.next;
     return {
@@ -155,8 +157,8 @@ it.live(
   "can retry a failed attachment and refuses to run with stale breakpoints",
   Effect.fn(function* () {
     const begin = yield* startDebugging;
-    const doc = yield* open();
-    const failed = yield* begin(doc);
+    const notebook = yield* openNotebook();
+    const failed = yield* begin(notebook);
     yield* Deferred.fail(
       failed.ready,
       new Debug.Error({ message: "Adapter refused to start" }),
@@ -164,13 +166,13 @@ it.live(
     yield* failed.done;
 
     // Retrying on the same kernel also requires the first source files to be released.
-    const retry = yield* begin(doc);
-    doc.insertCells(1, [
-      new Fake.NotebookCellData(2, "other = 1", "mo-python"),
+    const retry = yield* begin(notebook);
+    notebook.insertCells(1, [
+      new VsCodeTest.NotebookCellData(2, "other = 1", LanguageId.Python),
     ]);
     yield* retry.resume;
-    const fake = yield* Fake.Service;
-    expect((yield* fake.snapshot).errorMessages).toEqual([
+    const code = yield* VsCodeTest.Service;
+    expect((yield* code.snapshot).errorMessages).toEqual([
       "Adapter refused to start",
       expect.stringContaining("changed before submission"),
     ]);
@@ -184,15 +186,17 @@ it.live(
   Effect.fn(function* () {
     const begin = yield* startDebugging;
     const notebooks = yield* OpenNotebooks.Service;
-    const fake = yield* Fake.Service;
-    const attach = Effect.fnUntraced(function* (doc: Fake.NotebookDocument) {
-      const session = yield* begin(doc);
+    const code = yield* VsCodeTest.Service;
+    const attach = Effect.fnUntraced(function* (
+      notebook: VsCodeTest.NotebookDocument,
+    ) {
+      const session = yield* begin(notebook);
       yield* session.resume;
       return session.detached;
     });
 
-    const first = yield* open();
-    const second = yield* open();
+    const first = yield* openNotebook();
+    const second = yield* openNotebook();
     const original = yield* attach(first);
     const other = yield* attach(second);
     expect(yield* Deferred.isDone(original)).toBe(false);
@@ -204,7 +208,7 @@ it.live(
     yield* Deferred.await(replacement);
 
     expect(yield* Deferred.isDone(other)).toBe(false);
-    yield* fake.closeNotebook(second);
+    yield* code.closeNotebook(second);
     yield* Deferred.await(other);
   }),
   30_000,

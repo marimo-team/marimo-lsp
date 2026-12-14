@@ -15,17 +15,16 @@ import * as Launcher from "../../src/host/Launcher.ts";
 import * as ExtensionContext from "../../src/platform/ExtensionContext.ts";
 import * as ExtensionContextTest from "../fake/ExtensionContext.ts";
 import * as HostProcess from "../fake/HostProcess.ts";
-import { Uri } from "../fake/VsCode.ts";
+import * as VsCodeTest from "../fake/VsCode.ts";
 import * as EffectTest from "../lib/EffectTest.ts";
-import {
-  dependencies,
-  extensionDir,
-  pythonExecutable,
-} from "../lib/hostLayer.ts";
+import * as TestEnvironment from "../lib/TestEnvironment.ts";
 
-const it = EffectTest.make(dependencies);
+const it = EffectTest.make(TestEnvironment.dependencies);
 const startTestHost = (notebookPath: string) =>
-  Launcher.start({ notebookPath, pythonExecutable });
+  Launcher.start({
+    notebookPath,
+    pythonExecutable: TestEnvironment.pythonExecutable,
+  });
 
 it.live(
   "accepts an edit while the notebook stream is open and closes with its scope",
@@ -34,7 +33,10 @@ it.live(
     const directory = yield* fs.makeTempDirectoryScoped();
     const notebookPath = NodePath.join(directory, "sample notebook.py");
     yield* fs.copyFile(
-      NodePath.join(extensionDir, "tests/fixtures/notebooks/canonical.txt"),
+      NodePath.join(
+        TestEnvironment.extensionDir,
+        "tests/fixtures/notebooks/canonical.txt",
+      ),
       notebookPath,
     );
 
@@ -166,9 +168,13 @@ it.live(
     const venv = NodePath.join(directory, "empty venv");
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const exitCode = yield* spawner.exitCode(
-      ChildProcess.make("uv", ["venv", "--python", pythonExecutable, venv], {
-        extendEnv: true,
-      }),
+      ChildProcess.make(
+        "uv",
+        ["venv", "--python", TestEnvironment.pythonExecutable, venv],
+        {
+          extendEnv: true,
+        },
+      ),
     );
     expect(exitCode).toBe(0);
     const interpreter = NodePath.join(
@@ -194,7 +200,12 @@ it.live(
     const host = NodePath.join(directory, "resources", "host");
     yield* fs.makeDirectory(host, { recursive: true });
     yield* fs.copyFile(
-      NodePath.join(extensionDir, "resources", "host", "__main__.py"),
+      NodePath.join(
+        TestEnvironment.extensionDir,
+        "resources",
+        "host",
+        "__main__.py",
+      ),
       NodePath.join(host, "__main__.py"),
     );
     const minimum = MINIMUM_MARIMO_KERNEL_VERSION.value;
@@ -208,12 +219,12 @@ it.live(
     ).pipe(
       Effect.provideService(ExtensionContext.Service, {
         ...ExtensionContextTest.make(),
-        extensionUri: Uri.file(directory),
+        extensionUri: VsCodeTest.Uri.file(directory),
       }),
       Effect.flip,
     );
     expect(error.message).toContain(`marimo ${installed} is installed`);
-    expect(error.message).toContain(pythonExecutable);
+    expect(error.message).toContain(TestEnvironment.pythonExecutable);
     expect(error.message).toContain(`Install marimo ${minimum} or later`);
   }),
 );
@@ -227,12 +238,12 @@ it.live(
     yield* fs.makeDirectory(host, { recursive: true });
     yield* fs.writeFileString(NodePath.join(host, "__main__.py"), "pass\n");
     const error = yield* Launcher.start({
-      pythonExecutable,
+      pythonExecutable: TestEnvironment.pythonExecutable,
       notebookPath: NodePath.join(directory, "notebook.py"),
     }).pipe(
       Effect.provideService(ExtensionContext.Service, {
         ...ExtensionContextTest.make(),
-        extensionUri: Uri.file(directory),
+        extensionUri: VsCodeTest.Uri.file(directory),
       }),
       Effect.flip,
     );

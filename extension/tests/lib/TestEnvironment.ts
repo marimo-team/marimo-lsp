@@ -1,6 +1,5 @@
 /**
- * Runs the child process with the repository's Python and isolated marimo state.
- *
+ * Provides services and executable paths for extension integration tests.
  * @module
  */
 import * as NodePath from "node:path";
@@ -14,9 +13,12 @@ import * as Kernel from "../../src/host/notebook/Kernel.ts";
 import * as ExtensionContext from "../../src/platform/ExtensionContext.ts";
 import * as MarimoLibrary from "../../src/wasm/MarimoLibrary.ts";
 import * as ExtensionContextTest from "../fake/ExtensionContext.ts";
-import { Uri } from "../fake/VsCode.ts";
+import * as VsCodeTest from "../fake/VsCode.ts";
 
+/** Absolute path to the extension directory in this checkout. */
 export const extensionDir = NodePath.resolve(import.meta.dirname, "../..");
+
+/** Python interpreter in the repository's virtual environment. */
 export const pythonExecutable = NodePath.join(
   extensionDir,
   "..",
@@ -24,25 +26,31 @@ export const pythonExecutable = NodePath.join(
   process.platform === "win32" ? "Scripts/python.exe" : "bin/python",
 );
 
+/**
+ * Supplies Node services, an HTTP client, and a test extension context.
+ *
+ * Use this layer to test the launcher or kernel directly. Child processes
+ * share a temporary directory for settings, caches, and state within each test.
+ */
 export const dependencies = Layer.mergeAll(
   FetchHttpClient.layer,
   Layer.succeed(ExtensionContext.Service, {
     ...ExtensionContextTest.make(),
-    extensionUri: Uri.file(extensionDir),
+    extensionUri: VsCodeTest.Uri.file(extensionDir),
   }),
   Layer.effect(
     ChildProcessSpawner.ChildProcessSpawner,
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const directory =
-        yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const fs = yield* FileSystem.FileSystem;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
       return ChildProcessSpawner.make((command) =>
         spawner.spawn(
           ChildProcess.setEnv(command, {
-            XDG_STATE_HOME: directory,
-            XDG_CONFIG_HOME: directory,
-            XDG_CACHE_HOME: directory,
-            ...(process.platform === "win32" ? { USERPROFILE: directory } : {}),
+            XDG_STATE_HOME: stateDir,
+            XDG_CONFIG_HOME: stateDir,
+            XDG_CACHE_HOME: stateDir,
+            ...(process.platform === "win32" ? { USERPROFILE: stateDir } : {}),
           }),
         ),
       );
@@ -50,6 +58,7 @@ export const dependencies = Layer.mergeAll(
   ),
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
+/** Extends {@link dependencies} with the kernel and marimo library for notebook tests. */
 export const layer = Layer.merge(Kernel.layer, MarimoLibrary.layer).pipe(
   Layer.provideMerge(dependencies),
 );
