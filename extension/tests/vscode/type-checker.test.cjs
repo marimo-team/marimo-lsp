@@ -8,7 +8,10 @@ const vscode = require("vscode");
 
 const { createTestContext } = require("./helpers.cjs");
 
-suite("ty", () => {
+const checker = process.env.MARIMO_TEST_CHECKER;
+assert.ok(checker);
+
+suite(checker, () => {
   test("shares public names and keeps private names local across edits", async function () {
     this.timeout(60_000);
     await using cleanup = new AsyncDisposableStack();
@@ -32,8 +35,9 @@ def _(users):
     return
 
 @app.cell
-def _():
+def _(user):
     _df
+    print(user)
     return
 
 @app.cell
@@ -79,18 +83,23 @@ def _(load):
     const [definingCell, consumingCell, independentCell, classCell, callCell] =
       notebook.getCells().map((cell) => cell.document);
     await focusCell(2);
-    let report;
+    const diagnostics = () =>
+      vscode.languages
+        .getDiagnostics(independentCell.uri)
+        .filter((item) => item.source === checker);
     for await (const _ of timers.setInterval(25, undefined, {
       signal: AbortSignal.timeout(20_000),
     })) {
-      report = vscode.languages
-        .getDiagnostics(independentCell.uri)
-        .find((item) => item.source === "ty");
-      if (report) break;
+      if (diagnostics().length) break;
     }
-    assert.ok(report);
-    assert.match(report.message, /`_df`/);
-    assert.equal(independentCell.getText(report.range), "_df");
+    const [report] = diagnostics();
+    assert.match(report.message, /_df\b/);
+    // Without running either cell, only _df should be undefined. The public
+    // name user is defined below its first use.
+    assert.deepEqual(
+      diagnostics().map((item) => independentCell.getText(item.range)),
+      ["_df"],
+    );
 
     /** @type {vscode.CompletionList} */
     const localCompletions = await vscode.commands.executeCommand(
@@ -107,7 +116,7 @@ def _(load):
     const otherCellCompletions = await vscode.commands.executeCommand(
       "vscode.executeCompletionItemProvider",
       independentCell.uri,
-      new vscode.Position(0, 0),
+      new vscode.Position(1, 8),
     );
     const labels = otherCellCompletions.items.map(({ label }) =>
       typeof label === "string" ? label : label.label,
@@ -181,7 +190,7 @@ def _(load):
     assert.equal(signature.activeParameter ?? help.activeParameter, 1);
 
     // ty can cancel a request while the workspace is still loading.
-    let ignore;
+    let fix;
     for await (const _ of timers.setInterval(50, undefined, {
       signal: AbortSignal.timeout(10_000),
     })) {
@@ -192,11 +201,25 @@ def _(load):
         report.range,
         "quickfix",
       );
-      ignore = actions.find((action) => action.title.includes("Ignore"));
-      if (ignore) break;
+      fix = actions.find((action) =>
+        checker === "ty"
+          ? action.title.includes("Ignore")
+          : action.title === "Generate variable `_df`",
+      );
+      if (fix) break;
     }
-    assert.ok(ignore?.edit && (await vscode.workspace.applyEdit(ignore.edit)));
-    assert.match(independentCell.getText(), /^_df +# ty: *ignore/);
+    assert.ok(fix?.edit && (await vscode.workspace.applyEdit(fix.edit)));
+    assert.match(
+      independentCell.getText(),
+      checker === "ty" ? /^_df +# ty: *ignore/ : /^_df = None\n_df/,
+    );
+
+    // Wait for the checker to confirm the fix before requesting a rename.
+    for await (const _ of timers.setInterval(25, undefined, {
+      signal: AbortSignal.timeout(10_000),
+    })) {
+      if (!diagnostics().length) break;
+    }
 
     async function rename(
       /** @type {number} */ line,
