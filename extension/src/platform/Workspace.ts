@@ -182,6 +182,16 @@ export interface Interface {
     never,
     Scope.Scope
   >;
+  /** Tracks folders added to or removed from the current workspace. */
+  readonly subscribeWorkspaceFolderChanges: Effect.Effect<
+    Stream.Stream<vscode.WorkspaceFoldersChangeEvent>,
+    never,
+    Scope.Scope
+  >;
+  /** Watches matching files in all workspace folders until the scope closes. */
+  readonly createFileSystemWatcher: (
+    pattern: string,
+  ) => Effect.Effect<vscode.FileSystemWatcher, never, Scope.Scope>;
   readonly registerNotebookSerializer: (
     notebookType: string,
     impl: NotebookSerializer,
@@ -279,6 +289,14 @@ export const layer = Layer.effect(
       subscribeConfigurationChanges: Scoped.subscribeEvent(
         api.onDidChangeConfiguration,
       ),
+      subscribeWorkspaceFolderChanges: Scoped.subscribeEvent(
+        api.onDidChangeWorkspaceFolders,
+      ),
+      createFileSystemWatcher: (pattern) =>
+        Effect.acquireRelease(
+          Effect.sync(() => api.createFileSystemWatcher(pattern)),
+          (watcher) => Effect.sync(() => watcher.dispose()),
+        ),
       registerNotebookSerializer,
       watchNotebooks: makeWatchNotebooks(api),
       subscribeNotebookCloses: Scoped.subscribeEvent(

@@ -12,6 +12,7 @@ import * as CodeActions from "./features/CodeActions.ts";
 import * as Diagnostics from "./features/Diagnostics.ts";
 import * as Formatting from "./features/Formatting.ts";
 import * as Protocol from "./Protocol.ts";
+import * as WatchedFiles from "./workspace/WatchedFiles.ts";
 
 /** Describes how to launch the server and configure its initialization request. */
 export interface Options {
@@ -65,8 +66,11 @@ export const run = Effect.fn("LanguageServer.run")(function* (
       workspaceFolders,
       initializationOptions: options.initializationOptions,
     },
-    features: [documents, Diagnostics, Formatting, CodeActions],
-  }).pipe(Layer.provide(Protocol.layer(options.command)));
+    features: [documents, Diagnostics, Formatting, CodeActions, WatchedFiles],
+  }).pipe(
+    Layer.provide(WatchedFiles.layer),
+    Layer.provide(Protocol.layer(options.command)),
+  );
 
   const context = yield* Layer.build(connectionLayer).pipe(
     Effect.mapError((cause) => new StartError({ cause })),

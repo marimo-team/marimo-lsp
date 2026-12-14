@@ -365,6 +365,8 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       },
       getWorkspaceFolders: Effect.succeed([]),
       subscribeConfigurationChanges: Effect.succeed(Stream.never),
+      subscribeWorkspaceFolderChanges: Effect.succeed(Stream.never),
+      createFileSystemWatcher: () => Effect.die("Unexpected file watcher"),
       getNotebookDocuments: Effect.map(
         SubscriptionRef.get(notebooks),
         (state) => Array.from(state.documents),
