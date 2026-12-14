@@ -101,6 +101,11 @@ export interface Controller {
   readonly whileSelected: (
     run: SelectionHandler,
   ) => Effect.Effect<void, never, Scope.Scope>;
+  /** Recommends this controller in the picker without changing the selection. */
+  readonly setPreferred: (
+    document: vscode.NotebookDocument,
+    preferred: boolean,
+  ) => Effect.Effect<void>;
   readonly execution: (cell: vscode.NotebookCell) => CellExecution.Interface;
 }
 
@@ -121,6 +126,7 @@ export interface ControllerOptions {
 /** Registers handlers and disposes the controller when the caller's scope closes. */
 export const makeRegisterController = (
   outputs: CellOutput.Interface,
+  affinity: typeof vscode.NotebookControllerAffinity,
   create: (options: ControllerOptions) => vscode.NotebookController,
 ) =>
   Effect.fn("Notebooks.registerController")(function* (
@@ -176,6 +182,13 @@ export const makeRegisterController = (
       id: controller.id,
       outputs,
       whileSelected,
+      setPreferred: (document, preferred) =>
+        Effect.sync(() =>
+          controller.updateNotebookAffinity(
+            document,
+            preferred ? affinity.Preferred : affinity.Default,
+          ),
+        ),
       execution: (cell) =>
         CellExecution.make(() => controller.createNotebookCellExecution(cell)),
     } satisfies Controller;
@@ -211,6 +224,7 @@ export const layer = Layer.effect(
 
     const registerController = makeRegisterController(
       CellOutput.make(vscode),
+      vscode.NotebookControllerAffinity,
       ({ id, notebookType, label }) =>
         api.createNotebookController(id, notebookType, label),
     );

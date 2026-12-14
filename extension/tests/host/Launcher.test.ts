@@ -23,7 +23,7 @@ const it = EffectTest.make(TestEnvironment.dependencies);
 const startTestHost = (notebookPath: string) =>
   Launcher.start({
     notebookPath,
-    pythonExecutable: TestEnvironment.pythonExecutable,
+    python: TestEnvironment.python,
   });
 
 it.live(
@@ -183,7 +183,7 @@ it.live(
     );
     const error = yield* Effect.flip(
       Launcher.start({
-        pythonExecutable: interpreter,
+        python: { executable: interpreter, args: [] },
         notebookPath: NodePath.join(directory, "notebook.py"),
       }),
     );
@@ -238,7 +238,7 @@ it.live(
     yield* fs.makeDirectory(host, { recursive: true });
     yield* fs.writeFileString(NodePath.join(host, "__main__.py"), "pass\n");
     const error = yield* Launcher.start({
-      pythonExecutable: TestEnvironment.pythonExecutable,
+      python: TestEnvironment.python,
       notebookPath: NodePath.join(directory, "notebook.py"),
     }).pipe(
       Effect.provideService(ExtensionContext.Service, {

@@ -1,9 +1,9 @@
 import { expect, it } from "@effect/vitest";
-import { Effect, Layer, Logger, Option, Stream } from "effect";
+import { Effect, Layer, Logger } from "effect";
 
 import * as Main from "../src/Main.ts";
 import * as Debug from "../src/platform/Debug.ts";
-import * as PythonExtension from "../src/python/PythonExtension.ts";
+import * as Environments from "../src/python/Environments.ts";
 import * as Telemetry from "../src/telemetry/Telemetry.ts";
 import * as ExtensionContext from "./fake/ExtensionContext.ts";
 import * as FakeTelemetry from "./fake/Telemetry.ts";
@@ -18,13 +18,6 @@ it.effect("routes command registration logs through the extension logger", () =>
         commands: { register: () => Effect.logWarning("registering command") },
       },
     );
-    const python = Layer.succeed(PythonExtension.Service, {
-      debuggerPackagePath: Effect.succeed(undefined),
-      knownEnvironments: Effect.succeed([]),
-      observeActiveEnvironment: () => Stream.never,
-      subscribeEnvironmentChanges: Effect.succeed(Stream.never),
-      resolveEnvironment: () => Effect.succeed(Option.none()),
-    });
     yield* Layer.build(
       Main.bindings.pipe(
         Layer.updateService(Telemetry.Service, (telemetry) => ({
@@ -33,10 +26,8 @@ it.effect("routes command registration logs through the extension logger", () =>
         })),
         Layer.provide([
           code,
-          Layer.succeed(Debug.Service, {
-            attach: () => Effect.die("Unexpected debugger attachment"),
-          }),
-          python,
+          Layer.mock(Debug.Service, {}),
+          Environments.layer,
           FakeTelemetry.layer,
           ExtensionContext.layer,
         ]),

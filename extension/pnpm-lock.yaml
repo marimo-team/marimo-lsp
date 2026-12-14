@@ -57,17 +57,17 @@ importers:
         specifier: ^19.2.4
         version: 19.3.0(@types/react@19.3.0)
       '@types/vscode':
-        specifier: ~1.108.0
-        version: 1.108.1
+        specifier: ~1.110.0
+        version: 1.110.0
       '@types/vscode-notebook-renderer':
         specifier: ^1.72.4
         version: 1.72.4
       '@vitest/coverage-v8':
         specifier: 5.0.5
         version: 5.0.5(@vitest/browser@5.0.5)(vitest@5.0.5)
-      '@vscode/python-extension':
-        specifier: ^1.0.6
-        version: 1.0.6
+      '@vscode/python-environments':
+        specifier: ^1.4.0
+        version: 1.4.0
       '@vscode/test-cli':
         specifier: ^0.0.12
         version: 0.0.12
@@ -871,6 +871,10 @@ packages:
     peerDependencies:
       '@redis/client': ^6.4.0
 
+  '@renovatebot/pep440@3.1.0':
+    resolution: {integrity: sha512-Tx/wEv92j3HmFwlqfNp8Pq/BMJPVk8c5so/Ae8eHccceBeeZx4QDuLf6RYfXJ6kvw8H05K1KPoZSsigLQA7Rqg==}
+    engines: {node: ^18.12.0 || ^20.0.0 || ^22.11.0, pnpm: ^8.6.11}
+
   '@sentry/bundler-plugins@11.10.0':
     resolution: {integrity: sha512-+ngJ485rIYll5uOhWSvSO+Vx4S24MGe5KcLKlUZghr+BXK+ib32uBOZNG294wGyeauLTDvdjncLEYwiaBnP/5w==}
     engines: {node: '>=20.19.0 <22.0.0 || >=22.12.0 <23.0.0 || >=23.2.0'}
@@ -1078,8 +1082,8 @@ packages:
   '@types/vscode-notebook-renderer@1.72.4':
     resolution: {integrity: sha512-bdKO41c6Dc24pH/O/eM/jqfCwGH4zc76o/g/6Gt1y/eg/bvvqP2/VpbV+Sa5Te2sZekFRcbYnSSFTKo3wcVGUg==}
 
-  '@types/vscode@1.108.1':
-    resolution: {integrity: sha512-DerV0BbSzt87TbrqmZ7lRDIYaMiqvP8tmJTzW2p49ZBVtGUnGAu2RGQd1Wv4XMzEVUpaHbsemVM5nfuQJj7H6w==}
+  '@types/vscode@1.110.0':
+    resolution: {integrity: sha512-AGuxUEpU4F4mfuQjxPPaQVyuOMhs+VT/xRok1jiHVBubHK7lBRvCuOMZG0LKUwxncrPorJ5qq/uil3IdZBd5lA==}
 
   '@types/whatwg-mimetype@3.0.2':
     resolution: {integrity: sha512-c2AKvDT8ToxLIOUlN51gTiHXflsfIFisS4pO7pDPoKouJCESkhZnEy623gwP9laCy5lnLDAw1vAzu2vM2YLOrA==}
@@ -1263,9 +1267,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@vscode/python-extension@1.0.6':
-    resolution: {integrity: sha512-q7KYf+mymM67G0yS6xfhczFwu2teBi5oXHVdNgtCsYhErdSOkwMPtE291SqQahrjTcgKxn7O56i1qb1EQR6o4w==}
-    engines: {node: '>=22.17.0', vscode: ^1.93.0}
+  '@vscode/python-environments@1.4.0':
+    resolution: {integrity: sha512-eTnzwnUNZsM0fX6Vzjfi7+elC83H/uXM/qKa3+q0y7ZA5P2ym4siUpfCtUdcSaGsF3whkyJNLOb5WCushL0y3Q==}
+    engines: {node: '>=22.21.1', vscode: ^1.110.0}
 
   '@vscode/test-cli@0.0.12':
     resolution: {integrity: sha512-iYN0fDg29+a2Xelle/Y56Xvv7Nc8Thzq4VwpzAF/SIE6918rDicqfsQxV6w1ttr2+SOm+10laGuY9FG2ptEKsQ==}
@@ -2882,6 +2886,8 @@ snapshots:
     dependencies:
       '@redis/client': 6.4.0(@opentelemetry/api@1.9.1)
 
+  '@renovatebot/pep440@3.1.0': {}
+
   '@sentry/bundler-plugins@11.10.0':
     dependencies:
       '@sentry/core': 11.10.0
@@ -3060,7 +3066,7 @@ snapshots:
 
   '@types/vscode-notebook-renderer@1.72.4': {}
 
-  '@types/vscode@1.108.1': {}
+  '@types/vscode@1.110.0': {}
 
   '@types/whatwg-mimetype@3.0.2': {}
 
@@ -3203,7 +3209,9 @@ snapshots:
   '@voidzero-dev/vite-plus-win32-x64-msvc@1.4.0':
     optional: true
 
-  '@vscode/python-extension@1.0.6': {}
+  '@vscode/python-environments@1.4.0':
+    dependencies:
+      '@renovatebot/pep440': 3.1.0
 
   '@vscode/test-cli@0.0.12':
     dependencies:

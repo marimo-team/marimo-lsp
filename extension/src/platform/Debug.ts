@@ -11,6 +11,12 @@ import * as Scoped from "./VsCode/Scoped.ts";
 
 const debugType = "marimo";
 
+interface PythonDebuggerApi {
+  readonly debug: {
+    readonly getDebuggerPackagePath: () => Promise<string>;
+  };
+}
+
 /** Reports a failure to start or configure a VS Code debug session. */
 export class Error extends Data.TaggedError("Debug.Error")<{
   readonly message: string;
@@ -35,6 +41,8 @@ type CreateAdapter = (
 ) => Effect.Effect<Adapter, never, Scope.Scope>;
 
 export interface Interface {
+  /** Activates Python Debugger on demand and locates its bundled debugpy package. */
+  readonly debugpyPath: Effect.Effect<string, Error>;
   /**
    * Starts a VS Code session and waits for the adapter to finish configuring it.
    *
@@ -141,6 +149,30 @@ export const layer = Layer.effect(
       return { closed: adapter.closed, isActive: adapter.isActive };
     });
 
-    return Service.of({ attach });
+    const debugpyPath = Effect.tryPromise({
+      try: async () => {
+        const extension =
+          vscode.extensions.getExtension<PythonDebuggerApi>(
+            "ms-python.debugpy",
+          );
+        const api = await extension?.activate();
+        return api?.debug.getDebuggerPackagePath();
+      },
+      catch: (cause) =>
+        new Error({
+          message: `Could not locate the Python Debugger package. ${String(cause)}`,
+        }),
+    }).pipe(
+      Effect.filterOrFail(
+        (path) => path !== undefined,
+        () =>
+          new Error({
+            message:
+              "Install or enable the Python Debugger extension (ms-python.debugpy) to debug marimo cells.",
+          }),
+      ),
+    );
+
+    return Service.of({ attach, debugpyPath });
   }),
 );

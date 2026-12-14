@@ -18,7 +18,7 @@ import * as Controllers from "../../../src/binding/notebook/Controllers.ts";
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
 import { LanguageId, NOTEBOOK_TYPE } from "../../../src/constants.ts";
 import * as Debug from "../../../src/platform/Debug.ts";
-import * as PythonExtension from "../../../src/python/PythonExtension.ts";
+import * as Environments from "../../../src/python/Environments.ts";
 import * as VsCodeTest from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
 import * as TestEnvironment from "../../lib/TestEnvironment.ts";
@@ -47,6 +47,7 @@ const debuggerLayer = Layer.unwrap(
     return Layer.mergeAll(
       Layer.succeed(Adapter, { next: Queue.take(sessions) }),
       Layer.succeed(Debug.Service, {
+        debugpyPath: Effect.succeed(NodePath.join(dir, "debugpy")),
         attach: () =>
           Effect.gen(function* () {
             const detached = yield* Deferred.make<void>();
@@ -59,25 +60,9 @@ const debuggerLayer = Layer.unwrap(
             return { closed: Effect.never, isActive: () => true };
           }),
       }),
-      Layer.succeed(PythonExtension.Service, {
-        knownEnvironments: Effect.succeed([
-          {
-            id: "test",
-            path: TestEnvironment.pythonExecutable,
-            environment: undefined,
-            version: undefined,
-            tools: [],
-            executable: {
-              uri: VsCodeTest.Uri.file(TestEnvironment.pythonExecutable),
-              bitness: undefined,
-              sysPrefix: undefined,
-            },
-          },
-        ]),
-        subscribeEnvironmentChanges: Effect.succeed(Stream.never),
-        observeActiveEnvironment: () => Stream.never,
-        resolveEnvironment: () => Effect.succeed(Option.none()),
-        debuggerPackagePath: Effect.succeed(NodePath.join(dir, "debugpy")),
+      Layer.mock(Environments.Service, {
+        environments: Stream.succeed([TestEnvironment.environment]),
+        selection: () => Stream.never,
       }),
     );
   }),
@@ -105,7 +90,9 @@ const openNotebook = Effect.fnUntraced(function* () {
 
   const code = yield* VsCodeTest.Service;
   yield* code.openNotebook(notebook);
-  const [controller] = yield* code.controllers;
+  const [controller] = yield* code.controllers.pipe(
+    Effect.repeat({ until: (items) => items.length > 0 }),
+  );
   controller.select(notebook, true);
   const controllers = yield* Controllers.Service;
   yield* controllers.resolveSelection(notebook).pipe(Effect.eventually);
@@ -116,8 +103,8 @@ it.live(
   "reports the Python exception when debugpy fails to load",
   Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const python = yield* PythonExtension.Service;
-    const packagePath = yield* python.debuggerPackagePath;
+    const debug = yield* Debug.Service;
+    const packagePath = yield* debug.debugpyPath;
     yield* fs.writeFileString(
       `${packagePath}.py`,
       'raise ImportError("unsupported Python version")',

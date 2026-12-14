@@ -92,7 +92,13 @@ export interface CommandExecution {
   readonly args: ReadonlyArray<unknown>;
 }
 
+const notebookAffinity: typeof vscode.NotebookControllerAffinity = {
+  Default: 1,
+  Preferred: 2,
+};
+
 interface Controller extends vscode.NotebookController {
+  readonly preferred: WeakSet<vscode.NotebookDocument>;
   select(notebook: vscode.NotebookDocument, selected: boolean): void;
 }
 
@@ -451,6 +457,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           NotebookCellOutput,
           NotebookCellOutputItem,
         }),
+        notebookAffinity,
         ({ id, notebookType, label }) => {
           const emitter = new EventEmitter<{
             notebook: vscode.NotebookDocument;
@@ -487,7 +494,14 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
               };
             },
             executeHandler() {},
-            updateNotebookAffinity() {},
+            preferred: new WeakSet(),
+            updateNotebookAffinity(document, affinity) {
+              if (affinity === notebookAffinity.Preferred) {
+                controller.preferred.add(document);
+              } else {
+                controller.preferred.delete(document);
+              }
+            },
           };
           controllers.add(controller);
           return controller;
