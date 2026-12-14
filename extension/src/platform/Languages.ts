@@ -90,9 +90,12 @@ export interface DocumentProviders {
   readonly declaration?: Provider<vscode.Location[]>;
   readonly typeDefinition?: Provider<vscode.Location[]>;
   readonly implementation?: Provider<vscode.Location[]>;
+  /** Provides semantic highlighting for a whole document using the server's legend. */
   readonly semanticTokens?: {
     readonly legend: vscode.SemanticTokensLegend;
+    /** Requests a refresh when another document can affect highlighting. */
     readonly changes: Stream.Stream<void>;
+    /** Returns VS Code's relative token data in editor coordinates. */
     readonly provide: Provider<Uint32Array, []>;
   };
   readonly documentHighlights?: Provider<vscode.DocumentHighlight[]>;
@@ -379,21 +382,21 @@ export const layer = Layer.effect(
         );
       }
       if (semanticTokens) {
-        const changed = yield* Scoped.acquireDisposable(
+        const tokenChanges = yield* Scoped.acquireDisposable(
           () => new vscode.EventEmitter<void>(),
         );
-        // VS Code refreshes the edited cell automatically. A definition there
-        // can also change the highlighting of names in untouched cells.
+        // VS Code refreshes the edited cell automatically. This event refreshes
+        // the whole provider, so wait for a pause in typing before firing it.
         yield* semanticTokens.changes.pipe(
           Stream.debounce("100 millis"),
-          Stream.runForEach(() => Effect.sync(() => changed.fire())),
+          Stream.runForEach(() => Effect.sync(() => tokenChanges.fire())),
           Effect.forkScoped,
         );
         yield* Scoped.acquireDisposable(() =>
           vscode.languages.registerDocumentSemanticTokensProvider(
             selector,
             {
-              onDidChangeSemanticTokens: changed.event,
+              onDidChangeSemanticTokens: tokenChanges.event,
               async provideDocumentSemanticTokens(document, token) {
                 const data = await runRequest(token, () =>
                   semanticTokens.provide(document),

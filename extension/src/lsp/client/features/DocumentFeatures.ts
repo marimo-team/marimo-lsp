@@ -106,8 +106,14 @@ function toLocations(
   );
 }
 
-/** Maps each token's width and its distance from the previous token in the cell. */
-function toSemanticTokens(
+/**
+ * Translates semantic token positions and lengths into editor coordinates.
+ *
+ * Each column offset is relative to the start of the previous token on
+ * the same line. Removing a cell-local tag changes both the token's length
+ * and the next offset. The first token on each line uses an absolute column.
+ */
+function toSemanticTokenData(
   sourceMap: Documents.SourceMap,
   result: Lsp.SemanticTokens | null,
   uri: string,
@@ -117,8 +123,7 @@ function toSemanticTokens(
   let line = 0;
   let serverColumn = 0;
   let editorColumn = 0;
-  // Each group encodes a line delta, column delta, length, type and modifiers.
-  // A new line resets both columns. Rewriting a name never changes its line.
+  // Each group stores the line delta, column delta, length, type and modifiers.
   for (let i = 0; i < data.length; i += 5) {
     if (data[i]) {
       line += data[i];
@@ -280,9 +285,9 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
       ("start" in selection ? selection : new code.Range(selection, selection));
     const location = sourceMap.toServer(document, range);
     const result = yield* connection.request(type, toParams(location)).pipe(
-      // Pyrefly can cancel these queries while processing notebook changes.
-      // VS Code interrupts the effect on user cancellation and applies any
-      // rename edits only after the query succeeds.
+      // Pyrefly can cancel a request while processing notebook edits.
+      // A retry only computes the result. VS Code applies any edits once
+      // and interrupts this effect if the user cancels the request.
       Effect.retry({
         times: 1,
         while: (error) =>
@@ -301,8 +306,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
       : undefined;
   });
 
-  // Navigation requests all map a position to locations.
-  const navigation =
+  const navigationProvider =
     (type: typeof Lsp.DefinitionRequest.type) =>
     (document: vscode.TextDocument, position: vscode.Position) =>
       request(document, position, type, toPositionParams, toLocations);
@@ -347,16 +351,16 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
           )
       : undefined,
     definition: capabilities.definitionProvider
-      ? navigation(Lsp.DefinitionRequest.type)
+      ? navigationProvider(Lsp.DefinitionRequest.type)
       : undefined,
     declaration: capabilities.declarationProvider
-      ? navigation(Lsp.DeclarationRequest.type)
+      ? navigationProvider(Lsp.DeclarationRequest.type)
       : undefined,
     typeDefinition: capabilities.typeDefinitionProvider
-      ? navigation(Lsp.TypeDefinitionRequest.type)
+      ? navigationProvider(Lsp.TypeDefinitionRequest.type)
       : undefined,
     implementation: capabilities.implementationProvider
-      ? navigation(Lsp.ImplementationRequest.type)
+      ? navigationProvider(Lsp.ImplementationRequest.type)
       : undefined,
     semanticTokens: capabilities.semanticTokensProvider?.full
       ? {
@@ -368,7 +372,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
               undefined,
               Lsp.SemanticTokensRequest.type,
               ({ uri }) => ({ textDocument: { uri } }),
-              toSemanticTokens,
+              toSemanticTokenData,
             ),
         }
       : undefined,

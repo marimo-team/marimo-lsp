@@ -214,7 +214,8 @@ const make = (mode: "original" | "typeChecker") =>
       const syncedSnapshots = yield* SubscriptionRef.make(
         HashMap.empty<vscode.NotebookDocument, SyncedNotebook>(),
       );
-      const changes = yield* PubSub.sliding<void>(1);
+      // One pending signal is enough. Readers use the latest synchronized map.
+      const documentChanges = yield* PubSub.sliding<void>(1);
 
       // ty suppresses diagnostics outside its workspace. Share a server-only
       // folder for notebooks opened outside the workspace. Release it when the
@@ -269,7 +270,7 @@ const make = (mode: "original" | "typeChecker") =>
               mode === "typeChecker" ? ++revision : undefined,
               sent?.tagSet,
             );
-            const previous = sent;
+            const previouslySent = sent;
             if (!sent) {
               yield* connection.notify(
                 Lsp.DidOpenNotebookDocumentNotification.type,
@@ -299,9 +300,10 @@ const make = (mode: "original" | "typeChecker") =>
               syncedSnapshots,
               HashMap.set(notebookKey, synced),
             );
-            // Opening a notebook already triggers requests for its visible cells.
-            if (previous && sent !== previous) {
-              yield* PubSub.publish(changes, undefined);
+            // VS Code already requests tokens on open. After an edit, publish
+            // only once the new map is ready for requests.
+            if (previouslySent && sent !== previouslySent) {
+              yield* PubSub.publish(documentChanges, undefined);
             }
           }, Effect.uninterruptible);
 
@@ -413,7 +415,7 @@ const make = (mode: "original" | "typeChecker") =>
         selector: [
           { notebookType: NOTEBOOK_TYPE, language: LanguageId.Python },
         ],
-        changes: Stream.fromPubSub(changes),
+        changes: Stream.fromPubSub(documentChanges),
         resolveDocument,
         waitForSync,
       };

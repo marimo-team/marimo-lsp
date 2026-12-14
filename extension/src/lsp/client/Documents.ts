@@ -51,7 +51,12 @@ export interface Session {
   /** Use this selector to register providers for the documents this connection serves. */
   readonly selector: vscode.DocumentSelector;
 
-  /** Signals when a new synchronized snapshot can affect other cells. */
+  /**
+   * Emits after the session sends an edit and updates its source map.
+   *
+   * Use this stream to refresh results in dependent cells. A single signal
+   * can cover several edits. Opening or closing a notebook emits nothing.
+   */
   readonly changes: Stream.Stream<void>;
 
   /** Resolves a notification only if its document and revision are still current. */

@@ -89,15 +89,15 @@ def _(load):
     const [
       definingCell,
       consumingCell,
-      independentCell,
-      baseCell,
-      classCell,
+      diagnosticCell,
+      baseClassCell,
+      subclassCell,
       callCell,
     ] = notebook.getCells().map((cell) => cell.document);
     await focusCell(2);
     const getDiagnostics = () =>
       vscode.languages
-        .getDiagnostics(independentCell.uri)
+        .getDiagnostics(diagnosticCell.uri)
         .filter((item) => item.source === checker);
     for await (const _ of timers.setInterval(25, undefined, {
       signal: AbortSignal.timeout(20_000),
@@ -109,7 +109,7 @@ def _(load):
     const diagnostics = getDiagnostics();
     assert.equal(diagnostics.length, 1);
     const [diagnostic] = diagnostics;
-    assert.equal(independentCell.getText(diagnostic.range), "_df");
+    assert.equal(diagnosticCell.getText(diagnostic.range), "_df");
     assert.match(diagnostic.message, /_df\b/);
 
     /** @type {vscode.CompletionList} */
@@ -129,7 +129,7 @@ def _(load):
       /** @type {vscode.CompletionList} */
       const completions = await vscode.commands.executeCommand(
         "vscode.executeCompletionItemProvider",
-        independentCell.uri,
+        diagnosticCell.uri,
         new vscode.Position(1, column),
       );
       return completions.items.map(({ label }) =>
@@ -162,25 +162,26 @@ def _(load):
     }
 
     /** @type {vscode.Location[]} */
-    const [type] = await vscode.commands.executeCommand(
+    const [typeDefinition] = await vscode.commands.executeCommand(
       "vscode.executeTypeDefinitionProvider",
       callCell.uri,
       new vscode.Position(0, 1),
     );
-    assert.equal(type.uri.toString(), classCell.uri.toString());
-    assert.equal(classCell.getText(type.range), "_User");
+    assert.equal(typeDefinition.uri.toString(), subclassCell.uri.toString());
+    assert.equal(subclassCell.getText(typeDefinition.range), "_User");
 
     /** @type {vscode.Location[]} */
     const implementations = await vscode.commands.executeCommand(
       "vscode.executeImplementationProvider",
-      baseCell.uri,
+      baseClassCell.uri,
       new vscode.Position(1, 9),
     );
+    // ty also returns the base method. Both checkers must find the override.
     assert.ok(
       implementations.some(
         ({ uri, range }) =>
-          uri.toString() === classCell.uri.toString() &&
-          classCell.getText(range) === "label",
+          uri.toString() === subclassCell.uri.toString() &&
+          subclassCell.getText(range) === "label",
       ),
     );
 
@@ -189,20 +190,21 @@ def _(load):
       "vscode.provideDocumentSemanticTokens",
       consumingCell.uri,
     );
-    // Both servers highlight the names. Pyrefly also highlights punctuation.
-    const names = [];
+    // Check the text under each token. Rewriting `_df` shifts `users` on the
+    // same line. Ignore punctuation, which only Pyrefly highlights.
+    const highlightedNames = [];
     let line = 0;
     let column = 0;
     for (let i = 0; i < tokens.data.length; i += 5) {
-      const [lines, offset, length] = tokens.data.subarray(i, i + 3);
-      line += lines;
-      column = lines ? offset : column + offset;
+      const [lineDelta, columnDelta, length] = tokens.data.subarray(i, i + 3);
+      line += lineDelta;
+      column = lineDelta ? columnDelta : column + columnDelta;
       const text = consumingCell
         .lineAt(line)
         .text.slice(column, column + length);
-      if (text === "_df" || text === "users") names.push(text);
+      if (text === "_df" || text === "users") highlightedNames.push(text);
     }
-    assert.deepEqual(names, ["_df", "_df", "users"]);
+    assert.deepEqual(highlightedNames, ["_df", "_df", "users"]);
 
     /** @type {vscode.DocumentHighlight[]} */
     const highlights = await vscode.commands.executeCommand(
@@ -249,7 +251,7 @@ def _(load):
       /** @type {vscode.CodeAction[]} */
       const actions = await vscode.commands.executeCommand(
         "vscode.executeCodeActionProvider",
-        independentCell.uri,
+        diagnosticCell.uri,
         diagnostic.range,
         "quickfix",
       );
@@ -262,7 +264,7 @@ def _(load):
     }
     assert.ok(fix?.edit && (await vscode.workspace.applyEdit(fix.edit)));
     if (checker === "Pyrefly") {
-      assert.match(independentCell.getText(), /^_df\s*=/m);
+      assert.match(diagnosticCell.getText(), /^_df\s*=/m);
     }
 
     // Wait for the checker to clear the diagnostic before renaming a symbol.
