@@ -24,6 +24,7 @@ module.exports = defineConfig([
       "ms-python.vscode-python-envs",
       "ms-python.debugpy",
       "charliermarsh.ruff",
+      "astral-sh.ty",
     ],
     mocha: {
       ui: "tdd",

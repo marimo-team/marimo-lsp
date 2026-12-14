@@ -92,24 +92,17 @@ export const subscribe = Effect.fn("Diagnostics.subscribe")(function* (
           return;
         }
 
+        const { document, sourceMap } = target.value;
         const diagnostics: vscode.Diagnostic[] = [];
         const entries: Report["entries"] = [];
         for (const diagnostic of report.diagnostics) {
-          const editorLocation = target.value.sourceMap.toEditor(
-            report.uri,
-            diagnostic.range,
-          );
-
-          if (Option.isNone(editorLocation)) {
-            continue;
-          }
-
           const editorDiagnostic: vscode.Diagnostic = {
-            range: editorLocation.value.range,
-            message:
+            range: sourceMap.toEditorRange(report.uri, diagnostic.range),
+            message: sourceMap.toEditorText(
               typeof diagnostic.message === "string"
                 ? diagnostic.message
                 : diagnostic.message.value,
+            ),
             // LSP numbers severities from one, VS Code from zero.
             severity: (diagnostic.severity ?? Lsp.DiagnosticSeverity.Error) - 1,
             source: diagnostic.source,
@@ -122,13 +115,14 @@ export const subscribe = Effect.fn("Diagnostics.subscribe")(function* (
                   }
                 : diagnostic.code,
           };
+          // Code actions match the editor range but send the original diagnostic
+          // back to the server, including its generated names and fix data.
           entries.push({ range: editorDiagnostic.range, diagnostic });
           diagnostics.push(editorDiagnostic);
         }
 
         // An empty report clears the previous diagnostics for this document.
-        const document = target.value.document;
-        const next = { isCurrent: target.value.sourceMap.isCurrent, entries };
+        const next = { isCurrent: sourceMap.isCurrent, entries };
         const previous = latest.get(document);
         if (previous) {
           yield* SubscriptionRef.set(previous, next);

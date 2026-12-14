@@ -127,6 +127,9 @@ export interface Interface {
   readonly snapshot: Effect.Effect<Snapshot>;
   readonly controllers: Effect.Effect<ReadonlyArray<Controller>>;
   readonly serializers: Effect.Effect<ReadonlyArray<RegisteredSerializer>>;
+  readonly setExtensionUris: (
+    uris: ReadonlyMap<string, vscode.Uri>,
+  ) => Effect.Effect<void>;
   readonly openNotebook: (
     document: vscode.NotebookDocument,
   ) => Effect.Effect<void>;
@@ -239,8 +242,17 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
   const commandResultsPubSub =
     yield* PubSub.unbounded<Result.Result<string, string>>();
 
+  const extensions = yield* SubscriptionRef.make(
+    options.extensionUris ?? new Map<string, vscode.Uri>(),
+  );
   const layer = Layer.succeed(VsCode.Service, {
-    getExtensionUri: (id) => Effect.succeed(options.extensionUris?.get(id)),
+    subscribeExtensionPath: (id) =>
+      Effect.succeed(
+        SubscriptionRef.changes(extensions).pipe(
+          Stream.map((uris) => uris.get(id)?.fsPath),
+          Stream.changes,
+        ),
+      ),
     // namespaces
     window: {
       showSaveDialog() {
@@ -660,6 +672,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     snapshot,
     controllers: Effect.sync(() => Array.from(controllers)),
     serializers: Effect.map(Ref.get(serializers), (items) => Array.from(items)),
+    setExtensionUris: (uris) => SubscriptionRef.set(extensions, uris),
     openNotebook,
     closeNotebook,
     notebookChange,
