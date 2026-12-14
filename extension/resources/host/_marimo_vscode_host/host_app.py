@@ -30,7 +30,7 @@ from marimo._types.ids import ConsumerId, SessionId
 from marimo._utils.marimo_path import MarimoPath
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Sequence
+    from collections.abc import AsyncGenerator, Sequence
     from pathlib import Path
 
     from marimo._ast.app import InternalApp
@@ -141,7 +141,7 @@ def create_host_app(notebook_path: str, *, port: int, token: str) -> Starlette:
     )
 
     @contextlib.asynccontextmanager
-    async def lifespan(app: Starlette) -> AsyncIterator[None]:
+    async def lifespan(app: Starlette) -> AsyncGenerator[None, None]:
         bridge = _EditorBridge(session_manager, config_manager)
         await bridge.open()
         context = HostContext(bridge=bridge, token=token, port=port)
