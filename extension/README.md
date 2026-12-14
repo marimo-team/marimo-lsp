@@ -25,6 +25,24 @@ scripts or apps.
 Open an existing marimo `.py` file with **"marimo: Open as marimo notebook"**.
 Platform-specific builds include `uv`, so no separate installation is needed.
 
+### Running notebooks in the Agents window
+
+VS Code enables extensions separately in the Agents window. To run cells,
+enable both **Python** and **Python Environments** there. You can add the
+following to your user settings and reload the Agents window.
+
+```json
+{
+  "extensions.supportAgentsWindow": {
+    "ms-python.python": true,
+    "ms-python.vscode-python-envs": true
+  }
+}
+```
+
+Choose a kernel with marimo installed. If your project's `.venv` is missing
+from the picker, add its absolute path to `python-envs.globalSearchPaths`.
+
 ## Python Language Features
 
 marimo flags duplicate definitions and dependency cycles as you edit, even
