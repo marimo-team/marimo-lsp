@@ -80,6 +80,7 @@ export interface Interface extends Connection.Feature {
    */
   readonly synchronize: (
     connection: Connection.Interface,
+    workspaceFolders: readonly Lsp.WorkspaceFolder[],
   ) => Effect.Effect<Session, never, Scope.Scope>;
 }
 

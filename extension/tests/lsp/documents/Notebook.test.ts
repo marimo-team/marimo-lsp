@@ -9,6 +9,7 @@ import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
 import { LanguageId, NOTEBOOK_TYPE } from "../../../src/constants.ts";
 import * as Connection from "../../../src/lsp/client/Connection.ts";
 import * as Documents from "../../../src/lsp/client/Documents.ts";
+import * as Edits from "../../../src/lsp/client/Edits.ts";
 import * as Protocol from "../../../src/lsp/client/Protocol.ts";
 import * as Notebook from "../../../src/lsp/documents/Notebook.ts";
 import * as VsCodeTest from "../../fake/VsCode.ts";
@@ -69,7 +70,7 @@ it.live(
       const cell = notebook.cellAt(0).document;
       yield* code.openNotebook(notebook);
 
-      const session = yield* documents.synchronize(connection);
+      const session = yield* documents.synchronize(connection, []);
       const waitForSync = session.waitForSync(cell);
       const report = yield* reports.pipe(
         Stream.runHead,
@@ -161,7 +162,7 @@ typeChecker.live(
       const reports = yield* connection.subscribe(
         Lsp.PublishDiagnosticsNotification.type,
       );
-      const session = yield* documents.synchronize(connection);
+      const session = yield* documents.synchronize(connection, []);
       const waitForSync = session
         .waitForSync(editedCell)
         .pipe(Effect.flatMap(Effect.fromOption));
@@ -195,7 +196,21 @@ typeChecker.live(
       expect(yield* session.resolveDocument(valueUri)).toEqual(Option.none());
       expect(sourceMap.isCurrent()).toBe(false);
       expect(sourceMap.toEditorRange(uri, diagnostic.range)).toEqual(range);
-      expect(sourceMap.toEditorText(diagnostic.message)).not.toContain("__mo_");
+      const external = VsCodeTest.Uri.file(NodePath.join(root, "other.py"));
+      const edits = Edits.fromWorkspaceEdit(sourceMap, {
+        documentChanges: [
+          {
+            textDocument: { uri: external.toString(), version: null },
+            edits: [{ range: diagnostic.range, newText: diagnostic.message }],
+          },
+        ],
+      });
+      assert(edits);
+      const [edit] = edits;
+      expect(edit.uri.toString()).toBe(external.toString());
+      expect(edit.range.start.character).toBe(diagnostic.range.start.character);
+      expect(edit.newText).toContain("_missing");
+      expect(edit.newText).not.toContain("__mo_");
     }).pipe(Effect.scoped, Effect.provide(tyLayer));
   }),
   30_000,

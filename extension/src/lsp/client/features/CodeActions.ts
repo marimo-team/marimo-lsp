@@ -10,6 +10,7 @@ import type * as Languages from "../../../platform/Languages.ts";
 import * as VsCode from "../../../platform/VsCode.ts";
 import type * as Connection from "../Connection.ts";
 import type * as Documents from "../Documents.ts";
+import * as Edits from "../Edits.ts";
 
 /** Requests actions with edits included so VS Code can apply them directly. */
 export function onBuildClientCapabilities(draft: Lsp.ClientCapabilities): void {
@@ -19,6 +20,7 @@ export function onBuildClientCapabilities(draft: Lsp.ClientCapabilities): void {
       codeActionKind: {
         valueSet: [
           Lsp.CodeActionKind.QuickFix,
+          Lsp.CodeActionKind.Refactor,
           Lsp.CodeActionKind.Source,
           Lsp.CodeActionKind.SourceFixAll,
           Lsp.CodeActionKind.SourceOrganizeImports,
@@ -84,32 +86,20 @@ export const register = Effect.fn("CodeActions.register")(function* (
       // We advertise inline edits, so there is no second request or command to run.
       if (
         !("edit" in action) ||
-        !action.edit?.changes ||
+        !action.edit ||
         action.command ||
         action.disabled
       ) {
         return [];
       }
 
-      const edits = [];
-      for (const [uri, changes] of Object.entries(action.edit.changes)) {
-        for (const change of changes) {
-          const editorLocation = sourceMap.value.toEditor(uri, change.range);
-          if (Option.isNone(editorLocation)) {
-            // Never offer a partial fix when a cell cannot be mapped.
-            return [];
-          }
-
-          edits.push({ ...editorLocation.value, newText: change.newText });
-        }
-      }
-
-      if (edits.length === 0) {
+      const edits = Edits.fromWorkspaceEdit(sourceMap.value, action.edit);
+      if (!edits?.length) {
         return [];
       }
 
       return {
-        title: action.title,
+        title: sourceMap.value.toEditorText(action.title),
         kind: action.kind,
         isPreferred: action.isPreferred,
         edits,

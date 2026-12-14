@@ -1,4 +1,13 @@
-import { Context, Data, Effect, Layer, Result, Schema } from "effect";
+import {
+  Context,
+  Data,
+  Effect,
+  Layer,
+  Result,
+  Schema,
+  type Scope,
+  Stream,
+} from "effect";
 
 declare global {
   // oxlint-disable-next-line eslint/no-var, eslint/no-underscore-dangle
@@ -19,6 +28,7 @@ import * as Commands from "./Commands.ts";
 import * as Env from "./Env.ts";
 import * as Languages from "./Languages.ts";
 import * as Notebooks from "./Notebooks.ts";
+import * as Scoped from "./VsCode/Scoped.ts";
 import * as Window from "./Window.ts";
 import * as Workspace from "./Workspace.ts";
 
@@ -29,10 +39,10 @@ export class ParseUriError extends Data.TaggedError("VsCode.ParseUriError")<{
 }> {}
 
 export interface Interface {
-  /** Locates an installed extension without activating it. */
-  readonly getExtensionUri: (
+  /** Emits the extension directory now and whenever it changes, or `undefined` if unavailable. */
+  readonly subscribeExtensionPath: (
     id: string,
-  ) => Effect.Effect<vscode.Uri | undefined>;
+  ) => Effect.Effect<Stream.Stream<string | undefined>, never, Scope.Scope>;
   readonly window: Window.Interface;
   readonly commands: Commands.Interface;
   readonly workspace: Workspace.Interface;
@@ -80,8 +90,19 @@ export const layer = Layer.effect(
       globalThis.__marimoVsCode = vscode;
     }
 
-    const getExtensionUri = Effect.fn("VsCode.getExtensionUri")((id: string) =>
-      Effect.sync(() => vscode.extensions.getExtension(id)?.extensionUri),
+    const subscribeExtensionPath = Effect.fn("VsCode.subscribeExtensionPath")(
+      function* (id: string) {
+        const changes = yield* Scoped.subscribeEvent(
+          vscode.extensions.onDidChange,
+          () => undefined,
+        );
+        return changes.pipe(
+          Stream.map(
+            () => vscode.extensions.getExtension(id)?.extensionUri.fsPath,
+          ),
+          Stream.changes,
+        );
+      },
     );
 
     const parseUri = (value: string) =>
@@ -91,7 +112,7 @@ export const layer = Layer.effect(
       });
 
     return Service.of({
-      getExtensionUri,
+      subscribeExtensionPath,
       // namespaces
       window: yield* Window.Service,
       commands: yield* Commands.Service,
