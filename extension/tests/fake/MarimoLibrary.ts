@@ -13,7 +13,16 @@ const handlers = MarimoLibrary.Rpcs.toLayer({
     Schema.decodeEffect(json)(source).pipe(Effect.mapError(codecError)),
   Encode: (notebook) =>
     Schema.encodeEffect(json)(notebook).pipe(Effect.mapError(codecError)),
-  Analyze: () => Effect.die("Unexpected analysis in a serializer test"),
+  // Binding tests use a single identifier per cell to track each revision.
+  Analyze: ({ cells }) =>
+    Effect.succeed(
+      Object.fromEntries(
+        cells.map(({ id, code }) => [
+          id,
+          { refs: [code], defs: [], diagnostics: [] },
+        ]),
+      ),
+    ),
   ReleaseAnalysis: () => Effect.succeed(null),
 });
 
