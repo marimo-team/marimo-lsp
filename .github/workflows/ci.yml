@@ -163,7 +163,7 @@ jobs:
       # Run the binaries directly so the pretest hooks don't rebuild the bundles.
       - name: vitest
         if: matrix.suite == 'vitest'
-        run: pnpm exec vp test ${{ matrix.os == 'ubuntu-latest' && '--coverage' || '' }}
+        run: pnpm exec vp test ${{ matrix.os == 'ubuntu-latest' && '--coverage --maxWorkers=2' || '' }}
         working-directory: marimo-lsp/extension
 
       - name: Upload TypeScript coverage
