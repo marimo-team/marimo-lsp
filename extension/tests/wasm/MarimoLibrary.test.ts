@@ -3,6 +3,7 @@ import * as NodeFs from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import * as Vitest from "@effect/vitest";
+import { CellId } from "@marimo-team/host-protocol/Schemas";
 import { Effect, Layer } from "effect";
 import { RpcClientError } from "effect/rpc";
 
@@ -44,6 +45,41 @@ it.live(
     Vitest.expect(yield* client.Encode(notebook)).toBe(source);
     Vitest.expect(error).toBeInstanceOf(MarimoLibrary.CodecError);
     Vitest.expect(error.message).toBe("`marimo.App` definition expected.");
+  }),
+  30_000,
+);
+
+it.live(
+  "updates dependency edges and clears cycle diagnostics when a cell is corrected",
+  Effect.fn(function* () {
+    const client = yield* MarimoLibrary.Service;
+    const first = CellId.make("first");
+    const second = CellId.make("second");
+    const key = "editor";
+    const analyze = (code: string) =>
+      client.Analyze({
+        key,
+        cells: [
+          { id: first, code: "a = b" },
+          { id: second, code },
+        ],
+      });
+    const cycle = yield* analyze("b = a");
+    for (const id of [first, second]) {
+      Vitest.expect(cycle[id].diagnostics).toMatchObject([
+        { kind: "cycle-dependencies" },
+      ]);
+    }
+    const fixed = yield* analyze("b = 10");
+    Vitest.expect(fixed[first]).toMatchObject({
+      parents: [second],
+      diagnostics: [],
+    });
+    Vitest.expect(fixed[second]).toMatchObject({
+      parents: [],
+      diagnostics: [],
+    });
+    yield* client.ReleaseAnalysis(key);
   }),
   30_000,
 );

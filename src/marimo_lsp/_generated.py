@@ -28,6 +28,13 @@ class CodecError(
     message: str
 
 
+class AnalysisRequest(msgspec.Struct, frozen=True):
+    """The AnalysisRequest record used by the marimo library RPCs."""
+
+    key: str
+    cells: list[protocol.CellInput]
+
+
 class Decode:
     """Call and result for the Decode RPC."""
 
@@ -50,7 +57,31 @@ class Encode:
     type Result = result.Result[str, CodecError]
 
 
-type Call = Decode.Call | Encode.Call
+class Analyze:
+    """Call and result for the Analyze RPC."""
+
+    class Call(msgspec.Struct, frozen=True, tag_field="tag", tag="Analyze"):
+        """The payload carried by this request."""
+
+        payload: AnalysisRequest
+
+    type Result = result.Result[
+        dict[protocol.CellId, protocol.CellAnalysis], typing.Never
+    ]
+
+
+class ReleaseAnalysis:
+    """Call and result for the ReleaseAnalysis RPC."""
+
+    class Call(msgspec.Struct, frozen=True, tag_field="tag", tag="ReleaseAnalysis"):
+        """The payload carried by this request."""
+
+        payload: str
+
+    type Result = result.Result[None, typing.Never]
+
+
+type Call = Decode.Call | Encode.Call | Analyze.Call | ReleaseAnalysis.Call
 _decoder = msgspec.json.Decoder[Call](Call)
 
 
@@ -65,6 +96,14 @@ class Rpcs(ABC):
     def encode(self, call: Encode.Call, /) -> Encode.Result:
         """Handle the Encode request."""
 
+    @abstractmethod
+    def analyze(self, call: Analyze.Call, /) -> Analyze.Result:
+        """Handle the Analyze request."""
+
+    @abstractmethod
+    def release_analysis(self, call: ReleaseAnalysis.Call, /) -> ReleaseAnalysis.Result:
+        """Handle the ReleaseAnalysis request."""
+
     def dispatch(self, request: str) -> str:
         """Decode an Effect request and return its handler's exit as JSON."""
         call = _decoder.decode(request)
@@ -73,3 +112,7 @@ class Rpcs(ABC):
                 return result.encode_exit(self.decode(call))
             case Encode.Call():
                 return result.encode_exit(self.encode(call))
+            case Analyze.Call():
+                return result.encode_exit(self.analyze(call))
+            case ReleaseAnalysis.Call():
+                return result.encode_exit(self.release_analysis(call))
