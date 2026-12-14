@@ -9,6 +9,30 @@ const { CommandIds } = require("../../src/commands/CommandIds.gen.ts");
 const { createTestContext } = require("./helpers.cjs");
 
 suite("notebook serializer", () => {
+  test("offers a CodeLens only at a top-level marimo declaration", async () => {
+    await using ctx = createTestContext();
+    const uri = await ctx.writeTempFile();
+    await fs.writeFile(
+      uri.fsPath,
+      "# app = marimo.App()\napp: marimo.App = marimo.App()\n",
+    );
+    await vscode.window.showTextDocument(uri);
+    await vscode.extensions
+      .getExtension("marimo-team.vscode-marimo")
+      ?.activate();
+
+    /** @type {vscode.CodeLens[]} */
+    const lenses = await vscode.commands.executeCommand(
+      "vscode.executeCodeLensProvider",
+      uri,
+    );
+    const open = lenses.find(
+      (lens) => lens.command?.command === CommandIds.openAsMarimoNotebook,
+    );
+    assert.equal(open?.range.start.line, 1);
+    assert.equal(open.command?.arguments?.[0].toString(), uri.toString());
+  });
+
   test("opens the active Python file as cells and round-trips marimo's bytes", async function () {
     // The first open activates the extensions and loads Pyodide on a cold runner.
     this.timeout(60_000);

@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Layer, Result } from "effect";
+import { Context, Data, Effect, Layer, Result, Schema } from "effect";
 
 declare global {
   // oxlint-disable-next-line eslint/no-var, eslint/no-underscore-dangle
@@ -33,6 +33,8 @@ export interface Interface {
   readonly getExtensionUri: (
     id: string,
   ) => Effect.Effect<vscode.Uri | undefined>;
+  /** Creates a typed key for VS Code when clauses and clears it when the scope closes. */
+  readonly createContextKey: ReturnType<typeof makeCreateContextKey>;
   readonly window: Window.Interface;
   readonly commands: Commands.Interface;
   readonly workspace: Workspace.Interface;
@@ -57,6 +59,20 @@ export class Service extends Context.Service<Service, Interface>()(
   "@marimo/VsCode",
 ) {}
 
+/** Binds context keys to the commands for one VS Code window. */
+export const makeCreateContextKey = (commands: Commands.Interface) =>
+  Effect.fn("VsCode.createContextKey")(function* <A>(
+    key: string,
+    schema: Schema.Codec<A, unknown>,
+  ) {
+    const write = (value: unknown) =>
+      commands.executeVSCode("setContext", key, value);
+    yield* Effect.addFinalizer(() => write(undefined));
+
+    const encode = Schema.encodeEffect(schema);
+    return { set: (value: A) => Effect.flatMap(encode(value), write) };
+  });
+
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -77,11 +93,14 @@ export const layer = Layer.effect(
         catch: (cause) => new ParseUriError({ cause }),
       });
 
+    const commands = yield* Commands.Service;
+
     return Service.of({
       getExtensionUri,
+      createContextKey: makeCreateContextKey(commands),
       // namespaces
       window: yield* Window.Service,
-      commands: yield* Commands.Service,
+      commands,
       workspace: yield* Workspace.Service,
       env: yield* Env.Service,
       languages: yield* Languages.Service,

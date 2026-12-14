@@ -18,6 +18,7 @@ export const MarimoCommands = {
     Invocation.join(
       Invocation.CommandPalette.resource,
       Invocation.EditorTitle.resource,
+      Invocation.CodeLens.resource,
     ),
     Schema.Void,
   ),

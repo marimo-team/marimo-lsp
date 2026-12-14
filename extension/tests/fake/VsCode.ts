@@ -239,7 +239,34 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
   const commandResultsPubSub =
     yield* PubSub.unbounded<Result.Result<string, string>>();
 
+  const commandService = Commands.Service.of({
+    subscribeToCommands: PubSub.subscribe(commandResultsPubSub),
+    executeVSCode(command, ...args) {
+      return Ref.update(executions, (arr) => [...arr, { command, args }]).pipe(
+        Effect.andThen(
+          SubscriptionRef.update(executionRevision, (revision) => revision + 1),
+        ),
+        Effect.andThen(
+          options.rejectedCommands?.includes(command)
+            ? Effect.die(new Error(`VS Code rejected command: ${command}`))
+            : Effect.void,
+        ),
+      );
+    },
+    register(definition) {
+      const name = commandId(definition.command);
+      return Effect.gen(function* () {
+        yield* Ref.update(commands, HashSet.add<string>(name));
+        yield* Effect.addFinalizer(() =>
+          Ref.update(commands, HashSet.remove<string>(name)),
+        );
+      });
+    },
+    ...behavior.commands,
+  });
+
   const layer = Layer.succeed(VsCode.Service, {
+    createContextKey: VsCode.makeCreateContextKey(commandService),
     getExtensionUri: (id) => Effect.succeed(options.extensionUris?.get(id)),
     // namespaces
     window: {
@@ -318,6 +345,9 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
         SubscriptionRef.get(notebooks),
         (state) => state.active,
       ),
+      visibleTextDocumentChanges: SubscriptionRef.changes(textEditors).pipe(
+        Stream.map((state) => state.visible.map((editor) => editor.document)),
+      ),
       visibleNotebookEditorsChanges: SubscriptionRef.changes(notebooks).pipe(
         Stream.map((state) => state.visible),
         Stream.changesWith((left, right) => left === right),
@@ -329,37 +359,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       closeTextEditorTab: () => Effect.void,
       ...behavior.window,
     },
-    commands: {
-      subscribeToCommands: PubSub.subscribe(commandResultsPubSub),
-      executeVSCode(command, ...args) {
-        return Ref.update(executions, (arr) => [
-          ...arr,
-          { command, args },
-        ]).pipe(
-          Effect.andThen(
-            SubscriptionRef.update(
-              executionRevision,
-              (revision) => revision + 1,
-            ),
-          ),
-          Effect.andThen(
-            options.rejectedCommands?.includes(command)
-              ? Effect.die(new Error(`VS Code rejected command: ${command}`))
-              : Effect.void,
-          ),
-        );
-      },
-      register(definition) {
-        const name = commandId(definition.command);
-        return Effect.gen(function* () {
-          yield* Ref.update(commands, HashSet.add<string>(name));
-          yield* Effect.addFinalizer(() =>
-            Ref.update(commands, HashSet.remove<string>(name)),
-          );
-        });
-      },
-      ...behavior.commands,
-    },
+    commands: commandService,
     workspace: {
       fs: {
         writeFile(uri: vscode.Uri, contents: Uint8Array) {
@@ -447,6 +447,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     languages: {
       createDiagnosticCollection: () =>
         Effect.succeed({ set: () => Effect.void }),
+      registerCodeLensProvider: () => Effect.void,
       registerDocumentFormatter: () => Effect.void,
       registerRangeFormatter: () => Effect.void,
       registerCodeActions: () => Effect.void,

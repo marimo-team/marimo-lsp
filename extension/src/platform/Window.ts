@@ -33,6 +33,10 @@ export interface Interface {
   readonly closeTextEditorTab: (
     uri: vscode.Uri,
   ) => Effect.Effect<boolean | void>;
+  /** Emits visible documents initially and when editors or their text change. */
+  readonly visibleTextDocumentChanges: Stream.Stream<
+    readonly vscode.TextDocument[]
+  >;
   /** Emits the visible notebook editors on subscription and whenever the list changes. */
   readonly visibleNotebookEditorsChanges: Stream.Stream<
     readonly vscode.NotebookEditor[]
@@ -47,6 +51,27 @@ export const layer = Layer.effect(
   Service,
   Effect.sync(() => {
     const api = vscode.window;
+    const visibleDocuments = () =>
+      api.visibleTextEditors.map((editor) => editor.document);
+    const visibleTextDocumentChanges = Stream.unwrap(
+      Scoped.subscribeEvent(
+        (emit) =>
+          vscode.Disposable.from(
+            api.onDidChangeVisibleTextEditors(() => emit(visibleDocuments())),
+            vscode.workspace.onDidChangeTextDocument((event) => {
+              if (event.contentChanges.length === 0) {
+                return;
+              }
+              const documents = visibleDocuments();
+              if (documents.includes(event.document)) {
+                emit(documents);
+              }
+            }),
+          ),
+        visibleDocuments,
+      ),
+    );
+
     const showSaveDialog = Effect.fn("Window.showSaveDialog")(function* (
       options?: vscode.SaveDialogOptions,
     ) {
@@ -134,6 +159,7 @@ export const layer = Layer.effect(
         Option.fromNullishOr(api.activeTextEditor),
       ),
       closeTextEditorTab,
+      visibleTextDocumentChanges,
       visibleNotebookEditorsChanges: Stream.unwrap(
         Scoped.subscribeEvent(
           api.onDidChangeVisibleNotebookEditors,
