@@ -88,15 +88,23 @@ jobs:
           uv run python -m scripts.codegen --check
 
   typescript-test:
-    name: TypeScript / Test / ${{ matrix.os }}
+    name: TypeScript / ${{ matrix.suite == 'vscode' && 'VS Code' || 'Test' }} / ${{ matrix.os }}
     permissions:
       contents: read
       id-token: write # required for Doppler OIDC
     strategy:
       fail-fast: false
       matrix:
-        # TODO: more platforms
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            suite: vitest
+            build: build:wasm
+          - os: windows-latest
+            suite: vitest
+            build: build
+          - os: ubuntu-latest
+            suite: vscode
+            build: build
     runs-on: "${{ matrix.os == 'ubuntu-latest' && (vars.CI_RUNNER_SMALL || 'ubuntu-latest') || matrix.os == 'windows-latest' && (vars.CI_RUNNER_WINDOWS || 'windows-latest') || matrix.os }}"
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -156,7 +164,7 @@ jobs:
           TURBO_TOKEN: ${{ steps.secrets.outputs.TURBO_TOKEN }}
         run: |
           pnpm install --frozen-lockfile
-          pnpm build
+          pnpm ${{ matrix.build }}
 
       # The host disables bytecode writes. Compile once for all the test kernels.
       - name: Sync the marimo-lsp environment
@@ -165,11 +173,12 @@ jobs:
 
       # Run the binaries directly so the pretest hooks don't rebuild the bundles.
       - name: vitest
+        if: matrix.suite == 'vitest'
         run: pnpm exec vp test ${{ matrix.os == 'ubuntu-latest' && '--coverage' || '' }}
         working-directory: marimo-lsp/extension
 
       - name: Upload TypeScript coverage
-        if: always() && matrix.os == 'ubuntu-latest'
+        if: always() && matrix.suite == 'vitest' && matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: typescript-coverage
@@ -180,16 +189,11 @@ jobs:
           retention-days: 14
 
       - name: vscode-test (Linux)
+        if: matrix.suite == 'vscode'
         # Electron can hang after the extension host has reported its exit code.
         timeout-minutes: 10
         run: xvfb-run -a pnpm exec vscode-test
         working-directory: marimo-lsp/extension
-        if: runner.os == 'Linux'
-      # TODO: enable for other platforms
-      # - name: vscode-test (Non-Linux)
-      #  run: pnpm test:extension
-      #  working-directory: marimo-lsp/extension
-      #  if: runner.os != 'Linux'
 
   python-lint:
     name: Python / Lint
