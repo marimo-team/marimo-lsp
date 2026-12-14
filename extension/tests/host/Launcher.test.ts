@@ -14,6 +14,7 @@ import { MINIMUM_MARIMO_KERNEL_VERSION } from "../../src/constants.ts";
 import * as Launcher from "../../src/host/Launcher.ts";
 import * as ExtensionContext from "../../src/platform/ExtensionContext.ts";
 import * as ExtensionContextTest from "../fake/ExtensionContext.ts";
+import * as HostProcess from "../fake/HostProcess.ts";
 import { Uri } from "../fake/VsCode.ts";
 import * as EffectTest from "../lib/EffectTest.ts";
 import {
@@ -241,14 +242,10 @@ it.live(
   5_000,
 );
 
-it.live(
+EffectTest.make(HostProcess.layer).effect(
   "advances past marimo 0.26.0 output removals when an execution is replaced",
   Effect.fn(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const directory = yield* fs.makeTempDirectoryScoped();
-    const path = NodePath.join(directory, "legacy.py");
-    yield* fs.writeFileString(path, "import marimo\napp = marimo.App()\n");
-    const { client, params } = yield* startTestHost(path).pipe(
+    const { client, params } = yield* startTestHost("/legacy.py").pipe(
       Effect.provideService(
         FetchHttpClient.Fetch,
         async () =>
@@ -270,6 +267,5 @@ it.live(
       { event: "output.removed", id: "first" },
       { event: "execution.removed", id: "second", data: { id: "execution" } },
     ]);
-  }, Effect.scoped),
-  15_000,
+  }),
 );
