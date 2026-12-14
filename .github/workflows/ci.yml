@@ -158,10 +158,9 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
-      # Process-backed tests run in the project's Python. Resolve it here so a
-      # cold runner does not pay for it inside a test hook.
+      # The host disables bytecode writes. Compile once for all the test kernels.
       - name: Sync the marimo-lsp environment
-        run: uv sync --frozen
+        run: uv sync --frozen --compile-bytecode
         working-directory: marimo-lsp
 
       - name: vitest
