@@ -1,6 +1,5 @@
 /** Exercise the installed RPC contract against the same offline bundle VS Code loads. */
 import * as NodePath from "node:path";
-import * as NodeProcess from "node:process";
 import type * as WorkerThreads from "node:worker_threads";
 
 import { NodeFileSystem } from "@effect/platform-node";
@@ -99,8 +98,8 @@ Vitest.it.live(
       };
 
       yield* Effect.acquireRelease(
-        Effect.sync(() => NodeProcess.on("worker", track)),
-        () => Effect.sync(() => NodeProcess.off("worker", track)),
+        Effect.sync(() => process.on("worker", track)),
+        () => Effect.sync(() => process.off("worker", track)),
       );
 
       const worker = yield* Effect.gen(function* () {
