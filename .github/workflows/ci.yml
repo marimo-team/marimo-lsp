@@ -26,14 +26,18 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - &checkout-lsp
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           path: marimo-lsp
 
-      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+      - &setup-uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
 
-      - name: Read marimo version
+      - &marimo-version
+        name: Read marimo version
         id: marimo-version
+        shell: bash
         working-directory: marimo-lsp
         run: echo "ref=$(uv run --no-project python -m scripts.marimo_version show)" >> "$GITHUB_OUTPUT"
 
@@ -48,7 +52,8 @@ jobs:
             packages
             patches
 
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+      - &setup-pnpm
+        uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
         with:
           package_json_file: marimo-lsp/extension/package.json
 
@@ -113,18 +118,9 @@ jobs:
             build: build
     runs-on: "${{ matrix.os == 'ubuntu-latest' && (vars.CI_RUNNER_SMALL || 'ubuntu-latest') || matrix.os == 'windows-latest' && (vars.CI_RUNNER_WINDOWS || 'windows-latest') || matrix.os }}"
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-        with:
-          path: marimo-lsp
-
-      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
-
-      - name: Read marimo version
-        id: marimo-version
-        shell: bash
-        working-directory: marimo-lsp
-        run: echo "ref=$(uv run --no-project python -m scripts.marimo_version show)" >> "$GITHUB_OUTPUT"
-
+      - *checkout-lsp
+      - *setup-uv
+      - *marimo-version
       - *checkout-marimo
 
       - name: 🔐 Fetch Doppler secrets
@@ -139,10 +135,7 @@ jobs:
           doppler-project: marimo-lsp
           doppler-config: dev
 
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
-        with:
-          package_json_file: marimo-lsp/extension/package.json
-
+      - *setup-pnpm
       - *setup-node
       - *cache-marimo-verification
       - *install-marimo
@@ -166,23 +159,23 @@ jobs:
         run: pnpm exec vp test ${{ matrix.os == 'ubuntu-latest' && '--coverage --maxWorkers=2' || '' }}
         working-directory: marimo-lsp/extension
 
-      - name: Upload TypeScript coverage
-        if: always() && matrix.suite == 'vitest' && matrix.os == 'ubuntu-latest'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: typescript-coverage
-          path: |
-            marimo-lsp/extension/coverage/coverage-summary.json
-            marimo-lsp/extension/coverage/lcov.info
-          if-no-files-found: warn
-          retention-days: 14
-
       - name: vscode-test (Linux)
         if: matrix.suite == 'vscode'
         # Electron can hang after the extension host has reported its exit code.
         timeout-minutes: 10
+        env:
+          MARIMO_TEST_COVERAGE: coverage/coverage-final.json
         run: xvfb-run -a pnpm exec vscode-test
         working-directory: marimo-lsp/extension
+
+      - name: Upload TypeScript coverage
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: typescript-${{ matrix.suite }}
+          path: marimo-lsp/extension/coverage/coverage-final.json
+          if-no-files-found: error
+          retention-days: 14
 
   python-lint:
     name: Python / Lint
@@ -230,35 +223,58 @@ jobs:
     name: Coverage / Report
     runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
     needs: [python-test, typescript-test]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    if: ${{ !cancelled() }}
     permissions:
+      contents: read
       pull-requests: write
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - *checkout-lsp
+      - *setup-uv
+      - *marimo-version
+      - *checkout-marimo
+      - *setup-pnpm
+      - *setup-node
 
       - name: Download Python coverage
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: python-coverage
-          path: coverage-artifacts/python
+          path: marimo-lsp/extension/coverage/python
         continue-on-error: true
 
       - name: Download TypeScript coverage
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          pattern: typescript-{vitest,vscode}
+          path: marimo-lsp/extension/coverage
+
+      - name: Merge TypeScript coverage
+        if: needs.typescript-test.result == 'success'
+        working-directory: marimo-lsp/extension
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm exec node scripts/coverage-report.mjs
+
+      - name: Upload combined TypeScript coverage
+        if: needs.typescript-test.result == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
           name: typescript-coverage
-          path: coverage-artifacts/typescript
-        continue-on-error: true
+          path: marimo-lsp/extension/coverage/typescript
+          overwrite: true
+          retention-days: 14
 
       - name: Build coverage comment
-        id: comment
-        run: python3 scripts/coverage_comment.py coverage-artifacts > comment.md
+        if: github.event_name == 'pull_request'
+        working-directory: marimo-lsp
+        run: uv run --no-project python scripts/coverage_comment.py extension/coverage > comment.md
 
       - name: Post sticky PR comment
         # Fork PRs run with a read-only GITHUB_TOKEN, so posting a comment
         # fails with 403. Don't fail the check for external contributors.
+        if: github.event_name == 'pull_request'
         continue-on-error: true
         uses: marocchino/sticky-pull-request-comment@52423e01640425a022ef5fd42c6fb5f633a02728 # v2.9.1
         with:
           header: coverage-report
-          path: comment.md
+          path: marimo-lsp/comment.md

@@ -43,20 +43,15 @@ export default vite.defineConfig({
     exclude: ["tests/vscode/**"],
     setupFiles: ["./tests/lib/setup.ts"],
     coverage: {
-      provider: "v8",
+      provider: "istanbul",
       reporter: process.env.CI
-        ? ["text-summary", "json-summary", "lcovonly"]
-        : ["text", "text-summary", "html", "json-summary", "lcov"],
+        ? ["text-summary", "json"]
+        : ["text", "text-summary", "html", "json", "json-summary", "lcov"],
       reportsDirectory: "./coverage",
       reportOnFailure: true,
       include: ["src/**/*.{ts,tsx,mts}"],
-      exclude: [
-        "src/**/*.d.ts",
-        "src/renderer/**",
-        // Boundary wrapper around the `vscode` module; unit tests use the
-        // VsCodeTest fake (tests/fake/VsCode.ts) instead.
-        "src/platform/VsCode.ts",
-      ],
+      // The renderer runs in a separate webview, outside the extension host.
+      exclude: ["src/**/*.d.ts", "src/renderer/**"],
     },
   },
   fmt: {
