@@ -197,6 +197,9 @@
   },
   "packageManager": "pnpm@11.18.0",
   "capabilities": {
+    "agentsWindow": {
+      "supported": true
+    },
     "untrustedWorkspaces": {
       "supported": false,
       "description": "Running marimo notebooks executes Python code from the workspace."
