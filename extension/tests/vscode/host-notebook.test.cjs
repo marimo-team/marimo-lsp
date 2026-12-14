@@ -507,7 +507,7 @@ if __name__ == "__main__":
 
         await table
           .getByRole("checkbox", { name: "Select row", exact: true })
-          .click();
+          .press("Space");
         return true;
       });
       await waitUntil(() => /selected rows: 1/.test(outputText(doc.cellAt(1))));
