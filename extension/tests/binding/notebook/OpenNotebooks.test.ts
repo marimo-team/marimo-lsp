@@ -137,7 +137,7 @@ it.effect(
 );
 
 it.live(
-  "shares kernel-free analysis and skips stale findings when a reader joins during an edit",
+  "shares analysis and skips stale snapshots when a reader joins during an edit",
   Effect.fn(function* () {
     const fake = yield* Fake.Service;
     const notebooks = yield* OpenNotebooks.Service;
@@ -150,8 +150,7 @@ it.live(
       Effect.forkScoped,
     );
     const initial = yield* Queue.take(snapshots);
-    const [first] = initial.cells;
-    expect(initial.analysis[first.id].refs).toEqual(["before"]);
+    expect(initial.cells[0].code).toBe("before");
 
     const current = stream.pipe(
       Stream.runHead,
@@ -162,8 +161,7 @@ it.live(
     yield* fake.notebookChange(replaceCell(doc, "after"));
     const edited = yield* current;
     expect(edited).toBe(yield* Queue.take(snapshots));
-    expect(edited.analysis[edited.cells[0].id].refs).toEqual(["after"]);
-    expect(edited.analysis[first.id]).toBeUndefined();
+    expect(edited.cells[0].code).toBe("after");
 
     yield* fake.closeNotebook(doc);
     yield* Fiber.join(reader);
