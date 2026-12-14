@@ -5,6 +5,7 @@ import { Effect, FileSystem, Layer, Schedule } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
+import * as Notebook from "../../../src/lsp/documents/Notebook.ts";
 import * as Ruff from "../../../src/lsp/servers/Ruff.ts";
 import * as VsCodeTest from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
@@ -56,7 +57,7 @@ it.live(
         schedule: Schedule.spaced("25 millis"),
         until: (log) => log.includes("reopen "),
       }),
-      Effect.provide(Ruff.layer),
+      Effect.provide(Ruff.layer.pipe(Layer.provide(Notebook.layer))),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, server),
     );
 

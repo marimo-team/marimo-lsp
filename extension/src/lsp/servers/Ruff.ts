@@ -7,7 +7,6 @@ import { ChildProcess } from "effect/process";
 
 import * as VsCode from "../../platform/VsCode.ts";
 import * as LanguageServer from "../client/LanguageServer.ts";
-import * as Notebook from "../documents/Notebook.ts";
 
 /**
  * Starts Ruff in the background when its VS Code extension is enabled.
@@ -56,4 +55,4 @@ export const layer = Layer.effectDiscard(
       Effect.forkScoped,
     );
   }),
-).pipe(Layer.provide(Notebook.layer));
+);
