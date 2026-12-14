@@ -2,7 +2,15 @@
  * Manages language features registered with VS Code.
  * @module
  */
-import { Context, Effect, Equal, Equivalence, Layer, type Scope } from "effect";
+import {
+  Context,
+  Effect,
+  Equal,
+  Equivalence,
+  Layer,
+  type Scope,
+  Stream,
+} from "effect";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
@@ -81,6 +89,15 @@ export interface DocumentProviders {
   readonly definition?: Provider<vscode.Location[]>;
   readonly declaration?: Provider<vscode.Location[]>;
   readonly typeDefinition?: Provider<vscode.Location[]>;
+  readonly implementation?: Provider<vscode.Location[]>;
+  /** Provides semantic highlighting for a whole document using the server's legend. */
+  readonly semanticTokens?: {
+    readonly legend: vscode.SemanticTokensLegend;
+    /** Requests a refresh when another document can affect highlighting. */
+    readonly changes: Stream.Stream<void>;
+    /** Returns VS Code's relative token data in editor coordinates. */
+    readonly provide: Provider<Uint32Array, []>;
+  };
   readonly documentHighlights?: Provider<vscode.DocumentHighlight[]>;
   readonly references?: Provider<
     vscode.Location[],
@@ -287,6 +304,8 @@ export const layer = Layer.effect(
         definition,
         declaration,
         typeDefinition,
+        implementation,
+        semanticTokens,
         documentHighlights,
         references,
         prepareRename,
@@ -353,6 +372,40 @@ export const layer = Layer.effect(
           vscode.languages.registerTypeDefinitionProvider(selector, {
             provideTypeDefinition: atPosition(typeDefinition),
           }),
+        );
+      }
+      if (implementation) {
+        yield* Scoped.acquireDisposable(() =>
+          vscode.languages.registerImplementationProvider(selector, {
+            provideImplementation: atPosition(implementation),
+          }),
+        );
+      }
+      if (semanticTokens) {
+        const tokenChanges = yield* Scoped.acquireDisposable(
+          () => new vscode.EventEmitter<void>(),
+        );
+        // VS Code refreshes the edited cell automatically. This event refreshes
+        // the whole provider, so wait for a pause in typing before firing it.
+        yield* semanticTokens.changes.pipe(
+          Stream.debounce("100 millis"),
+          Stream.runForEach(() => Effect.sync(() => tokenChanges.fire())),
+          Effect.forkScoped,
+        );
+        yield* Scoped.acquireDisposable(() =>
+          vscode.languages.registerDocumentSemanticTokensProvider(
+            selector,
+            {
+              onDidChangeSemanticTokens: tokenChanges.event,
+              async provideDocumentSemanticTokens(document, token) {
+                const data = await runRequest(token, () =>
+                  semanticTokens.provide(document),
+                );
+                return data && new vscode.SemanticTokens(data);
+              },
+            },
+            semanticTokens.legend,
+          ),
         );
       }
       if (documentHighlights) {

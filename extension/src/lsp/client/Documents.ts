@@ -2,7 +2,13 @@
  * Coordinates document updates and requests on one language server connection.
  * @module
  */
-import { Context, type Effect, type Option, type Scope } from "effect";
+import {
+  Context,
+  type Effect,
+  type Option,
+  type Scope,
+  type Stream,
+} from "effect";
 import type * as vscode from "vscode";
 import type * as Lsp from "vscode-languageserver-protocol";
 
@@ -44,6 +50,14 @@ export interface SourceMap {
 export interface Session {
   /** Use this selector to register providers for the documents this connection serves. */
   readonly selector: vscode.DocumentSelector;
+
+  /**
+   * Emits after the session sends an edit and updates its source map.
+   *
+   * Use this stream to refresh results in dependent cells. A single signal
+   * can cover several edits. Opening or closing a notebook emits nothing.
+   */
+  readonly changes: Stream.Stream<void>;
 
   /** Resolves a notification only if its document and revision are still current. */
   readonly resolveDocument: (
