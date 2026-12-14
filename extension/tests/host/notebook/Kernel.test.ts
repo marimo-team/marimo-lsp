@@ -4,9 +4,9 @@ import { expect } from "@effect/vitest";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Deferred, Effect, Fiber, FileSystem, Stream } from "effect";
 import { FetchHttpClient } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
 
 import * as Kernel from "../../../src/host/notebook/Kernel.ts";
+import * as HostProcess from "../../fake/HostProcess.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
 import { dependencies, pythonExecutable } from "../../lib/hostLayer.ts";
 
@@ -17,32 +17,16 @@ const open = (options: Kernel.Options) =>
     Effect.provide(Kernel.layer),
   );
 
-it.live(
+EffectTest.make(HostProcess.layer).effect(
   "fails a pending snapshot wait when the host exits with the event stream still open",
   Effect.fn(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const directory = yield* fs.makeTempDirectoryScoped();
-    const notebookPath = NodePath.join(directory, "pending.py");
-    yield* fs.writeFileString(
-      notebookPath,
-      "import marimo\napp = marimo.App()\n",
-    );
-
-    const child =
-      yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
+    const host = yield* HostProcess.Service;
     const subscribed = Promise.withResolvers<void>();
     const opening = yield* open({
-      notebookPath,
+      notebookPath: "/pending.py",
       pythonExecutable,
       notebookId: Schemas.NotebookId.make("pending"),
     }).pipe(
-      Effect.updateService(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
-        ChildProcessSpawner.make((command) =>
-          spawner
-            .spawn(command)
-            .pipe(Effect.tap((handle) => Deferred.succeed(child, handle))),
-        ),
-      ),
       Effect.provideService(FetchHttpClient.Fetch, async () => {
         subscribed.resolve();
         return new Response(new ReadableStream(), {
@@ -54,13 +38,12 @@ it.live(
     );
 
     yield* Effect.promise(() => subscribed.promise);
-    yield* Stream.run(Stream.empty, (yield* Deferred.await(child)).stdin);
+    yield* host.exit;
 
     expect((yield* Fiber.join(opening)).message).toBe(
       "The notebook host stopped.",
     );
-  }, Effect.scoped),
-  15_000,
+  }),
 );
 
 it.live(

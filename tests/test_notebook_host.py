@@ -11,12 +11,15 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 import marimo
+import pytest
 from marimo._server.host import HOST_API_PATH
 
 HOST = Path(__file__).resolve().parents[1] / "extension" / "resources" / "host"
 
 
-def test_private_host_requires_authentication(tmp_path: Path) -> None:
+def test_private_host_requires_authentication(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
     notebook = tmp_path / "example.py"
     notebook.write_text("import marimo\napp = marimo.App()\n", encoding="utf-8")
 
@@ -65,3 +68,4 @@ def test_private_host_requires_authentication(tmp_path: Path) -> None:
     # The test parent needs subprocess support on Windows. Marimo selects a
     # different loop for watching kernel sockets in the child.
     asyncio.run(check(), loop_factory=asyncio.EventLoop)
+    assert "Static files not found, skipping mount" not in capfd.readouterr().err
