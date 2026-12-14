@@ -37,11 +37,16 @@ jobs:
         working-directory: marimo-lsp
         run: echo "ref=$(uv run --no-project python -m scripts.marimo_version show)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - &checkout-marimo
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           repository: marimo-team/marimo
           ref: ${{ steps.marimo-version.outputs.ref }}
           path: ${{ env.MARIMO_SOURCE_PATH }}
+          sparse-checkout: |
+            frontend
+            packages
+            patches
 
       - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
         with:
@@ -110,11 +115,7 @@ jobs:
         working-directory: marimo-lsp
         run: echo "ref=$(uv run --no-project python -m scripts.marimo_version show)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-        with:
-          repository: marimo-team/marimo
-          ref: ${{ steps.marimo-version.outputs.ref }}
-          path: ${{ env.MARIMO_SOURCE_PATH }}
+      - *checkout-marimo
 
       - name: 🔐 Fetch Doppler secrets
         # Skip on PRs from forks: id-token write is downgraded to read, so OIDC fails.
