@@ -51,6 +51,23 @@ function editorDocument(...sources: string[]) {
   );
 }
 
+function replaceCell(doc: Fake.NotebookDocument, source: string) {
+  const removedCells = doc.getCells();
+  doc.replaceCells([cell(source)]);
+  return {
+    notebook: doc,
+    metadata: undefined,
+    cellChanges: [],
+    contentChanges: [
+      {
+        range: new Fake.NotebookRange(0, 1),
+        removedCells,
+        addedCells: doc.getCells(),
+      },
+    ],
+  };
+}
+
 const makeDocument = Effect.fnUntraced(function* (...sources: string[]) {
   const fs = yield* FileSystem.FileSystem;
   const path = NodePath.join(
@@ -105,19 +122,7 @@ it.effect(
     expect(first.cells.map((c) => c.code)).toEqual(["10"]);
     expect(Option.isNone(first.runtime)).toBe(true);
 
-    doc.replaceCells([cell("20")]);
-    yield* fake.notebookChange({
-      notebook: doc,
-      metadata: undefined,
-      cellChanges: [],
-      contentChanges: [
-        {
-          range: new Fake.NotebookRange(0, 1),
-          removedCells: [first.cells[0].cell],
-          addedCells: doc.getCells(),
-        },
-      ],
-    });
+    yield* fake.notebookChange(replaceCell(doc, "20"));
     const edited = yield* changes.pipe(
       Stream.filter((state) => state.cells[0]?.code === "20"),
       Stream.runHead,
@@ -154,20 +159,7 @@ it.live(
     );
     expect(yield* current).toBe(initial);
 
-    const removedCells = doc.getCells();
-    doc.replaceCells([cell("after")]);
-    yield* fake.notebookChange({
-      notebook: doc,
-      metadata: undefined,
-      cellChanges: [],
-      contentChanges: [
-        {
-          range: new Fake.NotebookRange(0, 1),
-          removedCells,
-          addedCells: doc.getCells(),
-        },
-      ],
-    });
+    yield* fake.notebookChange(replaceCell(doc, "after"));
     const edited = yield* current;
     expect(edited).toBe(yield* Queue.take(snapshots));
     expect(edited.analysis[edited.cells[0].id].refs).toEqual(["after"]);
@@ -514,11 +506,7 @@ it.effect(
   "isolates unsaved source and kernel lifetime for the same URI in two windows",
   Effect.fn(function* () {
     const first = editorDocument("x = 1");
-    const second = new Fake.NotebookDocument(
-      NOTEBOOK_TYPE,
-      first.uri,
-      new Fake.NotebookData([cell("x = 2")]),
-    );
+    const second = editorDocument("x = 2");
     const firstWindow = yield* OpenNotebooks.Service;
     const firstEditor = yield* Fake.Service;
     const run = Effect.fnUntraced(function* (
