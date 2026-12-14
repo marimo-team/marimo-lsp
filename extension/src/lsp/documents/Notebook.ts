@@ -11,6 +11,7 @@ import {
   HashMap,
   Layer,
   Option,
+  PubSub,
   RcMap,
   Stream,
   SubscriptionRef,
@@ -213,6 +214,8 @@ const make = (mode: "original" | "typeChecker") =>
       const syncedSnapshots = yield* SubscriptionRef.make(
         HashMap.empty<vscode.NotebookDocument, SyncedNotebook>(),
       );
+      // One pending signal is enough. Readers use the latest synchronized map.
+      const documentChanges = yield* PubSub.sliding<void>(1);
 
       // ty suppresses diagnostics outside its workspace. Share a server-only
       // folder for notebooks opened outside the workspace. Release it when the
@@ -267,6 +270,7 @@ const make = (mode: "original" | "typeChecker") =>
               mode === "typeChecker" ? ++revision : undefined,
               sent?.tagSet,
             );
+            const previouslySent = sent;
             if (!sent) {
               yield* connection.notify(
                 Lsp.DidOpenNotebookDocumentNotification.type,
@@ -296,6 +300,11 @@ const make = (mode: "original" | "typeChecker") =>
               syncedSnapshots,
               HashMap.set(notebookKey, synced),
             );
+            // VS Code already requests tokens on open. After an edit, publish
+            // only once the new map is ready for requests.
+            if (previouslySent && sent !== previouslySent) {
+              yield* PubSub.publish(documentChanges, undefined);
+            }
           }, Effect.uninterruptible);
 
           const closeNotebook = Effect.gen(function* () {
@@ -406,6 +415,7 @@ const make = (mode: "original" | "typeChecker") =>
         selector: [
           { notebookType: NOTEBOOK_TYPE, language: LanguageId.Python },
         ],
+        changes: Stream.fromPubSub(documentChanges),
         resolveDocument,
         waitForSync,
       };
