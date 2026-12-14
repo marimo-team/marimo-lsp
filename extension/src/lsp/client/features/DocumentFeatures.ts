@@ -113,6 +113,7 @@ function toCompletionList(
       // Two cells can define _df. Once the tag is removed, both labels look alike.
       if (!sourceMap.isCompletionVisible(uri, item.label)) return [];
       const edit = item.textEdit;
+      const insertText = edit?.newText ?? item.insertText;
       const range =
         edit &&
         sourceMap.toEditorRange(
@@ -128,10 +129,7 @@ function toCompletionList(
         documentation: documentation && toEditorText(markupText(documentation)),
         sortText: item.sortText && toEditorText(item.sortText),
         filterText: item.filterText && toEditorText(item.filterText),
-        // Both ty and Pyrefly can supply only a label for a local name.
-        insertText: toEditorText(
-          edit?.newText ?? item.insertText ?? item.label,
-        ),
+        insertText: insertText && toEditorText(insertText),
         range,
         additionalTextEdits:
           item.additionalTextEdits &&
