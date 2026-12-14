@@ -79,6 +79,9 @@ export interface DocumentProviders {
   /** Characters that request completions automatically, such as `.` after a name. */
   readonly completionTriggerCharacters?: readonly string[];
   readonly definition?: Provider<vscode.Location[]>;
+  readonly declaration?: Provider<vscode.Location[]>;
+  readonly typeDefinition?: Provider<vscode.Location[]>;
+  readonly documentHighlights?: Provider<vscode.DocumentHighlight[]>;
   readonly references?: Provider<
     vscode.Location[],
     [position: vscode.Position, context: vscode.ReferenceContext]
@@ -282,6 +285,9 @@ export const layer = Layer.effect(
         completion,
         completionTriggerCharacters,
         definition,
+        declaration,
+        typeDefinition,
+        documentHighlights,
         references,
         prepareRename,
         rename,
@@ -290,11 +296,19 @@ export const layer = Layer.effect(
       }: DocumentProviders,
     ) {
       const runRequest = yield* Request.makeRunner;
+      const atPosition =
+        <A>(provide: Provider<A>) =>
+        (
+          document: vscode.TextDocument,
+          position: vscode.Position,
+          token: vscode.CancellationToken,
+        ) =>
+          runRequest(token, () => provide(document, position));
+
       if (hover) {
         yield* Scoped.acquireDisposable(() =>
           vscode.languages.registerHoverProvider(selector, {
-            provideHover: (document, position, token) =>
-              runRequest(token, () => hover(document, position)),
+            provideHover: atPosition(hover),
           }),
         );
       }
@@ -303,10 +317,7 @@ export const layer = Layer.effect(
           vscode.languages.registerSignatureHelpProvider(
             selector,
             {
-              provideSignatureHelp: (document, position, token) =>
-                runRequest(token, () =>
-                  signatureHelp.provide(document, position),
-                ),
+              provideSignatureHelp: atPosition(signatureHelp.provide),
             },
             signatureHelp,
           ),
@@ -317,8 +328,7 @@ export const layer = Layer.effect(
           vscode.languages.registerCompletionItemProvider(
             selector,
             {
-              provideCompletionItems: (document, position, token) =>
-                runRequest(token, () => completion(document, position)),
+              provideCompletionItems: atPosition(completion),
             },
             ...(completionTriggerCharacters ?? []),
           ),
@@ -327,8 +337,28 @@ export const layer = Layer.effect(
       if (definition) {
         yield* Scoped.acquireDisposable(() =>
           vscode.languages.registerDefinitionProvider(selector, {
-            provideDefinition: (document, position, token) =>
-              runRequest(token, () => definition(document, position)),
+            provideDefinition: atPosition(definition),
+          }),
+        );
+      }
+      if (declaration) {
+        yield* Scoped.acquireDisposable(() =>
+          vscode.languages.registerDeclarationProvider(selector, {
+            provideDeclaration: atPosition(declaration),
+          }),
+        );
+      }
+      if (typeDefinition) {
+        yield* Scoped.acquireDisposable(() =>
+          vscode.languages.registerTypeDefinitionProvider(selector, {
+            provideTypeDefinition: atPosition(typeDefinition),
+          }),
+        );
+      }
+      if (documentHighlights) {
+        yield* Scoped.acquireDisposable(() =>
+          vscode.languages.registerDocumentHighlightProvider(selector, {
+            provideDocumentHighlights: atPosition(documentHighlights),
           }),
         );
       }
@@ -343,10 +373,7 @@ export const layer = Layer.effect(
       if (rename) {
         yield* Scoped.acquireDisposable(() =>
           vscode.languages.registerRenameProvider(selector, {
-            prepareRename: prepareRename
-              ? (document, position, token) =>
-                  runRequest(token, () => prepareRename(document, position))
-              : undefined,
+            prepareRename: prepareRename && atPosition(prepareRename),
             async provideRenameEdits(document, position, newName, token) {
               const edits = await runRequest(token, () =>
                 rename(document, position, newName),
