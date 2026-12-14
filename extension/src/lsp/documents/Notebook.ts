@@ -206,6 +206,7 @@ const make = (mode: "original" | "typeChecker") =>
 
     const synchronize = Effect.fn("Notebook.synchronize")(function* (
       connection: Connection.Interface,
+      folders: readonly Lsp.WorkspaceFolder[],
     ) {
       // Each server can be at a different point in the shared analysis stream.
       let revision = 0;
@@ -216,7 +217,6 @@ const make = (mode: "original" | "typeChecker") =>
       // ty suppresses diagnostics outside its workspace. Share a server-only
       // folder for notebooks opened outside the workspace. Release it when the
       // last notebook in the directory closes.
-      const folders = yield* code.workspace.getWorkspaceFolders;
       const additionalFolders = yield* RcMap.make({
         lookup: (directory: string) => {
           const folder = {
@@ -244,7 +244,7 @@ const make = (mode: "original" | "typeChecker") =>
             connection.capabilities.workspace?.workspaceFolders
               ?.changeNotifications &&
             !folders.some((folder) =>
-              notebook.uri.toString().startsWith(folder.uri.toString() + "/"),
+              notebook.uri.toString().startsWith(folder.uri + "/"),
             )
           ) {
             yield* RcMap.get(

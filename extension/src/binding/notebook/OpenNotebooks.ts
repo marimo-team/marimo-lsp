@@ -12,6 +12,7 @@ import {
   type Scope,
   ScopedCache,
   Stream,
+  SubscriptionRef,
 } from "effect";
 import type { RpcClientError } from "effect/rpc";
 import type * as vscode from "vscode";
@@ -30,6 +31,8 @@ export interface Interface {
   ) => Effect.Effect<Notebook.Widgets>;
   /** Lists the marimo documents open in this window, including untitled notebooks. */
   readonly list: Effect.Effect<readonly vscode.NotebookDocument[]>;
+  /** Emits the open documents initially and when a notebook opens or closes. */
+  readonly changes: Stream.Stream<readonly vscode.NotebookDocument[]>;
   /**
    * Runs an effect in one Python runtime, starting it if needed.
    *
@@ -98,15 +101,24 @@ export const layer = Layer.effect(
       document.isClosed
         ? Effect.interrupt
         : ScopedCache.get(sessions, Equal.byReferenceUnsafe(document));
+    const documents = yield* SubscriptionRef.make<
+      readonly vscode.NotebookDocument[]
+    >([]);
+    const refresh = Effect.flatMap(list, (current) =>
+      SubscriptionRef.set(documents, current),
+    );
     yield* code.workspace.watchNotebooks(NOTEBOOK_TYPE, {
-      opened: (document) => Effect.asVoid(getSession(document)),
+      opened: (document) => Effect.andThen(getSession(document), refresh),
       changed: (document) =>
         Effect.flatMap(
           getSession(document),
           (session) => session.refreshFromEditor,
         ),
       closed: (document) =>
-        ScopedCache.invalidate(sessions, Equal.byReferenceUnsafe(document)),
+        ScopedCache.invalidate(
+          sessions,
+          Equal.byReferenceUnsafe(document),
+        ).pipe(Effect.andThen(refresh)),
     });
 
     const withRuntime = Effect.fn("OpenNotebooks.withRuntime")(function* <
@@ -172,6 +184,7 @@ export const layer = Layer.effect(
 
     return Service.of({
       list,
+      changes: SubscriptionRef.changes(documents),
       withRuntime,
       interrupt,
       restart,
