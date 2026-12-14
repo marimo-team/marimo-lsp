@@ -7,6 +7,7 @@ import { Effect, Layer, Schema, Stream } from "effect";
 import { commandId } from "../../commands.ts";
 import { MarimoCommands } from "../../commands/MarimoCommands.ts";
 import * as VsCode from "../../platform/VsCode.ts";
+import * as MarimoLibrary from "../../wasm/MarimoLibrary.ts";
 
 const pythonFile = { scheme: "file", language: "python" };
 
@@ -18,6 +19,7 @@ const declaration = /^app[ \t]*(?::[^=\r\n]+)?=[ \t]*marimo\.App\(/m;
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const code = yield* VsCode.Service;
+    const library = yield* MarimoLibrary.Service;
     const sources = yield* VsCode.createContextKey(
       "marimo.notebookSources",
       Schema.Array(VsCode.Schema.Uri),
@@ -60,8 +62,12 @@ export const layer = Layer.effectDiscard(
           .map((document) => document.uri),
       ),
       Stream.changes,
-      Stream.runForEach((uris) =>
+      Stream.tap((uris) =>
         sources.set(uris).pipe(Effect.ignore({ log: true })),
+      ),
+      Stream.filter((uris) => uris.length > 0),
+      Stream.runForEach(() =>
+        library.preload.pipe(Effect.ignore({ log: true })),
       ),
       Effect.forkScoped,
     );

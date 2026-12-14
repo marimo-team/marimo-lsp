@@ -58,10 +58,17 @@ export const Rpcs = RpcGroup.make(
   }),
 );
 
-export class Service extends Context.Service<
-  Service,
-  RpcClient.FromGroup<typeof Rpcs, RpcClientError.RpcClientError>
->()("@marimo/MarimoLibrary") {}
+export interface Interface extends RpcClient.FromGroup<
+  typeof Rpcs,
+  RpcClientError.RpcClientError
+> {
+  /** Starts the shared worker without waiting for Python to finish loading. */
+  readonly preload: Effect.Effect<void, RpcClientError.RpcClientError>;
+}
+
+export class Service extends Context.Service<Service, Interface>()(
+  "@marimo/MarimoLibrary",
+) {}
 
 const makeClient = Effect.gen(function* () {
   const protocol = yield* Layer.build(Pyodide.layer);
@@ -85,6 +92,8 @@ export const layer = Layer.effect(
     );
 
     return Service.of({
+      preload: Effect.asVoid(client),
+
       Decode: (...args) => Effect.flatMap(client, (rpc) => rpc.Decode(...args)),
 
       Encode: (...args) => Effect.flatMap(client, (rpc) => rpc.Encode(...args)),

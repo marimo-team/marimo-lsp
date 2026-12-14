@@ -128,7 +128,7 @@ EffectTest.layer(Layer.merge(library(extensionDir), NodeFileSystem.layer))(
 );
 
 Vitest.it.live(
-  "keeps the lazy worker after cancelling its first request and waits for exit at scope close",
+  "reuses the preloaded worker after cancellation and waits for exit at scope close",
   () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<WorkerThreads.Worker>();
@@ -148,8 +148,11 @@ Vitest.it.live(
         const client = yield* MarimoLibrary.Service;
         Vitest.expect(count).toBe(0);
 
-        const first = yield* client.Decode("").pipe(Effect.forkChild);
+        yield* client.preload;
         const worker = yield* Deferred.await(started);
+        const first = yield* client
+          .Decode("")
+          .pipe(Effect.forkChild({ startImmediately: true }));
         yield* Fiber.interrupt(first);
 
         yield* client.Analyze({ key: "test", cells: [] });
