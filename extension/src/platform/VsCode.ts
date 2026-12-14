@@ -65,6 +65,10 @@ export const layer = Layer.effect(
       globalThis.__marimoVsCode = vscode;
     }
 
+    const getExtensionUri = Effect.fn("VsCode.getExtensionUri")((id: string) =>
+      Effect.sync(() => vscode.extensions.getExtension(id)?.extensionUri),
+    );
+
     const parseUri = (value: string) =>
       Result.try({
         try: () => vscode.Uri.parse(value, /* strict*/ true),
@@ -72,8 +76,7 @@ export const layer = Layer.effect(
       });
 
     return Service.of({
-      getExtensionUri: (id) =>
-        Effect.sync(() => vscode.extensions.getExtension(id)?.extensionUri),
+      getExtensionUri,
       // namespaces
       window: yield* Window.Service,
       commands: yield* Commands.Service,
