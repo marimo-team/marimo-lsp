@@ -527,15 +527,14 @@ it.effect(
     ) {
       const submitted = yield* runCells(notebooks, doc.getCells());
       const finished = yield* submitted.changes.pipe(Run.completed);
-      const [result] = finished.executions;
       return {
         runtime: submitted.receipt.runtime_id,
-        output: result.output?.media?.data,
+        source: finished.executions[0].execution.code_fingerprint,
       };
     });
     yield* firstEditor.openNotebook(first);
     const firstResult = yield* run(firstWindow, first);
-    expect(firstResult.output).toBe("x = 1");
+    expect(firstResult.source).toBe("x = 1");
     const firstClosed = yield* firstWindow
       .observe(first)
       .pipe(Stream.runDrain, Effect.forkScoped);
@@ -550,7 +549,7 @@ it.effect(
       expect(Option.isNone(initial.runtime)).toBe(true);
       expect(HashMap.size(initial.results)).toBe(0);
       const secondResult = yield* run(notebooks, second);
-      expect(secondResult.output).toBe("x = 2");
+      expect(secondResult.source).toBe("x = 2");
       expect(secondResult.runtime).not.toBe(firstResult.runtime);
 
       yield* firstEditor.closeNotebook(first);

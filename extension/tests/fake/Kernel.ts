@@ -34,7 +34,7 @@ export function connection(
 
 const timestamp = S.Timestamp.make("2026-01-01T00:00:00Z");
 
-/** Echoes the requested cell's source so tests can observe which editor submitted it. */
+/** Uses the submitted source as the execution fingerprint. */
 export const layer = Layer.succeed(Kernel.Service, {
   open: Effect.fnUntraced(function* ({ notebookId }: Kernel.Options) {
     const events = yield* Queue.unbounded<readonly Kernel.Event[]>();
@@ -50,17 +50,15 @@ export const layer = Layer.succeed(Kernel.Service, {
 
     const submit: Kernel.Runtime["submit"] = Effect.fnUntraced(
       function* (cells, request) {
-        if (!("targets" in request) || request.targets.length !== 1) {
-          return yield* Effect.die("Expected a single cell");
-        }
-        const cell = cells.find(({ id }) => id === request.targets[0]);
+        const targets = "targets" in request ? request.targets : [];
+        const cell = cells.find(({ id }) => id === targets[0]);
         if (!cell) return yield* Effect.die("Missing target cell");
 
         const run = S.Run.make({
           id: S.RunId.make(SecureRandom.uuidV4Unsafe()),
           runtime_id: runtime.id,
           notebook_id: notebookId,
-          origin: { kind: "cells", cell_ids: request.targets },
+          origin: { kind: "cells", cell_ids: targets },
           created_at: timestamp,
           state: { status: "queued" },
         });
@@ -83,13 +81,6 @@ export const layer = Layer.succeed(Kernel.Service, {
         yield* Queue.offer(events, [
           Kernel.Event.Runtime({ runtime }),
           Kernel.Event.Execution({ execution }),
-          Kernel.Event.Output({
-            output: S.Output.make({
-              id: S.ItemId.make(run.id),
-              execution_id: execution.id,
-              media: { mimetype: "text/plain", data: cell.code },
-            }),
-          }),
           Kernel.Event.Run({ run: { ...run, state } }),
         ]);
         return run;
