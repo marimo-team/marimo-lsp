@@ -66,7 +66,7 @@ export const layer = Layer.effect(
       vscode.NotebookDocument,
       () => Notebook.RunTarget
     >();
-    const preferred = new Map<vscode.NotebookDocument, string | undefined>();
+    const preferred = new Map<vscode.NotebookDocument, string>();
     const registrations = new Map<
       string,
       {
@@ -184,6 +184,18 @@ export const layer = Layer.effect(
       Effect.cached,
     );
 
+    // VS Code remembers affinity by URI, even after the document closes.
+    const clearPreferred = Effect.fnUntraced(function* (
+      document: vscode.NotebookDocument,
+    ) {
+      const id = preferred.get(document);
+      preferred.delete(document);
+      const previous = id && registrations.get(id);
+      if (previous) {
+        yield* previous.controller.setPreferred(document, false);
+      }
+    });
+
     const watchers = yield* FiberMap.make<vscode.NotebookDocument>();
     const watchSelection = (document: vscode.NotebookDocument) =>
       python.selection(document.uri).pipe(
@@ -193,16 +205,14 @@ export const layer = Layer.effect(
         Stream.changes,
         Stream.runForEach((id) =>
           Effect.gen(function* () {
-            const previous = preferred.get(document);
-            preferred.set(document, id);
-
-            const before = previous && registrations.get(previous);
-            const after = id && registrations.get(id);
-            if (before) {
-              yield* before.controller.setPreferred(document, false);
+            yield* clearPreferred(document);
+            if (id === undefined) {
+              return;
             }
-            if (after) {
-              yield* after.controller.setPreferred(document, true);
+            preferred.set(document, id);
+            const registration = registrations.get(id);
+            if (registration) {
+              yield* registration.controller.setPreferred(document, true);
             }
           }),
         ),
@@ -222,7 +232,7 @@ export const layer = Layer.effect(
       closed: (document) =>
         Effect.gen(function* () {
           yield* FiberMap.remove(watchers, Equal.byReferenceUnsafe(document));
-          preferred.delete(document);
+          yield* clearPreferred(document);
         }),
     });
 

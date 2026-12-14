@@ -1,12 +1,5 @@
 import { expect } from "@effect/vitest";
-import {
-  Context,
-  Effect,
-  Layer,
-  Option,
-  Stream,
-  SubscriptionRef,
-} from "effect";
+import { Context, Effect, Layer, Option, Queue, Stream } from "effect";
 
 import * as Controllers from "../../../src/binding/notebook/Controllers.ts";
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
@@ -27,13 +20,13 @@ it.effect(
     const code = yield* VsCodeTest.Service;
     const first = TestEnvironment.environment;
     const second = { ...first, id: "second" };
-    const active = yield* SubscriptionRef.make(first);
-    const known = yield* SubscriptionRef.make([first, second]);
+    const changes = yield* Queue.unbounded<Environments.Environment>();
     const services = yield* Layer.build(Controllers.layer).pipe(
       Effect.provideService(Environments.Service, {
-        environments: SubscriptionRef.changes(known),
+        environments: Stream.succeed([first, second]),
         selection: () =>
-          SubscriptionRef.changes(active).pipe(
+          Stream.fromQueue(changes).pipe(
+            Stream.prepend([first]),
             Stream.map((environment) => ({
               project: Option.none(),
               environment: Option.some(environment),
@@ -44,28 +37,31 @@ it.effect(
     );
     const controllers = Context.get(services, Controllers.Service);
     const notebook = VsCodeTest.createTestNotebookDocument("/test/notebook.py");
+    const uri = notebook.uri.toString();
     yield* code.openNotebook(notebook);
     const [original, recommended] = yield* code.controllers.pipe(
       Effect.repeat({
-        until: (items) =>
-          items.length === 2 && items[0].preferred.has(notebook),
+        until: (items) => items.length === 2 && items[0].preferred.has(uri),
       }),
     );
     original.select(notebook, true);
     const selected = yield* controllers
       .resolveSelection(notebook)
       .pipe(Effect.eventually);
-    yield* SubscriptionRef.set(active, second);
-    yield* Effect.sync(() => recommended.preferred.has(notebook)).pipe(
+    yield* Queue.offer(changes, second);
+    yield* Effect.sync(() => recommended.preferred.has(uri)).pipe(
       Effect.repeat({ until: Boolean }),
     );
-    expect(original.preferred.has(notebook)).toBe(false);
+    expect(original.preferred.has(uri)).toBe(false);
     expect(selected.isCurrent()).toBe(true);
 
-    yield* SubscriptionRef.set(known, [second]);
-    yield* code.controllers.pipe(
-      Effect.repeat({ until: (items) => items.length === 1 }),
+    yield* code.closeNotebook(notebook);
+    yield* code.openNotebook(
+      VsCodeTest.createTestNotebookDocument(notebook.uri),
     );
-    expect(selected.isCurrent()).toBe(false);
+    yield* Effect.sync(() => original.preferred.has(uri)).pipe(
+      Effect.repeat({ until: Boolean }),
+    );
+    expect(recommended.preferred.has(uri)).toBe(false);
   }),
 );

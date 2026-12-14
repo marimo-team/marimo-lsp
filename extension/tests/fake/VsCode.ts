@@ -98,7 +98,7 @@ const notebookAffinity: typeof vscode.NotebookControllerAffinity = {
 };
 
 interface Controller extends vscode.NotebookController {
-  readonly preferred: WeakSet<vscode.NotebookDocument>;
+  readonly preferred: Set<string>;
   select(notebook: vscode.NotebookDocument, selected: boolean): void;
 }
 
@@ -494,12 +494,12 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
               };
             },
             executeHandler() {},
-            preferred: new WeakSet(),
+            preferred: new Set(),
             updateNotebookAffinity(document, affinity) {
               if (affinity === notebookAffinity.Preferred) {
-                controller.preferred.add(document);
+                controller.preferred.add(document.uri.toString());
               } else {
-                controller.preferred.delete(document);
+                controller.preferred.delete(document.uri.toString());
               }
             },
           };
