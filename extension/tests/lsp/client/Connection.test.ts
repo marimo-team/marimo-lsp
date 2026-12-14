@@ -9,14 +9,17 @@ import * as Lsp from "vscode-languageserver-protocol";
 import * as Connection from "../../../src/lsp/client/Connection.ts";
 import * as Protocol from "../../../src/lsp/client/Protocol.ts";
 import * as Configuration from "../../../src/lsp/client/workspace/Configuration.ts";
+import * as WatchedFiles from "../../../src/lsp/client/workspace/WatchedFiles.ts";
+import * as VsCodeTest from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
 
-const it = EffectTest.make(NodeServices.layer);
+const it = EffectTest.make(Layer.merge(NodeServices.layer, VsCodeTest.layer));
 
 it.live(
   "answers startup requests, propagates cancellation in both directions, and shuts down cleanly",
   Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
+    const code = yield* VsCodeTest.Service;
     const eventsPath = yield* fs.makeTempFileScoped();
     const serverPath = NodePath.resolve(
       import.meta.dirname,
@@ -25,8 +28,9 @@ it.live(
 
     const connectionLayer = Connection.layer({
       initialize: { processId: process.pid, rootUri: null },
-      features: [Configuration],
+      features: [Configuration, WatchedFiles],
     }).pipe(
+      Layer.provide(WatchedFiles.layer),
       Layer.provide(
         Configuration.layer((item) =>
           Effect.succeed(
@@ -43,6 +47,10 @@ it.live(
 
     yield* Effect.gen(function* () {
       const connection = yield* Connection.Service;
+      expect((yield* code.snapshot).watchedPatterns).toEqual([
+        "**/pyproject.toml",
+        "**/*.pyc",
+      ]);
       const prompted = yield* Deferred.make<void>();
       const interrupted = yield* Deferred.make<void>();
       yield* connection.onRequest(Lsp.ShowMessageRequest.type, () =>
@@ -63,10 +71,14 @@ it.live(
       yield* Deferred.await(interrupted);
     }).pipe(Effect.provide(connectionLayer));
 
+    expect((yield* code.snapshot).watchedPatterns).toEqual([]);
     expect(JSON.parse(yield* fs.readFileString(eventsPath))).toEqual([
       {
         initialize: {
-          workspace: { configuration: true },
+          workspace: {
+            configuration: true,
+            didChangeWatchedFiles: { dynamicRegistration: true },
+          },
         },
       },
       { settings: ["file:///project", null, "global"] },
