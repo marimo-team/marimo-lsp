@@ -28,6 +28,7 @@ import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as ExtensionContext from "../../platform/ExtensionContext.ts";
+import type * as Environments from "../../python/Environments.ts";
 import type * as WidgetHost from "../../widgets/Host.ts";
 import type { WidgetEvent } from "../../widgets/Messages.ts";
 import * as Launcher from "../Launcher.ts";
@@ -111,7 +112,7 @@ export interface Connection {
 
 export interface Options {
   readonly notebookPath: string;
-  readonly pythonExecutable: string;
+  readonly python: Environments.Command;
   /** The editor's id for the notebook, stamped on the runs and runtimes it sees. */
   readonly notebookId: typeof Schemas.NotebookId.Type;
 }

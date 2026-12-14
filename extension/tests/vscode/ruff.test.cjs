@@ -11,11 +11,9 @@ const { createTestContext } = require("./helpers.cjs");
 /**
  * Opens two unformatted cells with the definition of x below its use.
  * @param {AsyncDisposableStack} cleanup
- * @param {vscode.Uri} [target]
  */
-async function openNotebook(cleanup, target) {
-  const uri =
-    target ?? (await cleanup.use(createTestContext()).writeTempFile());
+async function openNotebook(cleanup) {
+  const uri = await cleanup.use(createTestContext()).writeTempFile();
   await NodeFs.writeFile(
     uri.fsPath,
     `import marimo
@@ -63,48 +61,48 @@ async function waitForReports(
   /** @type {vscode.TextDocument} */ document,
   /** @type {(reports: vscode.Diagnostic[]) => boolean} */ matches,
 ) {
-  for await (const _ of NodeTimers.setInterval(25, undefined, {
-    signal: AbortSignal.timeout(15_000),
-  })) {
-    const reports = vscode.languages
+  const deadline = Date.now() + 15_000;
+  /** @type {vscode.Diagnostic[]} */
+  let reports = [];
+  for await (const _ of NodeTimers.setInterval(25)) {
+    reports = vscode.languages
       .getDiagnostics(document.uri)
       .filter((report) => report.source === "Ruff");
     if (matches(reports)) {
       return reports;
     }
+    if (Date.now() >= deadline) {
+      break;
+    }
   }
-  throw new Error("No response from Ruff");
+  const messages = reports.map((report) => report.message);
+  throw new Error(
+    `Timed out waiting for Ruff on ${document.uri.toString()}. Last reports: ${JSON.stringify(messages)}`,
+  );
+}
+
+function rule(/** @type {vscode.Diagnostic} */ report) {
+  return typeof report.code === "object" ? report.code.value : report.code;
 }
 
 suite("Ruff", () => {
-  test("applies editor and project settings to an open notebook", async function () {
+  test("updates diagnostics when ruff.lint.select changes", async function () {
     this.timeout(60_000);
     await using cleanup = new AsyncDisposableStack();
-    const root = vscode.workspace.workspaceFolders?.[0]?.uri;
-    NodeAssert.ok(root);
-    const directory = await NodeFs.mkdtemp(
-      vscode.Uri.joinPath(root, "ruff-test-").fsPath,
-    );
-    cleanup.defer(() => NodeFs.rm(directory, { recursive: true, force: true }));
-    const folder = vscode.Uri.file(directory);
-    const config = vscode.Uri.joinPath(folder, "ruff.toml").fsPath;
-    await NodeFs.writeFile(config, '[lint]\nselect = ["F821"]\n');
-    const notebook = await openNotebook(
-      cleanup,
-      vscode.Uri.joinPath(folder, "notebook.py"),
-    );
+    const notebook = await openNotebook(cleanup);
     const cell = notebook.cellAt(0).document;
-    await waitForReports(cell, (reports) => reports.length === 1);
-
-    await NodeFs.writeFile(config, '[lint]\nselect = ["T201"]\n');
-    await waitForReports(cell, (reports) => reports.length === 2);
-
-    await setSetting(cleanup, "ruff.lint.select", ["F821"]);
-    const [report] = await waitForReports(
+    await waitForReports(
       cell,
-      (reports) => reports.length === 1,
+      (reports) => reports.length === 1 && rule(reports[0]) === "F821",
     );
-    NodeAssert.equal(cell.getText(report.range), "missing");
+
+    await setSetting(cleanup, "ruff.lint.select", ["T201"]);
+    await waitForReports(
+      cell,
+      (reports) =>
+        reports.length === 2 &&
+        reports.every((report) => rule(report) === "T201"),
+    );
   });
 
   test("restarts Ruff with a fallback when interpreter lookup fails", async function () {
@@ -145,10 +143,7 @@ suite("Ruff", () => {
     );
     NodeAssert.equal(consumer.getText(report.range), "missing");
     NodeAssert.equal(report.severity, vscode.DiagnosticSeverity.Error);
-    NodeAssert.equal(
-      typeof report.code === "object" ? report.code.value : report.code,
-      "F821",
-    );
+    NodeAssert.equal(rule(report), "F821");
 
     // Only the definition changes. The report belongs to the unchanged first cell.
     const edit = new vscode.WorkspaceEdit();

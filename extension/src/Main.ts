@@ -20,7 +20,7 @@ import * as Debug from "./platform/Debug.ts";
 import * as Logger from "./platform/Logger.ts";
 import * as OutputChannel from "./platform/OutputChannel.ts";
 import * as VsCode from "./platform/VsCode.ts";
-import * as PythonExtension from "./python/PythonExtension.ts";
+import * as Environments from "./python/Environments.ts";
 import * as Telemetry from "./telemetry/Telemetry.ts";
 import * as MarimoLibrary from "./wasm/MarimoLibrary.ts";
 
@@ -63,7 +63,7 @@ export const bindings = Layer.mergeAll(
 
 /** Supplies the extension host integrations for one activation. */
 export const layer = bindings.pipe(
-  Layer.provide([Debug.layer, PythonExtension.layer, Telemetry.layer]),
+  Layer.provide([Debug.layer, Environments.layer, Telemetry.layer]),
   Layer.provide(VsCode.layer),
   Layer.provide(Layer.succeed(References.MinimumLogLevel, "All")),
 );

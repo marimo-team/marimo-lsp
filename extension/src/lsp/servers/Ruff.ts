@@ -4,7 +4,6 @@
  */
 import * as NodePath from "node:path";
 
-import type * as py from "@vscode/python-extension";
 import {
   Config,
   Effect,
@@ -18,7 +17,7 @@ import { ChildProcess } from "effect/process";
 import type * as vscode from "vscode";
 
 import * as VsCode from "../../platform/VsCode.ts";
-import * as PythonExtension from "../../python/PythonExtension.ts";
+import * as Environments from "../../python/Environments.ts";
 import * as LanguageServer from "../client/LanguageServer.ts";
 import * as Settings from "./Ruff/Settings.ts";
 
@@ -50,7 +49,7 @@ const observeExecutable = Effect.fnUntraced(function* (
     return Stream.succeed(bundled);
   }
 
-  const python = yield* PythonExtension.Service;
+  const python = yield* Environments.Service;
   const lookup = NodePath.join(
     extension.fsPath,
     "bundled",
@@ -58,18 +57,22 @@ const observeExecutable = Effect.fnUntraced(function* (
     "find_ruff_binary_path.py",
   );
   const findRuff = Effect.fnUntraced(function* (
-    environment: py.ResolvedEnvironment | undefined,
+    environment: Environments.Environment | undefined,
     args: string[] = [],
   ) {
-    const interpreter = environment?.executable.uri?.fsPath;
-    const version = environment?.version;
-    if (interpreter && version?.major === 3 && version.minor >= 8) {
+    const [major, minor] = environment?.version.split(".").map(Number) ?? [];
+    if (environment && major === 3 && minor >= 8) {
+      const command = environment.command;
       // Use Ruff's own lookup for both environment and user-installed scripts.
       const path = yield* Effect.gen(function* () {
-        const child = yield* ChildProcess.make(interpreter, [...args, lookup], {
-          cwd: settings.cwd,
-          stderr: "ignore",
-        });
+        const child = yield* ChildProcess.make(
+          command.executable,
+          [...command.args, ...args, lookup],
+          {
+            cwd: settings.cwd,
+            stderr: "ignore",
+          },
+        );
         const output = yield* child.stdout.pipe(
           Stream.decodeText(),
           Stream.mkString,
@@ -107,17 +110,17 @@ const observeExecutable = Effect.fnUntraced(function* (
 
   const [configured, ...args] = settings.interpreter;
   if (configured) {
-    const environment = yield* python.resolveEnvironment(configured);
+    const code = yield* VsCode.Service;
+    const environment = yield* python.resolve(code.Uri.file(configured));
     if (Option.isSome(environment)) {
       return Stream.fromEffect(findRuff(environment.value, args));
     }
   }
 
-  return python.observeActiveEnvironment(settings.root).pipe(
-    Stream.mapEffect(python.resolveEnvironment),
-    Stream.mapEffect((environment) =>
-      findRuff(Option.getOrUndefined(environment)),
-    ),
+  return python.selection(settings.root).pipe(
+    Stream.map((selection) => Option.getOrUndefined(selection.environment)),
+    Stream.changes,
+    Stream.mapEffect((environment) => findRuff(environment)),
     Stream.changes,
   );
 });

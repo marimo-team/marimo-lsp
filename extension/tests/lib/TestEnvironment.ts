@@ -11,6 +11,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as Kernel from "../../src/host/notebook/Kernel.ts";
 import * as ExtensionContext from "../../src/platform/ExtensionContext.ts";
+import type * as Environments from "../../src/python/Environments.ts";
 import * as MarimoLibrary from "../../src/wasm/MarimoLibrary.ts";
 import * as ExtensionContextTest from "../fake/ExtensionContext.ts";
 import * as VsCodeTest from "../fake/VsCode.ts";
@@ -25,6 +26,17 @@ export const pythonExecutable = NodePath.join(
   ".venv",
   process.platform === "win32" ? "Scripts/python.exe" : "bin/python",
 );
+
+export const python = { executable: pythonExecutable, args: [] };
+
+export const environment: Environments.Environment = {
+  id: "test",
+  displayName: "Python",
+  displayPath: pythonExecutable,
+  version: "3.13",
+  uri: VsCodeTest.Uri.file(pythonExecutable),
+  command: python,
+};
 
 /**
  * Supplies Node services, an HTTP client, and a test extension context.

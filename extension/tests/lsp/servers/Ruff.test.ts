@@ -8,7 +8,7 @@ import type * as vscode from "vscode";
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
 import * as Notebook from "../../../src/lsp/documents/Notebook.ts";
 import * as Ruff from "../../../src/lsp/servers/Ruff.ts";
-import * as PythonExtension from "../../../src/python/PythonExtension.ts";
+import * as Environments from "../../../src/python/Environments.ts";
 import * as VsCodeTest from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
 import * as TestEnvironment from "../../lib/TestEnvironment.ts";
@@ -58,7 +58,7 @@ const it = EffectTest.make(
     Layer.provideMerge([
       code,
       TestEnvironment.layer,
-      Layer.mock(PythonExtension.Service, {}),
+      Layer.mock(Environments.Service, {}),
     ]),
   ),
 );
