@@ -1,0 +1,127 @@
+// Generated from @marimo-team/tools RPC schemas by `just codegen`. Do not edit.
+//! Request and response types shared by the notebook reader, writer, and analyzer.
+//!
+//! The Effect schemas specify the JSON field names. Optional fields may be
+//! absent, while nullable fields use an explicit JSON null.
+use super::{encode_result, encode_success};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct CellConfig {
+    pub column: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hide_code: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expand_output: Option<bool>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct NotebookCell {
+    pub code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<CellConfig>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct Notebook {
+    pub cells: Vec<NotebookCell>,
+    pub app_config: BTreeMap<String, serde_json::Value>,
+    pub header: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "_tag", rename = "MarimoTools.CodecError")]
+pub(crate) struct CodecError {
+    pub message: String,
+}
+
+pub(crate) type CellId = String;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct AnalysisCell {
+    pub id: CellId,
+    pub code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<CellConfig>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct AnalysisRequest {
+    pub key: String,
+    pub cells: Vec<AnalysisCell>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct Position {
+    pub line: i64,
+    pub character: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct Range {
+    pub start: Position,
+    pub end: Position,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct Related {
+    pub cell_id: CellId,
+    pub range: Option<Range>,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct CellDiagnostic {
+    pub source: String,
+    pub kind: String,
+    pub severity: String,
+    pub message: String,
+    pub range: Option<Range>,
+    pub related: Vec<Related>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct CellAnalysis {
+    pub defs: Vec<String>,
+    pub refs: Vec<String>,
+    pub parents: Vec<CellId>,
+    pub diagnostics: Vec<CellDiagnostic>,
+    pub local_name_ranges: Vec<Range>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "tag", content = "payload")]
+enum Request {
+    Decode(String),
+    Encode(Notebook),
+    Analyze(AnalysisRequest),
+    ReleaseAnalysis(String),
+}
+
+/// Handles the notebook operations exposed by the library.
+pub(crate) trait RpcHandler {
+    fn decode(&mut self, payload: String) -> Result<Notebook, CodecError>;
+    fn encode(&mut self, payload: Notebook) -> Result<String, CodecError>;
+    fn analyze(&mut self, payload: AnalysisRequest) -> BTreeMap<CellId, CellAnalysis>;
+    fn release_analysis(&mut self, payload: String);
+
+    /// Decodes one request and serializes the handler's response as an Effect exit.
+    fn dispatch(&mut self, request: &str) -> serde_json::Result<String> {
+        match serde_json::from_str(request)? {
+            Request::Decode(payload) => encode_result(self.decode(payload)),
+            Request::Encode(payload) => encode_result(self.encode(payload)),
+            Request::Analyze(payload) => encode_success(self.analyze(payload)),
+            Request::ReleaseAnalysis(payload) => {
+                self.release_analysis(payload);
+                encode_success(())
+            }
+        }
+    }
+}

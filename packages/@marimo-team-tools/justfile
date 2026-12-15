@@ -1,0 +1,12 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+default:
+    @just --list
+
+# Regenerate Rust types after editing the Effect RPC schemas.
+codegen:
+    node scripts/generate-rpcs.mts | rustfmt --edition 2024 > rust/src/generated.rs
+
+# Check the generated bindings without modifying the working tree.
+codegen-check:
+    node scripts/generate-rpcs.mts | rustfmt --edition 2024 | diff -u rust/src/generated.rs -
