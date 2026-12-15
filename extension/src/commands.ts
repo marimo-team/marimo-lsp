@@ -183,6 +183,16 @@ interface VscodeCommandMap {
     readonly args: [target: NotebookCellCommandTarget];
     readonly result: void;
   };
+  readonly "notebook.selectKernel": {
+    readonly args: [
+      target: {
+        readonly notebookEditor: vscode.NotebookEditor;
+        readonly id: string;
+        readonly extension: string;
+      },
+    ];
+    readonly result: void;
+  };
   readonly "outline.focus": {
     readonly args: [];
     readonly result: void;
