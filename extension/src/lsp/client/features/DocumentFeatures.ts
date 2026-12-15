@@ -253,6 +253,12 @@ const retryableMethods = new Set<keyof Lsp.Requests>([
   "textDocument/implementation",
 ]);
 
+type NavigationMethod =
+  | "textDocument/definition"
+  | "textDocument/declaration"
+  | "textDocument/typeDefinition"
+  | "textDocument/implementation";
+
 /**
  * Registers the document features advertised by the server for this session.
  *
@@ -284,9 +290,11 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
       yield* session.waitForSync(document),
     );
     if (!sourceMap) return undefined;
-    const range =
-      selection &&
-      ("start" in selection ? selection : new code.Range(selection, selection));
+    let range: vscode.Range | undefined;
+    if (selection) {
+      range =
+        "start" in selection ? selection : new code.Range(selection, selection);
+    }
     const location = sourceMap.toServer(document, range);
     const result = yield* connection.request(method, toParams(location)).pipe(
       // A retry only computes the result. VS Code applies any edits once
@@ -303,19 +311,12 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
         () => Effect.succeed(undefined),
       ),
     );
-    return result !== undefined && sourceMap.isCurrent()
-      ? translate(sourceMap, result, location.uri)
-      : undefined;
+    if (result === undefined || !sourceMap.isCurrent()) return undefined;
+    return translate(sourceMap, result, location.uri);
   });
 
   const navigationProvider =
-    (
-      method:
-        | "textDocument/definition"
-        | "textDocument/declaration"
-        | "textDocument/typeDefinition"
-        | "textDocument/implementation",
-    ) =>
+    (method: NavigationMethod) =>
     (document: vscode.TextDocument, position: vscode.Position) =>
       request(document, position, method, toPositionParams, toLocations);
 

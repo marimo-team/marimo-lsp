@@ -128,6 +128,23 @@ function encodeCall(method: string, params: unknown, id?: number) {
   });
 }
 
+/** Converts a handler failure, cancellation, or defect into the error sent to the server. */
+function toResponseError(
+  cause: Cause.Cause<Framing.ResponseError>,
+): Framing.ResponseError {
+  const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+  if (error) {
+    return { code: error.code, message: error.message, data: error.data };
+  }
+  if (Cause.hasInterruptsOnly(cause)) {
+    return {
+      code: Lsp.ErrorCodes.RequestCancelled,
+      message: "Request cancelled",
+    };
+  }
+  return { code: Lsp.ErrorCodes.InternalError, message: Cause.pretty(cause) };
+}
+
 /**
  * Starts a server process and listens for messages until it exits or the scope closes.
  *
@@ -152,18 +169,25 @@ export const layer = (command: ChildProcess.Command) =>
 
       const closedLatch = yield* Latch.make();
       const closed = closedLatch.await;
-      const outgoing = yield* Queue.unbounded<Uint8Array | Latch.Latch>();
+      const outgoing = yield* Queue.unbounded<{
+        readonly bytes: Uint8Array;
+        /** Only notifications wait for the write. Requests wait for a reply. */
+        readonly written?: Latch.Latch;
+      }>();
+
+      // Both peers assign request IDs, so the same ID can be in use in both directions.
+      let lastRequestId = 0;
       const pendingResponses = new Map<
         Framing.Response["id"],
         Deferred.Deferred<Framing.Response>
       >();
+
       const incomingRequests = yield* FiberMap.make<string | number>();
       const requestHandlers = new Map<
         string,
         (id: string | number, params: unknown) => void
       >();
       const subscriptions = new Map<string, (params: unknown) => void>();
-      let lastRequestId = 0;
 
       // If the handler returns a value JSON cannot represent, send an error
       // so the server can stop waiting for a response.
@@ -180,15 +204,8 @@ export const layer = (command: ChildProcess.Command) =>
             },
           });
         }
-        return Queue.offer(outgoing, bytes);
+        return Queue.offer(outgoing, { bytes });
       };
-
-      const sendError = (
-        id: string | number,
-        code: number,
-        message: string,
-        data?: unknown,
-      ) => sendResponse({ id, error: { code, message, data } });
 
       // Framing checks the envelope. LSP supplies only TypeScript types for
       // payloads, so we cast them after matching the method or request ID.
@@ -196,54 +213,67 @@ export const layer = (command: ChildProcess.Command) =>
         message: Framing.IncomingMessage,
       ) {
         if (message.method === undefined) {
-          const response = pendingResponses.get(message.id);
-          if (response) yield* Deferred.succeed(response, message);
-        } else if (message.id !== undefined) {
-          const handler = requestHandlers.get(message.method);
-          if (!handler) {
-            yield* sendError(
-              message.id,
-              Lsp.ErrorCodes.MethodNotFound,
-              message.method,
+          // A response can arrive after the caller has cancelled its request.
+          const pending = pendingResponses.get(message.id);
+          if (pending) yield* Deferred.succeed(pending, message);
+          return;
+        }
+
+        if (message.id === undefined) {
+          if (message.method !== "$/cancelRequest") {
+            subscriptions.get(message.method)?.(message.params);
+          } else if (Framing.isCancelParams(message.params)) {
+            // Keep reading messages while the cancelled handler runs its finalizers.
+            yield* FiberMap.remove(incomingRequests, message.params.id).pipe(
+              Effect.forkChild({ startImmediately: true }),
             );
-          } else if (!Predicate.isObject(message.params)) {
-            yield* sendError(
-              message.id,
-              Lsp.ErrorCodes.InvalidParams,
-              `Expected named parameters for ${message.method}`,
-            );
-          } else {
-            handler(message.id, message.params);
           }
-        } else if (message.method === "$/cancelRequest") {
-          if (!Framing.isCancelParams(message.params)) return;
-          yield* FiberMap.remove(incomingRequests, message.params.id).pipe(
-            Effect.forkChild({ startImmediately: true }),
-          );
+          return;
+        }
+
+        const handler = requestHandlers.get(message.method);
+        if (!handler) {
+          yield* sendResponse({
+            id: message.id,
+            error: {
+              code: Lsp.ErrorCodes.MethodNotFound,
+              message: message.method,
+            },
+          });
+        } else if (!Predicate.isObject(message.params)) {
+          yield* sendResponse({
+            id: message.id,
+            error: {
+              code: Lsp.ErrorCodes.InvalidParams,
+              message: `Expected named parameters for ${message.method}`,
+            },
+          });
         } else {
-          subscriptions.get(message.method)?.(message.params);
+          handler(message.id, message.params);
         }
       });
 
-      // Each notification puts a latch just after its frame in the queue.
-      // The sink asks for the next frame only after accepting the previous write.
-      const takeFrame = Effect.gen(function* () {
-        while (true) {
-          const item = yield* Queue.take(outgoing);
-          if (item instanceof Uint8Array) return item;
-          yield* item.open;
-        }
+      // Stdin asks for the next frame only after accepting the previous one.
+      // Wake its sender before waiting for more work, even if the queue is empty.
+      const takeFrame = Effect.fnUntraced(function* (
+        previousWrite: Latch.Latch | undefined,
+      ) {
+        if (previousWrite) yield* previousWrite.open;
+        const frame = yield* Queue.take(outgoing);
+        return [frame.bytes, frame.written] as const;
       });
-      const writeFrames = Stream.fromEffectRepeat(takeFrame).pipe(
+
+      const readMessages = child.stdout.pipe(
+        Framing.decode,
+        Stream.runForEach(dispatch),
+      );
+      const writeFrames = Stream.unfold(undefined, takeFrame).pipe(
         Stream.run(child.stdin),
         // A server can close stdin while its final replies are still in stdout.
         // Give the reader up to two seconds to deliver them before disconnecting.
         Effect.tapError(() => Effect.sleep("2 seconds")),
       );
-      const readMessages = child.stdout.pipe(
-        Framing.decode,
-        Stream.runForEach(dispatch),
-      );
+
       yield* Effect.raceAllFirst([readMessages, writeFrames, closed]).pipe(
         Effect.ensuring(Queue.shutdown(outgoing)),
         Effect.ensuring(closedLatch.open),
@@ -272,19 +302,24 @@ export const layer = (command: ChildProcess.Command) =>
         M extends keyof Lsp.Requests,
       >(method: M | "shutdown", params?: unknown) {
         const id = ++lastRequestId;
+        const bytes = yield* encodeCall(method, params, id);
         const pending = yield* Deferred.make<Framing.Response>();
-        const frame = yield* encodeCall(method, params, id);
+
+        // Register before writing so even an immediate reply has a waiting caller.
         pendingResponses.set(id, pending);
-        const response = yield* Queue.offer(outgoing, frame).pipe(
+        const response = yield* Queue.offer(outgoing, { bytes }).pipe(
           Effect.andThen(awaitWhileConnected(method, Deferred.await(pending))),
           Effect.onInterrupt(() =>
-            Queue.offer(
-              outgoing,
-              Framing.encodeSync({ method: "$/cancelRequest", params: { id } }),
-            ),
+            Queue.offer(outgoing, {
+              bytes: Framing.encodeSync({
+                method: "$/cancelRequest",
+                params: { id },
+              }),
+            }),
           ),
           Effect.ensuring(Effect.sync(() => pendingResponses.delete(id))),
         );
+
         const hasResult = response.result !== undefined;
         const hasError = response.error !== undefined;
         if (hasResult === hasError) {
@@ -308,24 +343,22 @@ export const layer = (command: ChildProcess.Command) =>
         method: keyof Lsp.Notifications | "exit",
         params?: unknown,
       ) {
+        const bytes = yield* encodeCall(method, params);
         const written = yield* Latch.make();
-        yield* Queue.offerAll(outgoing, [
-          yield* encodeCall(method, params),
-          written,
-        ]);
+        yield* Queue.offer(outgoing, { bytes, written });
+
         // Notebook finalizers wait for their writes. A server that stops
         // reading stdin must not block teardown or leave the session out of sync.
         yield* awaitWhileConnected(method, written.await).pipe(
           Effect.timeoutOrElse({
             duration: "10 seconds",
-            orElse: () =>
-              Effect.andThen(
-                closedLatch.open,
-                makeWriteError(
-                  method,
-                  "Timed out writing to the language server",
-                ),
-              ),
+            orElse: Effect.fnUntraced(function* () {
+              yield* closedLatch.open;
+              return yield* makeWriteError(
+                method,
+                "Timed out writing to the language server",
+              );
+            }),
           }),
         );
       });
@@ -354,30 +387,14 @@ export const layer = (command: ChildProcess.Command) =>
         // server cancel one call by ID without interrupting the others.
         const runHandler = yield* FiberSet.makeRuntime<R>();
         requestHandlers.set(method, (id, params) => {
-          const reply = Effect.suspend(() =>
-            handle(Function.cast(params)),
-          ).pipe(
-            Effect.onExit((exit) => {
-              if (Exit.isSuccess(exit))
-                return sendResponse({ id, result: exit.value ?? null });
-              const error = Option.getOrUndefined(
-                Cause.findErrorOption(exit.cause),
-              );
-              if (error)
-                return sendError(id, error.code, error.message, error.data);
-              return Cause.hasInterruptsOnly(exit.cause)
-                ? sendError(
-                    id,
-                    Lsp.ErrorCodes.RequestCancelled,
-                    "Request cancelled",
-                  )
-                : sendError(
-                    id,
-                    Lsp.ErrorCodes.InternalError,
-                    Cause.pretty(exit.cause),
-                  );
-            }),
-          );
+          const call = Effect.suspend(() => handle(Function.cast(params)));
+          const reply = Effect.onExit(call, (exit) => {
+            if (Exit.isFailure(exit)) {
+              return sendResponse({ id, error: toResponseError(exit.cause) });
+            }
+            // LSP expects an explicit null result for methods that return void.
+            return sendResponse({ id, result: exit.value ?? null });
+          });
           FiberMap.setUnsafe(incomingRequests, id, runHandler(reply));
         });
         yield* Effect.addFinalizer(() =>
