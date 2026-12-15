@@ -247,6 +247,12 @@ function toPositionParams({
   return { textDocument: { uri }, position: range.start };
 }
 
+// Pyrefly can cancel these requests while processing notebook edits.
+const retryableMethods = new Set<keyof Lsp.Requests>([
+  "textDocument/rename",
+  "textDocument/implementation",
+]);
+
 /**
  * Registers the document features advertised by the server for this session.
  *
@@ -283,15 +289,13 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
       ("start" in selection ? selection : new code.Range(selection, selection));
     const location = sourceMap.toServer(document, range);
     const result = yield* connection.request(method, toParams(location)).pipe(
-      // Pyrefly can cancel a request while processing notebook edits.
       // A retry only computes the result. VS Code applies any edits once
       // and interrupts this effect if the user cancels the request.
       Effect.retry({
         times: 1,
         while: (error) =>
           error.code === Lsp.ErrorCodes.RequestCancelled &&
-          (error.method === "textDocument/rename" ||
-            error.method === "textDocument/implementation") &&
+          retryableMethods.has(method) &&
           sourceMap.isCurrent(),
       }),
       Effect.catchIf(
