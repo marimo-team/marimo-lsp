@@ -80,6 +80,7 @@ if (tasks.length === 0) {
   throw new Error("Pass at least one Turbo task to run");
 }
 const wasmRequested = tasks.includes("build:wasm:bundle");
+const extensionRequested = tasks.includes("build:extension");
 const rendererRequested = tasks.includes("build:renderer");
 const frontendRequested = tasks.some((task) =>
   ["build:extension", "build:renderer"].includes(task),
@@ -111,6 +112,15 @@ const [frontendSourceHash, wasmSourceHash] = await Promise.all([
     : undefined,
 ]);
 
+const toolsHash = NodeCrypto.createHash("sha256");
+if (extensionRequested) {
+  const dist = NodePath.dirname(
+    NodeUrl.fileURLToPath(import.meta.resolve("@marimo-team/tools")),
+  );
+  for (const name of NodeFs.readdirSync(dist).sort()) {
+    hashFile(toolsHash, dist, NodePath.join(dist, name));
+  }
+}
 if (rendererRequested) {
   NodeFs.rmSync(NodePath.join(extensionDir, "dist", "renderer"), {
     recursive: true,
@@ -129,6 +139,7 @@ NodeChildProcess.execFileSync("pnpm", ["exec", "turbo", "run", ...tasks], {
   env: {
     ...process.env,
     BUILD_NODE_VERSION: process.version,
+    MARIMO_TOOLS_HASH: toolsHash.digest("hex"),
     // Build on each OS so CI exercises Windows paths even when another
     // platform has already cached the bundle.
     MARIMO_LSP_BUILD_PLATFORM: process.platform,

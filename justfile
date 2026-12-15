@@ -76,6 +76,7 @@ codegen-check:
 
 [group('setup')]
 setup: setup-marimo
+    cd packages/@marimo-team-tools && just setup build
     pnpm -C extension install --frozen-lockfile
 
 [group('setup')]

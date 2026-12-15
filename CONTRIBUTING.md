@@ -7,7 +7,9 @@
 ## Development
 
 Repository development requires [uv](https://docs.astral.sh/uv/),
-[pnpm](https://pnpm.io/), and [just](https://just.systems/).
+[pnpm](https://pnpm.io/), [just](https://just.systems/), and [rustup](https://rustup.rs/).
+The extension uses the local build of `@marimo-team/tools`. After changing
+the package, run `just build` in `packages/@marimo-team-tools`.
 
 **Quickstart**
 
