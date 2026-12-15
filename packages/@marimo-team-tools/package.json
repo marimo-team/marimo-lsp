@@ -3,9 +3,38 @@
   "version": "0.1.0",
   "private": true,
   "description": "Read, write, and analyze marimo notebooks without a kernel",
+  "files": [
+    "dist"
+  ],
   "type": "module",
+  "sideEffects": false,
+  "imports": {
+    "#platform": {
+      "node": "./dist/node.cjs",
+      "default": "./dist/browser.js"
+    },
+    "#runner": {
+      "node": "@effect/platform-node/NodeWorkerRunner",
+      "default": "@effect/platform-browser/BrowserWorkerRunner"
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "just build",
+    "prepack": "just build",
+    "test": "just test"
+  },
   "devDependencies": {
-    "effect": "4.2.0"
+    "@effect/platform-browser": "4.2.0",
+    "@effect/platform-node": "4.2.0",
+    "@types/node": "24.19.2",
+    "effect": "4.2.0",
+    "vite-plus": "1.10.0"
   },
   "peerDependencies": {
     "effect": "^4.2.0"
