@@ -16,6 +16,7 @@ export interface Interface {
     readonly id: string;
     readonly name: string;
     readonly command: string;
+    readonly alignment: "left" | "right";
   }) => Effect.Effect<
     (status: Status | undefined) => Effect.Effect<void>,
     never,
@@ -71,24 +72,26 @@ export class Service extends Context.Service<Service, Interface>()(
 ) {}
 
 /** Dismisses an interrupted prompt while treating user dismissal as an empty result. */
-function prompt<A>(
-  show: (token: vscode.CancellationToken) => PromiseLike<A | undefined>,
-) {
-  return Effect.acquireUseRelease(
-    Effect.sync(() => new vscode.CancellationTokenSource()),
-    (source) => Effect.promise(() => show(source.token)),
-    (source, exit) =>
-      Effect.sync(() => {
-        if (Exit.hasInterrupts(exit)) source.cancel();
-        source.dispose();
-      }),
-  ).pipe(Effect.map(Option.fromNullishOr));
-}
+export const makePrompt =
+  (acquire: Effect.Effect<vscode.CancellationTokenSource>) =>
+  <A>(show: (token: vscode.CancellationToken) => PromiseLike<A | undefined>) =>
+    Effect.acquireUseRelease(
+      acquire,
+      (source) => Effect.promise(() => show(source.token)),
+      (source, exit) =>
+        Effect.sync(() => {
+          if (Exit.hasInterrupts(exit)) source.cancel();
+          source.dispose();
+        }),
+    ).pipe(Effect.map(Option.fromNullishOr));
 
 export const layer = Layer.effect(
   Service,
   Effect.sync(() => {
     const api = vscode.window;
+    const prompt = makePrompt(
+      Effect.sync(() => new vscode.CancellationTokenSource()),
+    );
     const visibleDocuments = () =>
       api.visibleTextEditors.map((editor) => editor.document);
     const visibleTextDocumentChanges = Stream.unwrap(
@@ -193,10 +196,15 @@ export const layer = Layer.effect(
           () => api.activeNotebookEditor,
         ),
       ),
-      createStatusBarItem: ({ id, name, command }) =>
+      createStatusBarItem: ({ id, name, command, alignment }) =>
         Effect.gen(function* () {
           const item = yield* Scoped.acquireDisposable(() =>
-            api.createStatusBarItem(id, vscode.StatusBarAlignment.Right),
+            api.createStatusBarItem(
+              id,
+              alignment === "left"
+                ? vscode.StatusBarAlignment.Left
+                : vscode.StatusBarAlignment.Right,
+            ),
           );
           item.name = name;
           item.command = command;
