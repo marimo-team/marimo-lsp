@@ -26,7 +26,7 @@ const program = Effect.gen(function* () {
   const analysis = yield* analyzer.update(cells);
 
   // Hide the code for cells that define `chart`.
-  const updatedCells = cells.map(({ id, ...cell }) => {
+  const cellsForReport = cells.map(({ id, ...cell }) => {
     if (!analysis[id].defs.includes("chart")) {
       return cell;
     }
@@ -40,10 +40,7 @@ const program = Effect.gen(function* () {
   // Write the updated notebook to a new file.
   yield* fs.writeFileString(
     "./report.py",
-    yield* mo.encode({
-      ...notebook,
-      cells: updatedCells,
-    }),
+    yield* mo.encode({ ...notebook, cells: cellsForReport }),
   );
 });
 
@@ -81,21 +78,26 @@ await Effect.runPromise(
 
 ### Browser
 
+Share one worker across calls to `decodeNotebook` with a `ManagedRuntime`.
+
 ```ts
 import { BrowserWorker } from "@effect/platform-browser";
 import * as MarimoTools from "@marimo-team/tools";
-import { Effect } from "effect";
+import { Layer, ManagedRuntime } from "effect";
 
-const source = "import marimo\napp = marimo.App()\n";
-const program = MarimoTools.Service.use((mo) => mo.decode(source));
-
-const notebook = await Effect.runPromise(
-  program.pipe(
-    Effect.provide(MarimoTools.layerWorker),
-    Effect.provide(BrowserWorker.layerPlatform),
-  ),
+const runtime = ManagedRuntime.make(
+  MarimoTools.layerWorker.pipe(Layer.provide(BrowserWorker.layerPlatform)),
 );
+
+function decodeNotebook(source: string): Promise<MarimoTools.Notebook> {
+  const program = MarimoTools.Service.use((mo) => mo.decode(source));
+  return runtime.runPromise(program);
+}
+
+const notebook = await decodeNotebook("import marimo\napp = marimo.App()\n");
 ```
+
+Call `await runtime.dispose()` when the app shuts down.
 
 ## Development
 
