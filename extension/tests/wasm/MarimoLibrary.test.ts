@@ -188,8 +188,8 @@ EffectTest.make(NodeFileSystem.layer).live(
     }).pipe(Effect.provide(library(dir)));
 
     Vitest.assert.instanceOf(error, RpcClientError.RpcClientError);
-    Vitest.expect(String(error.reason.cause)).toContain(
-      "Cannot find module '../bundled/wasm/pyodide.js'",
+    Vitest.expect(String(error.reason.cause)).toMatch(
+      /Cannot find module .*pyodide\.mjs/,
     );
   }),
 );

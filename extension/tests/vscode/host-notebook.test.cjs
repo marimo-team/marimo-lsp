@@ -432,7 +432,7 @@ def _(bump):
       .contexts()
       .flatMap((context) => context.pages())) {
       page.on("pageerror", (error) => {
-        if (error.stack?.includes("/renderer.mjs")) {
+        if (error.stack?.includes("/renderer/index.js")) {
           rendererErrors.push(error.message);
         }
       });
@@ -440,7 +440,7 @@ def _(bump):
       page.on("console", (message) => {
         if (
           message.type() === "error" &&
-          message.location().url.includes("/renderer.mjs")
+          message.location().url.includes("/renderer/index.js")
         ) {
           rendererErrors.push(message.text());
         }
