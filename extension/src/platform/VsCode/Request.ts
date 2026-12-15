@@ -1,5 +1,5 @@
 /**
- * Runs cancellable VS Code requests in the provider’s scope.
+ * Runs VS Code callbacks in the scope of their registration.
  * @module
  */
 import { Effect, FiberSet } from "effect";
@@ -14,15 +14,28 @@ class CancellationError extends Error implements vscode.CancellationError {
   }
 }
 
-/**
- * Creates a runner for VS Code callbacks that return a promise.
- *
- * VS Code can cancel an individual request through its token. Closing the
- * scope interrupts every pending request started by this runner.
- */
-export const makeRunner = Effect.gen(function* () {
-  const runPromise = yield* FiberSet.makeRuntimePromise();
+/** Interrupts pending callbacks on disposal and reports cancellation to VS Code. */
+export const makeScopedRunner = Effect.fnUntraced(function* <R = never>() {
+  const runPromise = yield* FiberSet.makeRuntimePromise<R>();
   const scopeSignal = yield* Effect.abortSignal;
+
+  return async function run<A, E>(
+    effect: Effect.Effect<A, E, R>,
+    signal?: AbortSignal,
+  ) {
+    try {
+      return await runPromise(effect, { signal });
+    } catch (error) {
+      // VS Code logs other rejections as failures.
+      if (signal?.aborted || scopeSignal.aborted) throw new CancellationError();
+      throw error;
+    }
+  };
+});
+
+/** Also stops individual requests when VS Code cancels their token. */
+export const makeRunner = Effect.gen(function* () {
+  const run = yield* makeScopedRunner();
 
   return async function runRequest<A>(
     token: vscode.CancellationToken,
@@ -36,15 +49,7 @@ export const makeRunner = Effect.gen(function* () {
     const listener = token.onCancellationRequested(() => controller.abort());
 
     try {
-      return await runPromise(Effect.suspend(request), {
-        signal: controller.signal,
-      });
-    } catch (error) {
-      // VS Code logs other rejections as provider failures.
-      if (controller.signal.aborted || scopeSignal.aborted) {
-        throw new CancellationError();
-      }
-      throw error;
+      return await run(Effect.suspend(request), controller.signal);
     } finally {
       listener.dispose();
     }

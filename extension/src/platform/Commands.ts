@@ -13,6 +13,7 @@ import {
   type VscodeCommandArgs,
   type VscodeCommandResult,
 } from "../commands.ts";
+import * as Request from "./VsCode/Request.ts";
 import * as Scoped from "./VsCode/Scoped.ts";
 import * as Window from "./Window.ts";
 
@@ -99,7 +100,7 @@ export const layer = Layer.effect(
       invoke: (args: ReadonlyArray<unknown>) => Effect.Effect<A, E, R>,
     ) {
       return Effect.gen(function* () {
-        const runPromise = Effect.runPromiseWith(yield* Effect.context<R>());
+        const runPromise = yield* Request.makeScopedRunner<R>();
         const callback = (...args: unknown[]) =>
           invoke(args).pipe(
             Effect.tap(() =>
