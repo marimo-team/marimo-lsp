@@ -1,4 +1,4 @@
-import { Buffer } from "node:buffer";
+import * as NodeBuffer from "node:buffer";
 
 import { expect, it } from "@effect/vitest";
 import { Effect, Stream } from "effect";
@@ -15,7 +15,7 @@ it.effect(
       first.subarray(0, 5),
       first.subarray(5, splitOffset),
       first.subarray(splitOffset, splitOffset + 1),
-      Buffer.concat([first.subarray(splitOffset + 1), second]),
+      NodeBuffer.Buffer.concat([first.subarray(splitOffset + 1), second]),
     ).pipe(Framing.decode, Stream.runCollect);
     expect(messages).toEqual([
       { jsonrpc: "2.0", id: 1, result: "🐍" },
@@ -28,9 +28,9 @@ it.effect(
   "delivers a valid reply before rejecting a malformed reply in the same read",
   Effect.fn(function* () {
     const replies: Framing.IncomingMessage[] = [];
-    const bytes = Buffer.concat([
+    const bytes = NodeBuffer.Buffer.concat([
       Framing.encodeSync({ id: 1, result: null }),
-      Buffer.from("Content-Length: 1\r\n\r\n{"),
+      NodeBuffer.Buffer.from("Content-Length: 1\r\n\r\n{"),
     ]);
     yield* Stream.make(bytes).pipe(
       Framing.decode,

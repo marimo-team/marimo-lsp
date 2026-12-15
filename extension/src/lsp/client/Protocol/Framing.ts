@@ -2,7 +2,7 @@
  * Reads and writes JSON-RPC messages using LSP Content-Length headers.
  * @module
  */
-import { Buffer } from "node:buffer";
+import * as NodeBuffer from "node:buffer";
 
 import { Data, Effect, Schema, Stream } from "effect";
 
@@ -58,8 +58,8 @@ type OutgoingMessage =
  */
 export function encodeSync(message: OutgoingMessage) {
   const json = JSON.stringify({ jsonrpc: "2.0", ...message });
-  return Buffer.from(
-    `Content-Length: ${Buffer.byteLength(json)}\r\n\r\n${json}`,
+  return NodeBuffer.Buffer.from(
+    `Content-Length: ${NodeBuffer.Buffer.byteLength(json)}\r\n\r\n${json}`,
   );
 }
 
@@ -81,7 +81,7 @@ const splitFrames = Stream.mapAccum(
     pending.parts.push(bytes);
     pending.remaining -= bytes.length;
     if (pending.remaining > 0) return [pending, messages] as const;
-    let buffer = Buffer.concat(pending.parts);
+    let buffer = NodeBuffer.Buffer.concat(pending.parts);
     pending.parts.length = 0;
     pending.remaining = 0;
     while (buffer.length > 0) {
