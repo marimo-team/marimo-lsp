@@ -50,25 +50,37 @@ await Effect.runPromise(
 
 The Rust core runs as WebAssembly, with TypeScript bindings over Effect RPC.
 
-`MarimoTools.layer` runs on the calling thread. To run in a dedicated worker,
-provide the platform layer to `MarimoTools.layerWorker`.
+`MarimoTools.layer` runs on the calling thread. `MarimoTools.layerWorker`
+runs the same operations in a dedicated worker.
 
-**Node.js**
+### Node.js
+
+Keep `program` as written above and replace the `Effect.runPromise` call.
 
 ```ts
 import { NodeWorker } from "@effect/platform-node";
 import { Layer } from "effect";
 
-Layer.provide(MarimoTools.layerWorker, NodeWorker.layerPlatform);
+const workerLayer = Layer.provide(MarimoTools.layerWorker, NodeWorker.layerPlatform);
+
+await Effect.runPromise(
+  program.pipe(Effect.scoped, Effect.provide([NodeFileSystem.layer, workerLayer])),
+);
 ```
 
-**Browser**
+### Browser
 
 ```ts
 import { BrowserWorker } from "@effect/platform-browser";
-import { Layer } from "effect";
+import * as MarimoTools from "@marimo-team/tools";
+import { Effect, Layer } from "effect";
 
-Layer.provide(MarimoTools.layerWorker, BrowserWorker.layerPlatform);
+const workerLayer = Layer.provide(MarimoTools.layerWorker, BrowserWorker.layerPlatform);
+
+const source = "import marimo\napp = marimo.App()\n";
+const program = MarimoTools.Service.use((mo) => mo.decode(source));
+
+const notebook = await Effect.runPromise(program.pipe(Effect.provide(workerLayer)));
 ```
 
 ## Development
