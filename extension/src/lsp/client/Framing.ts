@@ -7,17 +7,18 @@ import { Buffer } from "node:buffer";
 import { Effect, Schema, Stream } from "effect";
 
 const Id = Schema.Union([Schema.String, Schema.Number]);
+const ResponseError = Schema.Struct({
+  code: Schema.Number,
+  message: Schema.String,
+  data: Schema.optionalKey(Schema.Unknown),
+});
+export type ResponseError = typeof ResponseError.Type;
+
 const Response = Schema.Struct({
   jsonrpc: Schema.Literal("2.0"),
   id: Schema.NullOr(Id),
   result: Schema.optionalKey(Schema.Unknown),
-  error: Schema.optionalKey(
-    Schema.Struct({
-      code: Schema.Number,
-      message: Schema.String,
-      data: Schema.optionalKey(Schema.Unknown),
-    }),
-  ),
+  error: Schema.optionalKey(ResponseError),
 });
 export type Response = typeof Response.Type;
 
