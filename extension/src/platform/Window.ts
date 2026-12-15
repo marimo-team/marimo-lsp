@@ -1,10 +1,33 @@
-import { Context, Effect, Layer, Option, Scope, Stream } from "effect";
+import { Context, Effect, Exit, Layer, Option, Scope, Stream } from "effect";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
 import * as Scoped from "./VsCode/Scoped.ts";
 
+type Status = { readonly text: string; readonly tooltip: string };
+
 export interface Interface {
+  /** Emits the current notebook editor on subscription and whenever it changes. */
+  readonly activeNotebookEditorChanges: Stream.Stream<
+    vscode.NotebookEditor | undefined
+  >;
+  /** Returns a scoped status updater that hides the item when passed undefined. */
+  readonly createStatusBarItem: (options: {
+    readonly id: string;
+    readonly name: string;
+    readonly command: string;
+  }) => Effect.Effect<
+    (status: Status | undefined) => Effect.Effect<void>,
+    never,
+    Scope.Scope
+  >;
+  readonly showQuickPick: <T extends vscode.QuickPickItem>(
+    items: readonly T[],
+    options: vscode.QuickPickOptions & { canPickMany?: false },
+  ) => Effect.Effect<Option.Option<T>>;
+  readonly showInputBox: (
+    options: vscode.InputBoxOptions,
+  ) => Effect.Effect<Option.Option<string>>;
   readonly showSaveDialog: (
     options?: vscode.SaveDialogOptions,
   ) => Effect.Effect<Option.Option<vscode.Uri>>;
@@ -46,6 +69,21 @@ export interface Interface {
 export class Service extends Context.Service<Service, Interface>()(
   "@marimo/Window",
 ) {}
+
+/** Dismisses an interrupted prompt while treating user dismissal as an empty result. */
+function prompt<A>(
+  show: (token: vscode.CancellationToken) => PromiseLike<A | undefined>,
+) {
+  return Effect.acquireUseRelease(
+    Effect.sync(() => new vscode.CancellationTokenSource()),
+    (source) => Effect.promise(() => show(source.token)),
+    (source, exit) =>
+      Effect.sync(() => {
+        if (Exit.hasInterrupts(exit)) source.cancel();
+        source.dispose();
+      }),
+  ).pipe(Effect.map(Option.fromNullishOr));
+}
 
 export const layer = Layer.effect(
   Service,
@@ -149,6 +187,31 @@ export const layer = Layer.effect(
     );
 
     return Service.of({
+      activeNotebookEditorChanges: Stream.unwrap(
+        Scoped.subscribeEvent(
+          api.onDidChangeActiveNotebookEditor,
+          () => api.activeNotebookEditor,
+        ),
+      ),
+      createStatusBarItem: ({ id, name, command }) =>
+        Effect.gen(function* () {
+          const item = yield* Scoped.acquireDisposable(() =>
+            api.createStatusBarItem(id, vscode.StatusBarAlignment.Right),
+          );
+          item.name = name;
+          item.command = command;
+          return (status: Status | undefined) =>
+            Effect.sync(() => {
+              if (!status) return item.hide();
+              item.text = status.text;
+              item.tooltip = status.tooltip;
+              item.show();
+            });
+        }),
+      showQuickPick: (items, options) =>
+        prompt((token) => api.showQuickPick(items, options, token)),
+      showInputBox: (options) =>
+        prompt((token) => api.showInputBox(options, token)),
       showSaveDialog,
       showInformationMessage,
       showWarningMessage,

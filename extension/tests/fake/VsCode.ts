@@ -257,6 +257,13 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       ),
     // namespaces
     window: {
+      activeNotebookEditorChanges: SubscriptionRef.changes(notebooks).pipe(
+        Stream.map((state) => Option.getOrUndefined(state.active)),
+        Stream.changesWith((a, b) => a === b),
+      ),
+      createStatusBarItem: () => Effect.succeed(() => Effect.void),
+      showQuickPick: () => Effect.succeed(Option.none()),
+      showInputBox: () => Effect.succeed(Option.none()),
       showSaveDialog() {
         return Effect.succeed(Option.none());
       },
