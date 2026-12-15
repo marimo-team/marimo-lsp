@@ -1,6 +1,8 @@
+import { NodeServices } from "@effect/platform-node";
 import * as Vitest from "@effect/vitest";
 import * as MarimoTools from "@marimo-team/tools";
 import { Effect, Layer } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as Serializer from "../../../src/binding/notebook/Serializer.ts";
 import { NOTEBOOK_TYPE } from "../../../src/constants.ts";
@@ -12,7 +14,44 @@ const it = EffectTest.make(
   Serializer.layer.pipe(
     Layer.provide(MarimoTools.layer),
     Layer.provideMerge(VsCodeTest.layer),
+    Layer.provideMerge(NodeServices.layer),
   ),
+);
+
+const token = {
+  isCancellationRequested: false,
+  onCancellationRequested: () => ({ dispose() {} }),
+};
+
+it.live(
+  "matches marimo's saved source for fixtures and tutorials",
+  Effect.fn(function* () {
+    const code = yield* VsCodeTest.Service;
+    const [{ serializer }] = yield* code.serializers;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const output = yield* spawner.string(
+      ChildProcess.make(
+        "uv",
+        ["run", "--frozen", "python", "-m", "tests.notebook_sessions"],
+        { cwd: "..", stderr: "inherit" },
+      ),
+    );
+    const sessions: Record<string, { source: string; saved: string }> =
+      JSON.parse(output);
+    yield* Effect.forEach(Object.entries(sessions), ([name, session]) =>
+      Effect.promise(async () => {
+        const data = await serializer.deserializeNotebook(
+          new TextEncoder().encode(session.source),
+          token,
+        );
+        const saved = await serializer.serializeNotebook(data, token);
+        Vitest.expect(new TextDecoder().decode(saved), name).toBe(
+          session.saved,
+        );
+      }),
+    );
+  }),
+  { timeout: 30_000 },
 );
 
 it.live(
@@ -25,10 +64,6 @@ it.live(
     const source =
       "import marimo\napp = marimo.App()\n\nwith app.setup(hide_code=True):\n    x = 1\n\n@app.cell\ndef setup(x):\n    x\n";
     const bytes = new TextEncoder().encode(source);
-    const token = {
-      isCancellationRequested: false,
-      onCancellationRequested: () => ({ dispose() {} }),
-    };
     yield* Effect.promise(async () => {
       const first = await serializer.deserializeNotebook(bytes, token);
       const second = await serializer.deserializeNotebook(bytes, token);
@@ -80,10 +115,7 @@ it.live(
       ]),
     ];
     const saved = yield* Effect.promise(async () => {
-      const result = await registered.serializer.serializeNotebook(data, {
-        isCancellationRequested: false,
-        onCancellationRequested: () => ({ dispose() {} }),
-      });
+      const result = await registered.serializer.serializeNotebook(data, token);
       return new TextDecoder().decode(result);
     });
     Vitest.expect(saved).toContain("def _():\n    x = 1");

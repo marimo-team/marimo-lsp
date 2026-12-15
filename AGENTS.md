@@ -4,7 +4,8 @@
 
 This repository contains:
 
-- Python under `src/marimo_lsp/` for the extension.
+- Notebook analysis and serialization under `packages/@marimo-team-tools/`.
+- The Python kernel host under `extension/resources/host/`.
 - A TypeScript VS Code extension under `extension/`.
 
 Start architectural investigation from the current entry points:

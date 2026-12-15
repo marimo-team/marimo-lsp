@@ -2,9 +2,7 @@
 /**
  * Run Turbo with hashes for build inputs that live outside extension/.
  *
- * extension/ is the pnpm/Turbo root, while the Python package and the linked
- * repository-owned marimo checkout are outside it. Turbo cannot glob
- * outside its root, so pass deterministic digests as task env inputs.
+ * Turbo cannot glob the linked marimo checkout or notebook tools outside its root.
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -79,41 +77,22 @@ const tasks = process.argv.slice(2);
 if (tasks.length === 0) {
   throw new Error("Pass at least one Turbo task to run");
 }
-const wasmRequested = tasks.includes("build:wasm:bundle");
-const extensionRequested = tasks.includes("build:extension");
-const rendererRequested = tasks.includes("build:renderer");
-const frontendRequested = tasks.some((task) =>
-  ["build:extension", "build:renderer"].includes(task),
-);
-if (frontendRequested) {
-  NodeChildProcess.execFileSync("pnpm", ["run", "check:marimo-source"], {
-    cwd: extensionDir,
-    shell: process.platform === "win32",
-    stdio: "inherit",
-  });
-}
-const [frontendSourceHash, wasmSourceHash] = await Promise.all([
-  frontendRequested
-    ? gitSourceHash(marimoDir, [
-        "frontend",
-        "package.json",
-        "packages",
-        "patches",
-        "pnpm-lock.yaml",
-        "pnpm-workspace.yaml",
-      ])
-    : undefined,
-  wasmRequested
-    ? gitSourceHash(repositoryDir, [
-        "pyproject.toml",
-        "README.md",
-        "src/marimo_lsp",
-      ])
-    : undefined,
+NodeChildProcess.execFileSync("pnpm", ["run", "check:marimo-source"], {
+  cwd: extensionDir,
+  shell: process.platform === "win32",
+  stdio: "inherit",
+});
+const frontendSourceHash = await gitSourceHash(marimoDir, [
+  "frontend",
+  "package.json",
+  "packages",
+  "patches",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
 ]);
 
 const toolsHash = NodeCrypto.createHash("sha256");
-if (extensionRequested) {
+if (tasks.includes("build:extension")) {
   const dist = NodePath.dirname(
     NodeUrl.fileURLToPath(import.meta.resolve("@marimo-team/tools")),
   );
@@ -121,14 +100,8 @@ if (extensionRequested) {
     hashFile(toolsHash, dist, NodePath.join(dist, name));
   }
 }
-if (rendererRequested) {
+if (tasks.includes("build:renderer")) {
   NodeFs.rmSync(NodePath.join(extensionDir, "dist", "renderer"), {
-    recursive: true,
-    force: true,
-  });
-}
-if (wasmRequested) {
-  NodeFs.rmSync(NodePath.join(extensionDir, "bundled", "wasm"), {
     recursive: true,
     force: true,
   });
@@ -140,23 +113,7 @@ NodeChildProcess.execFileSync("pnpm", ["exec", "turbo", "run", ...tasks], {
     ...process.env,
     BUILD_NODE_VERSION: process.version,
     MARIMO_TOOLS_HASH: toolsHash.digest("hex"),
-    // Build on each OS so CI exercises Windows paths even when another
-    // platform has already cached the bundle.
-    MARIMO_LSP_BUILD_PLATFORM: process.platform,
-    ...(frontendSourceHash === undefined
-      ? {}
-      : { MARIMO_FRONTEND_SOURCE_HASH: frontendSourceHash }),
-    MARIMO_LSP_UV_VERSION: wasmRequested
-      ? NodeChildProcess.execFileSync("uv", ["--version"], {
-          encoding: "utf8",
-        })
-          .trim()
-          .split(" ", 2)
-          .join(" ")
-      : "",
-    ...(wasmSourceHash === undefined
-      ? {}
-      : { MARIMO_LSP_WASM_SOURCE_HASH: wasmSourceHash }),
+    MARIMO_FRONTEND_SOURCE_HASH: frontendSourceHash,
   },
   // Windows cannot execute .cmd shims directly. Resolve pnpm through cmd.exe.
   shell: process.platform === "win32",

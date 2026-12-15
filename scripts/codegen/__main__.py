@@ -16,8 +16,8 @@ from scripts.codegen.output import EXTENSION, ROOT, write_text, write_typescript
 Generator = tuple[str, pathlib.Path, Callable[[], str]]
 
 
-def run_extension_script(script: str) -> str:
-    return subprocess.check_output(  # noqa: S603
+def extension_manifest() -> str:
+    output = subprocess.check_output(
         [  # noqa: S607
             "pnpm",
             "-C",
@@ -25,32 +25,19 @@ def run_extension_script(script: str) -> str:
             "--silent",
             "exec",
             "node",
-            f"scripts/{script}",
+            "scripts/generate-command-contributions.mts",
         ],
         cwd=ROOT,
         encoding="utf-8",
     )
-
-
-def extension_manifest() -> str:
     source = (EXTENSION / "package.json").read_text(encoding="utf-8")
     manifest = json.loads(source)
-    entries = json.loads(run_extension_script("generate-command-contributions.mts"))
+    entries = json.loads(output)
     contributes = manifest["contributes"]
     if all(contributes.get(key) == value for key, value in entries.items()):
         return source
     contributes.update(entries)
     return json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
-
-
-def library_rpcs() -> str:
-    source = run_extension_script("generate-bundled-rpcs.mts")
-    return subprocess.check_output(
-        ["uv", "run", "ruff", "format", "-"],  # noqa: S607
-        cwd=ROOT,
-        input=source,
-        encoding="utf-8",
-    )
 
 
 GENERATORS: tuple[Generator, ...] = (
@@ -64,7 +51,6 @@ GENERATORS: tuple[Generator, ...] = (
         EXTENSION / "package.json",
         extension_manifest,
     ),
-    ("marimo library RPCs", ROOT / "src/marimo_lsp/_generated.py", library_rpcs),
 )
 
 

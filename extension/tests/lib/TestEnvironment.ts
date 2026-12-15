@@ -70,7 +70,7 @@ export const dependencies = Layer.mergeAll(
   ),
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
-/** Extends {@link dependencies} with the kernel and marimo library for notebook tests. */
+/** Extends {@link dependencies} with the kernel and notebook tools for tests. */
 export const layer = Layer.merge(Kernel.layer, MarimoTools.layer).pipe(
   Layer.provideMerge(dependencies),
 );

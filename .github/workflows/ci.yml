@@ -120,13 +120,10 @@ jobs:
         include:
           - os: ubuntu-latest
             suite: vitest
-            build: build:wasm
           - os: windows-latest
             suite: vitest
-            build: build
           - os: ubuntu-latest
             suite: vscode
-            build: build
     runs-on: "${{ matrix.os == 'ubuntu-latest' && (vars.CI_RUNNER_SMALL || 'ubuntu-latest') || matrix.os == 'windows-latest' && (vars.CI_RUNNER_WINDOWS || 'windows-latest') || matrix.os }}"
     steps:
       - *checkout-lsp
@@ -154,20 +151,22 @@ jobs:
       - *download-tools
       - *install-tools
 
-      - name: Install and build the extension
+      - run: pnpm install --frozen-lockfile
+        working-directory: marimo-lsp/extension
+
+      - name: Build the extension
+        if: matrix.os == 'windows-latest' || matrix.suite == 'vscode'
         working-directory: marimo-lsp/extension
         env:
           TURBO_TOKEN: ${{ steps.secrets.outputs.TURBO_TOKEN }}
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm ${{ matrix.build }}
+        run: pnpm build
 
       # The host disables bytecode writes. Compile once for all the test kernels.
       - name: Sync the marimo-lsp environment
         run: uv sync --frozen --compile-bytecode
         working-directory: marimo-lsp
 
-      # Run the binaries directly so the pretest hooks don't rebuild the bundles.
+      # Run the binaries directly so the pretest hooks don't rebuild the extension.
       - name: vitest
         if: matrix.suite == 'vitest'
         run: pnpm exec vp test ${{ matrix.os == 'ubuntu-latest' && '--coverage --maxWorkers=2' || '' }}
