@@ -146,7 +146,7 @@
       {
         "id": "marimo-renderer",
         "displayName": "Marimo Output Renderer",
-        "entrypoint": "./dist/renderer.mjs",
+        "entrypoint": "./dist/renderer/index.js",
         "mimeTypes": [
           "application/vnd.marimo.ui+json"
         ],

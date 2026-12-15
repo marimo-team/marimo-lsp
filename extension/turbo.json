@@ -2,7 +2,7 @@
   "$schema": "https://turbo.build/schema.json",
   "tasks": {
     "build:renderer": {
-      "outputs": ["dist/**/*.mjs", "dist/**/*.mjs.map"],
+      "outputs": ["dist/renderer/**"],
       "inputs": [
         "src/renderer/**",
         "src/widgets/Messages.ts",

@@ -75,19 +75,6 @@ async function gitSourceHash(repository, paths) {
   return hash.digest("hex");
 }
 
-/** @param {string} directory @param {(path: string) => boolean} matches */
-function removeFiles(directory, matches) {
-  if (!NodeFs.existsSync(directory)) return;
-  for (const entry of NodeFs.readdirSync(directory, { withFileTypes: true })) {
-    const path = NodePath.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      removeFiles(path, matches);
-    } else if (matches(path)) {
-      NodeFs.rmSync(path);
-    }
-  }
-}
-
 const tasks = process.argv.slice(2);
 if (tasks.length === 0) {
   throw new Error("Pass at least one Turbo task to run");
@@ -125,9 +112,10 @@ const [frontendSourceHash, wasmSourceHash] = await Promise.all([
 ]);
 
 if (rendererRequested) {
-  removeFiles(NodePath.join(extensionDir, "dist"), (path) =>
-    /\.mjs(?:\.map)?$/.test(path),
-  );
+  NodeFs.rmSync(NodePath.join(extensionDir, "dist", "renderer"), {
+    recursive: true,
+    force: true,
+  });
 }
 if (wasmRequested) {
   NodeFs.rmSync(NodePath.join(extensionDir, "bundled", "wasm"), {
