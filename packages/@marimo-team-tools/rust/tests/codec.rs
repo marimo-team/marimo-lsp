@@ -11,6 +11,15 @@ fn call(tag: &str, payload: Value) -> Value {
     response["value"].clone()
 }
 
+fn encode_cells(code: &[&str]) -> String {
+    let cells: Vec<_> = code.iter().map(|body| json!({ "code": body })).collect();
+    let source = call(
+        "Encode",
+        json!({ "cells": cells, "app_config": {}, "header": null }),
+    );
+    source.as_str().unwrap().to_owned()
+}
+
 #[test]
 fn preserves_header_setup_and_cell_options() {
     let source = r#"# /// script
@@ -48,14 +57,7 @@ def area():
 
 #[test]
 fn rebuilds_cell_arguments_and_returns_from_source() {
-    let source = call(
-        "Encode",
-        json!({
-            "cells": [{"code":"x = 1"}, {"code":"y = x + 1"}],
-            "app_config": {}, "header": null
-        }),
-    );
-    let source = source.as_str().unwrap();
+    let source = encode_cells(&["x = 1", "y = x + 1"]);
     assert!(source.contains("return (x,)"));
     assert!(source.contains("def _(x):"));
 }
@@ -82,14 +84,47 @@ fn preserves_incomplete_edits_and_cell_names() {
 
 #[test]
 fn preserves_plain_scripts_as_the_header() {
-    let script = "print('keep this')";
+    let script = "from __future__ import annotations\n\nprint('keep this')";
     let notebook = call("Decode", json!(script));
     assert_eq!(notebook["header"], script);
     assert_eq!(notebook["cells"][0]["code"], "");
-    assert!(
-        call("Encode", notebook)
-            .as_str()
-            .unwrap()
-            .starts_with(script)
-    );
+    let saved = call("Encode", notebook);
+    assert!(saved.as_str().unwrap().starts_with(script));
+    let reopened = call("Decode", saved.clone());
+    assert_eq!(call("Encode", reopened), saved);
+}
+
+#[test]
+fn respects_evaluation_order_in_default_arguments() {
+    for (default, reusable) in [
+        ("[later() for i in range(1)]", false),
+        ("{i for i in range(1) if later()}", false),
+        ("{later(): i for i in range(1)}", false),
+        ("(i for i in later())", false),
+        ("(later() for i in range(1))", true),
+    ] {
+        let source = encode_cells(&[
+            &format!("def first(value={default}): return value"),
+            "def later(): return [1]",
+        ]);
+        assert_eq!(
+            source.contains("@app.function\ndef first"),
+            reusable,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn only_eager_async_comprehensions_need_an_async_cell() {
+    for (expr, is_async) in [
+        ("[x async for x in stream]", true),
+        ("{x for s in streams async for x in s}", true),
+        ("{x: x async for x in stream}", true),
+        ("(x async for x in stream)", false),
+        ("(await f(x) for x in stream)", false),
+    ] {
+        let source = encode_cells(&[&format!("values = {expr}")]);
+        assert_eq!(source.contains("async def _"), is_async, "{source}");
+    }
 }

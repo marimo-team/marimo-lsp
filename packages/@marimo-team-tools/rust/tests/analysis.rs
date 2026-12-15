@@ -60,3 +60,19 @@ fn reports_cell_local_names_in_utf16_offsets() {
     assert_eq!(ranges[1]["end"], json!({"line":1, "character":17}));
     assert_eq!(result["a"]["diagnostics"], json!([]));
 }
+
+#[test]
+fn only_the_first_iterable_can_see_class_attributes() {
+    let code = "class C:
+    n = 3
+    scale = 4
+    values = [i * scale for i in range(n)]";
+    let result = analyze(
+        &mut Library::new(),
+        json!([
+            {"id": "outer", "code": "n = 10\nscale = 2"},
+            {"id": "class", "code": code},
+        ]),
+    );
+    assert_eq!(result["class"]["refs"], json!(["scale"]));
+}

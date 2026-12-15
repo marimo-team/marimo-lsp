@@ -245,9 +245,9 @@ fn app_decorator(list: &[Decorator]) -> Result<&Decorator, CodecError> {
 
 /// Reads a Python notebook without importing marimo or executing any cell.
 ///
-/// The header holds leading comments and module docstrings before the
-/// marimo import. Without that import, the whole script becomes the
-/// header. A notebook with no cells opens with one empty cell.
+/// The header holds everything before the marimo import. Without that
+/// import, the whole script becomes the header. A notebook with no cells
+/// opens with one empty cell.
 ///
 /// # Errors
 ///
@@ -271,17 +271,10 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, CodecError> {
         }
     });
     let (import_index, marimo_name) = import.unwrap_or((statements.len(), "marimo"));
-    let preamble = if import.is_none() {
-        source.trim_end()
-    } else {
-        let stop = statements[..import_index]
-            .iter()
-            .take_while(|stmt| {
-                matches!(stmt, Stmt::Expr(expr) if matches!(&*expr.value, Expr::StringLiteral(_)))
-            })
-            .count();
-        &source[..statements[stop].start().to_usize()]
-    };
+    let preamble = statements.get(import_index).map_or_else(
+        || source.trim_end(),
+        |stmt| &source[..stmt.start().to_usize()],
+    );
     let header = (!preamble.trim().is_empty()).then(|| preamble.to_owned());
     let mut app = None;
     for (i, stmt) in statements.iter().enumerate().skip(import_index + 1) {

@@ -42,6 +42,7 @@ enum ScopeKind {
     Function,
     Class,
     Comprehension,
+    Generator,
     TypeParams,
 }
 
@@ -100,18 +101,58 @@ impl ScopeVisitor {
             ..Default::default()
         });
         visit(self);
-        let scope = self.scopes.pop().unwrap();
-        // Class bodies, including method signatures, run at definition time.
-        // Reads in method bodies are deferred until the method is called.
-        if scope.kind == ScopeKind::Class {
-            for (name, span) in scope.reads {
-                self.read(&name, span);
+        let mut scope = self.scopes.pop().unwrap();
+        // A class body and a list, set or dict comprehension run immediately.
+        // Only their nested functions and generators defer reads.
+        if matches!(scope.kind, ScopeKind::Class | ScopeKind::Comprehension) {
+            for (name, span) in scope.reads.drain(..) {
+                if self.current().kind == ScopeKind::Class {
+                    // An inner scope cannot capture the class namespace.
+                    self.current().reads.push((name, span));
+                } else {
+                    self.read(&name, span);
+                }
             }
-            // Methods cannot capture names from the class namespace.
+        }
+        if scope.kind == ScopeKind::Class {
             self.current().nested_reads.extend(scope.nested_reads);
         } else {
             self.current().nested_reads.extend(scope.into_free_reads());
         }
+    }
+
+    fn require_async(&mut self) {
+        self.cell.is_async |= self
+            .scopes
+            .iter()
+            .all(|scope| matches!(scope.kind, ScopeKind::Cell | ScopeKind::Comprehension));
+    }
+
+    fn with_comprehension(
+        &mut self,
+        kind: ScopeKind,
+        generators: &[ast::Comprehension],
+        body: impl FnOnce(&mut Self),
+    ) {
+        // Even a generator expression evaluates its first iterable right
+        // away, in the enclosing scope. Each later clause sees prior targets.
+        let Some((first, rest)) = generators.split_first() else {
+            return;
+        };
+        self.visit_expr(&first.iter);
+        self.with_scope(kind, |visitor| {
+            if generators.iter().any(|clause| clause.is_async) {
+                visitor.require_async();
+            }
+            visitor.visit_expr(&first.target);
+            for condition in &first.ifs {
+                visitor.visit_expr(condition);
+            }
+            for clause in rest {
+                visitor.visit_comprehension(clause);
+            }
+            body(visitor);
+        });
     }
 
     fn with_type_params(
@@ -158,7 +199,12 @@ impl ScopeVisitor {
         }
         let mut index = self.scopes.len() - 1;
         // PEP 572 binds a named expression outside all enclosing comprehensions.
-        while is_named_expr && self.scopes[index].kind == ScopeKind::Comprehension {
+        while is_named_expr
+            && matches!(
+                self.scopes[index].kind,
+                ScopeKind::Comprehension | ScopeKind::Generator
+            )
+        {
             if self.scopes[index].bound.contains(name) {
                 self.report_error(
                     format!("assignment expression cannot rebind comprehension iteration variable '{name}'"),
@@ -315,14 +361,33 @@ impl<'a> Visitor<'a> for ScopeVisitor {
                 .with_function_scope(lambda.parameters.as_deref(), |visitor| {
                     visitor.visit_expr(&lambda.body)
                 }),
-            Expr::ListComp(_) | Expr::SetComp(_) | Expr::DictComp(_) | Expr::Generator(_) => {
-                self.with_scope(ScopeKind::Comprehension, |v| visitor::walk_expr(v, expr));
+            Expr::ListComp(ast::ExprListComp {
+                generators, elt, ..
+            })
+            | Expr::SetComp(ast::ExprSetComp {
+                generators, elt, ..
+            }) => {
+                self.with_comprehension(ScopeKind::Comprehension, generators, |v| {
+                    v.visit_expr(elt)
+                });
+            }
+            Expr::DictComp(dict) => {
+                self.with_comprehension(ScopeKind::Comprehension, &dict.generators, |v| {
+                    if let Some(key) = &dict.key {
+                        v.visit_expr(key);
+                    }
+                    v.visit_expr(&dict.value);
+                });
+            }
+            Expr::Generator(expr) => {
+                self.with_comprehension(ScopeKind::Generator, &expr.generators, |v| {
+                    v.visit_expr(&expr.elt)
+                });
             }
             _ => {
-                self.cell.is_async |= matches!(expr, Expr::Await(_))
-                    && self.scopes.iter().all(|scope| {
-                        matches!(scope.kind, ScopeKind::Cell | ScopeKind::Comprehension)
-                    });
+                if matches!(expr, Expr::Await(_)) {
+                    self.require_async();
+                }
                 visitor::walk_expr(self, expr);
             }
         }
