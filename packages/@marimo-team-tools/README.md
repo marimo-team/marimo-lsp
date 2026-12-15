@@ -45,7 +45,7 @@ await Effect.runPromise(
 
 ## Workers
 
-The Rust core runs as WebAssembly. The TypeScript bindings use Effect RPC.
+The Rust core runs as WebAssembly, with TypeScript bindings over Effect RPC.
 
 `MarimoTools.layer` runs on the calling thread. To run in a dedicated worker,
 provide the platform layer to `MarimoTools.layerWorker`.
