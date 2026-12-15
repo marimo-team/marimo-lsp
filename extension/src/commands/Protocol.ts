@@ -4,26 +4,15 @@
  *
  * Run `just codegen` to update contributes.commands and contributes.menus.
  */
-import { Context, Schema } from "effect";
-import { Rpc, RpcGroup } from "effect/rpc";
+import { Schema } from "effect";
+import { RpcGroup } from "effect/rpc";
 
 import * as VsCode from "../platform/VsCode/Schema.ts";
-
-export const Contribution = Context.Service<{
-  readonly title: string;
-  readonly icon: string;
-  readonly enablement?: string;
-  readonly menus: ReadonlyArray<{
-    readonly location: "editor/title" | "notebook/cell/execute";
-    readonly when: string;
-    readonly group: string;
-  }>;
-}>("@marimo/CommandContribution");
+import * as Contribution from "./Contribution.ts";
 
 export const Rpcs = RpcGroup.make(
-  Rpc.make("marimo.debugCell", {
-    payload: Schema.UndefinedOr(VsCode.NotebookCell),
-  }).annotate(Contribution, {
+  Contribution.make("marimo.debugCell", {
+    payload: VsCode.NotebookCell,
     title: "Debug cell",
     icon: "$(debug-alt-small)",
     enablement: "notebookType == 'marimo-notebook'",
@@ -36,9 +25,8 @@ export const Rpcs = RpcGroup.make(
     ],
   }),
 
-  Rpc.make("marimo.openAsMarimoNotebook", {
-    payload: Schema.UndefinedOr(Schema.Union([Schema.String, VsCode.Uri])),
-  }).annotate(Contribution, {
+  Contribution.make("marimo.openAsMarimoNotebook", {
+    payload: Schema.Union([Schema.String, VsCode.Uri]),
     title: "Open as marimo notebook",
     icon: "images/small-icon.png",
     menus: [
