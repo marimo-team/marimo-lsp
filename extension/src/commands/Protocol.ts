@@ -8,12 +8,11 @@ import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 
 import * as VsCode from "../platform/VsCode/Schema.ts";
-import * as Contribution from "./Contribution.ts";
+import * as Command from "./Command.ts";
 
 export const Rpcs = RpcGroup.make(
-  Contribution.make(
-    Rpc.make("marimo.debugCell", { payload: VsCode.NotebookCell }),
-    {
+  Rpc.make("marimo.debugCell", { payload: VsCode.NotebookCell }).pipe(
+    Command.contribute({
       title: "Debug cell",
       icon: "$(debug-alt-small)",
       enablement: "notebookType == 'marimo-notebook'",
@@ -24,14 +23,13 @@ export const Rpcs = RpcGroup.make(
           group: "marimoCellExecute@0",
         },
       ],
-    },
+    }),
   ),
 
-  Contribution.make(
-    Rpc.make("marimo.openAsMarimoNotebook", {
-      payload: Schema.Union([Schema.String, VsCode.Uri]),
-    }),
-    {
+  Rpc.make("marimo.openAsMarimoNotebook", {
+    payload: Schema.Union([Schema.String, VsCode.Uri]),
+  }).pipe(
+    Command.contribute({
       title: "Open as marimo notebook",
       icon: "images/small-icon.png",
       menus: [
@@ -41,8 +39,8 @@ export const Rpcs = RpcGroup.make(
           group: "navigation",
         },
       ],
-    },
+    }),
   ),
 );
 
-export type Command = RpcGroup.Rpcs<typeof Rpcs>;
+export type CommandRpc = RpcGroup.Rpcs<typeof Rpcs>;

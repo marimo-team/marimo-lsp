@@ -4,7 +4,7 @@
  */
 import { Context } from "effect";
 
-import * as Contribution from "../src/commands/Contribution.ts";
+import * as Command from "../src/commands/Command.ts";
 import { Rpcs } from "../src/commands/Protocol.ts";
 
 const commands = [];
@@ -18,7 +18,7 @@ for (const [command, rpc] of Rpcs.requests) {
     title,
     menus: locations,
     ...metadata
-  } = Context.getUnsafe(rpc.annotations, Contribution.Annotation);
+  } = Context.getUnsafe(rpc.annotations, Command.Contribution);
   commands.push({ command, title, category: "marimo", ...metadata });
   for (const { location, ...item } of locations) {
     (menus[location] ??= []).push({ command, ...item });

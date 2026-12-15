@@ -33,7 +33,7 @@ This will run linting and formatting checks automatically before each commit.
 Edit [the command RPCs](extension/src/commands/Protocol.ts) to change a command
 or its menus. Use the full VS Code command ID (e.g. `marimo.debugCell`) as
 both the RPC tag and the handler key in `extension/src/binding/Commands.ts`.
-Pass the RPC and its VS Code metadata to `Contribution.make(rpc, metadata)`.
+Attach VS Code metadata with `rpc.pipe(Command.contribute(metadata))`.
 It checks that the payload schema accepts the argument each menu supplies
 and allows `undefined` for the Command Palette.
 

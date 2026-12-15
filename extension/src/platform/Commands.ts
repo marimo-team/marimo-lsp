@@ -28,7 +28,7 @@ export function isExpectedCancellation(cause: Cause.Cause<unknown>): boolean {
 }
 
 type Payloads = {
-  [C in Protocol.Command as C["_tag"]]: Rpc.Payload<C>;
+  [C in Protocol.CommandRpc as C["_tag"]]: Rpc.Payload<C>;
 };
 
 // Infer each handler's dependencies separately. The scoped runner needs their union.

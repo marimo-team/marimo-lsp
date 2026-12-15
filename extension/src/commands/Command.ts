@@ -22,21 +22,16 @@ interface Metadata<Input> {
   }>;
 }
 
-export const Annotation = Context.Service<Metadata<unknown>>(
+export const Contribution = Context.Service<Metadata<unknown>>(
   "@marimo/CommandContribution",
 );
 
 /** Adds VS Code metadata and allows the Command Palette to invoke the RPC without an argument. */
-export function make<
-  Tag extends string,
-  Payload extends Schema.Top,
-  Success extends Schema.Top,
-  Error extends Schema.Top,
->(
-  rpc: Rpc.Rpc<Tag, Payload, Success, Error>,
-  metadata: Metadata<Payload["Encoded"]>,
-) {
-  return rpc
-    .setPayload(Schema.UndefinedOr(rpc.payloadSchema))
-    .annotate(Annotation, metadata);
-}
+export const contribute =
+  <Payload extends Schema.Top>(metadata: Metadata<Payload["Encoded"]>) =>
+  <Tag extends string, Success extends Schema.Top, Error extends Schema.Top>(
+    rpc: Rpc.Rpc<Tag, Payload, Success, Error>,
+  ) =>
+    rpc
+      .setPayload(Schema.UndefinedOr(rpc.payloadSchema))
+      .annotate(Contribution, metadata);

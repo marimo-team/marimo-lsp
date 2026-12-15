@@ -4,7 +4,7 @@
  */
 import { Effect, Layer, Schema, Stream } from "effect";
 
-import type { Command } from "../../commands/Protocol.ts";
+import type { CommandRpc } from "../../commands/Protocol.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 import * as MarimoLibrary from "../../wasm/MarimoLibrary.ts";
 
@@ -37,7 +37,8 @@ export const layer = Layer.effectDiscard(
             range: new code.Range(position, position),
             isResolved: true,
             command: {
-              command: "marimo.openAsMarimoNotebook" satisfies Command["_tag"],
+              command:
+                "marimo.openAsMarimoNotebook" satisfies CommandRpc["_tag"],
               title: "Open as marimo notebook",
               arguments: [document.uri],
             },
