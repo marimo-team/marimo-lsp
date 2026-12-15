@@ -4,6 +4,7 @@
  * @module
  */
 import type * as Schemas from "@marimo-team/host-protocol/Schemas";
+import type { DuplicateCellId } from "@marimo-team/tools";
 import {
   Context,
   Effect,
@@ -72,7 +73,10 @@ export interface Interface {
   /** Observes the current editor's Python dependencies and diagnostics without a kernel. */
   readonly observeAnalysis: (
     document: vscode.NotebookDocument,
-  ) => Stream.Stream<Analysis.Snapshot, RpcClientError.RpcClientError>;
+  ) => Stream.Stream<
+    Analysis.Snapshot,
+    RpcClientError.RpcClientError | DuplicateCellId
+  >;
 }
 
 /** Yield this service to observe a document or submit cells for execution. */

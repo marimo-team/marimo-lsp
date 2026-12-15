@@ -795,7 +795,7 @@ if __name__ == "__main__":
     await fs.writeFile(uri.fsPath, source);
     const notebook = await vscode.workspace.openNotebookDocument(uri);
     await selectKernel(notebook);
-    assert.equal(notebook.cellAt(0).metadata.id, "setup");
+    assert.equal(notebook.cellAt(0).metadata.isSetup, true);
     const cell = notebook.cellAt(1);
     const preview = new vscode.NotebookCellData(
       vscode.NotebookCellKind.Code,
@@ -961,7 +961,14 @@ if __name__ == "__main__":
     using listeners = new DisposableStack();
     const reloaded = new Promise((resolve) => {
       const sub = vscode.workspace.onDidChangeNotebookDocument((event) => {
-        if (event.notebook === notebook && notebook.cellCount === 3) {
+        if (event.notebook !== notebook || notebook.cellCount !== 3) {
+          return;
+        }
+        // Reload replaces the cells before the controller restores their outputs.
+        if (
+          notebook.cellAt(0).outputs.length &&
+          notebook.cellAt(2).outputs.length
+        ) {
           resolve(undefined);
         }
       });
@@ -969,12 +976,13 @@ if __name__ == "__main__":
     });
     await fs.writeFile(
       uri.fsPath,
-      source(["print(404)", "print(303)", "print(202)"]),
+      source(["print(202)", "print(404)", "print(303)"]),
     );
     await reloaded;
-    assert.equal(await runCell(notebook.cellAt(0)), true);
-    assert.match(outputText(notebook.cellAt(0)), /404/);
-    assert.match(outputText(notebook.cellAt(1)), /303/);
-    assert.match(outputText(notebook.cellAt(2)), /202/);
+    assert.match(outputText(notebook.cellAt(0)), /202/);
+    assert.equal(notebook.cellAt(1).outputs.length, 0);
+    assert.match(outputText(notebook.cellAt(2)), /303/);
+    assert.equal(await runCell(notebook.cellAt(1)), true);
+    assert.match(outputText(notebook.cellAt(1)), /404/);
   });
 });

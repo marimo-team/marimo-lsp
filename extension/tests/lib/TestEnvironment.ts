@@ -5,6 +5,7 @@
 import * as NodePath from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
+import * as MarimoTools from "@marimo-team/tools";
 import { Effect, FileSystem, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -12,7 +13,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Kernel from "../../src/host/notebook/Kernel.ts";
 import * as ExtensionContext from "../../src/platform/ExtensionContext.ts";
 import type * as Environments from "../../src/python/Environments.ts";
-import * as MarimoLibrary from "../../src/wasm/MarimoLibrary.ts";
 import * as ExtensionContextTest from "../fake/ExtensionContext.ts";
 import * as VsCodeTest from "../fake/VsCode.ts";
 
@@ -71,6 +71,6 @@ export const dependencies = Layer.mergeAll(
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
 /** Extends {@link dependencies} with the kernel and marimo library for notebook tests. */
-export const layer = Layer.merge(Kernel.layer, MarimoLibrary.layer).pipe(
+export const layer = Layer.merge(Kernel.layer, MarimoTools.layer).pipe(
   Layer.provideMerge(dependencies),
 );

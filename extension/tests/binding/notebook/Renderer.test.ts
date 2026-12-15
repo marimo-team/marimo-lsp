@@ -1,21 +1,21 @@
 import { NodeServices } from "@effect/platform-node";
 import * as Vitest from "@effect/vitest";
-import { Effect, Layer, Option } from "effect";
+import * as MarimoTools from "@marimo-team/tools";
+import { Effect, Layer, Option, Stream } from "effect";
 import { FetchHttpClient } from "effect/http";
 
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
 import * as Renderer from "../../../src/binding/notebook/Renderer.ts";
 import * as Kernel from "../../../src/host/notebook/Kernel.ts";
 import * as ExtensionContext from "../../fake/ExtensionContext.ts";
-import * as MarimoLibrary from "../../fake/MarimoLibrary.ts";
 import * as Fake from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
 
 const rendererTests = (vscode = Fake.layer, http = FetchHttpClient.layer) =>
   EffectTest.make(
     Renderer.layer.pipe(
-      Layer.provide(OpenNotebooks.layer),
-      Layer.provide([Kernel.layer, MarimoLibrary.layer]),
+      Layer.provideMerge(OpenNotebooks.layer),
+      Layer.provide([Kernel.layer, MarimoTools.layer]),
       Layer.provideMerge(vscode),
       Layer.provide([NodeServices.layer, http, ExtensionContext.layer]),
     ),
@@ -111,7 +111,6 @@ it.effect(
   "reveals a cell in the requesting editor even when another split is active",
   Effect.fn(function* () {
     const cell = new Fake.NotebookCellData(2, "x = 1", "python");
-    cell.metadata = { id: "target" };
     const editor = Fake.makeNotebookEditor("/test/notebook.py", {
       data: new Fake.NotebookData([
         new Fake.NotebookCellData(2, "", "python"),
@@ -123,8 +122,12 @@ it.effect(
     const fake = yield* Fake.Service;
     yield* fake.openNotebook(editor.notebook);
     yield* fake.setActiveNotebookEditor(Option.some(editor));
+    const notebooks = yield* OpenNotebooks.Service;
+    const model = yield* notebooks
+      .observe(editor.notebook)
+      .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
     Vitest.expect(
-      yield* call(split, "NavigateToCell", { cellId: "target" }),
+      yield* call(split, "NavigateToCell", { cellId: model.cells[1].id }),
     ).toMatchObject({
       exit: { _tag: "Success" },
     });

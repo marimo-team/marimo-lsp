@@ -1,22 +1,26 @@
 import { expect } from "@effect/vitest";
+import * as MarimoTools from "@marimo-team/tools";
 import { Effect, Layer, Option, Ref } from "effect";
 import { TestClock } from "effect/testing";
 
 import * as Source from "../../../src/binding/notebook/Source.ts";
-import * as MarimoLibrary from "../../../src/wasm/MarimoLibrary.ts";
 import * as VsCode from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
 
 const it = EffectTest.make(VsCode.layer);
 
 it.effect(
-  "only visible marimo files get a title action and preload Python",
+  "only visible marimo files get a title action and preload the notebook worker",
   Effect.fn(function* () {
     const code = yield* VsCode.Service;
     const preloaded = yield* Ref.make(false);
-    const library = Layer.mock(MarimoLibrary.Service, {
-      preload: Ref.set(preloaded, true),
-    });
+    const source = Source.layer.pipe(
+      Layer.updateService(MarimoTools.Service, (tools) => ({
+        ...tools,
+        preload: Ref.set(preloaded, true),
+      })),
+      Layer.provide(MarimoTools.layer),
+    );
 
     const show = Effect.fnUntraced(function* (file: string, text: string) {
       const document = VsCode.createTestTextDocument(file, "python", text);
@@ -28,7 +32,7 @@ it.effect(
 
     yield* Effect.scoped(
       Effect.gen(function* () {
-        yield* Layer.build(Source.layer.pipe(Layer.provide(library)));
+        yield* Layer.build(source);
         yield* show("/script.py", "import marimo");
         expect(yield* Ref.get(preloaded)).toBe(false);
 

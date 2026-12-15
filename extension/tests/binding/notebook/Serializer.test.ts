@@ -1,33 +1,30 @@
 import * as Vitest from "@effect/vitest";
+import * as MarimoTools from "@marimo-team/tools";
 import { Effect, Layer } from "effect";
 
 import * as Serializer from "../../../src/binding/notebook/Serializer.ts";
 import { NOTEBOOK_TYPE } from "../../../src/constants.ts";
 import * as VsCode from "../../../src/platform/VsCode.ts";
-import * as MarimoLibraryTest from "../../fake/MarimoLibrary.ts";
 import * as VsCodeTest from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
 
 const it = EffectTest.make(
   Serializer.layer.pipe(
-    Layer.provide(MarimoLibraryTest.layer),
+    Layer.provide(MarimoTools.layer),
     Layer.provideMerge(VsCodeTest.layer),
   ),
 );
 
-it.effect(
+it.live(
   "marks cells from each file load without saving the marker",
   Effect.fn(function* () {
     const code = yield* VsCodeTest.Service;
     const [{ serializer, options }] = yield* code.serializers;
     Vitest.expect(options?.transientDocumentMetadata?.marimoLoadId).toBe(true);
     Vitest.expect(options?.transientCellMetadata?.marimoLoadId).toBe(true);
-    const source = {
-      cells: [{ id: "a", code: "1" }],
-      app_config: {},
-      header: null,
-    };
-    const bytes = new TextEncoder().encode(JSON.stringify(source));
+    const source =
+      "import marimo\napp = marimo.App()\n\nwith app.setup(hide_code=True):\n    x = 1\n\n@app.cell\ndef setup(x):\n    x\n";
+    const bytes = new TextEncoder().encode(source);
     const token = {
       isCancellationRequested: false,
       onCancellationRequested: () => ({ dispose() {} }),
@@ -44,15 +41,28 @@ it.effect(
       Vitest.expect(second.cells[0].metadata?.marimoLoadId).toBe(
         second.metadata?.marimoLoadId,
       );
+      second.cells[0].value = "x = 2";
       const saved = await serializer.serializeNotebook(second, token);
-      Vitest.expect(JSON.parse(new TextDecoder().decode(saved))).toEqual(
-        source,
+      const reopened = await serializer.deserializeNotebook(saved, token);
+      Vitest.expect(
+        reopened.cells.map((cell) => [
+          cell.metadata?.isSetup,
+          cell.metadata?.name,
+          cell.value,
+        ]),
+      ).toEqual([
+        [true, "setup", "x = 2"],
+        [undefined, "setup", "x"],
+      ]);
+      Vitest.expect(reopened.cells[0].metadata?.config.hide_code).toBe(true);
+      Vitest.expect(new TextDecoder().decode(saved)).not.toContain(
+        "marimoLoadId",
       );
     });
   }),
 );
 
-it.effect(
+it.live(
   "saves new cells in order with marimo defaults and omits outputs",
   Effect.fn(function* () {
     const code = yield* VsCodeTest.Service;
@@ -74,15 +84,10 @@ it.effect(
         isCancellationRequested: false,
         onCancellationRequested: () => ({ dispose() {} }),
       });
-      return JSON.parse(new TextDecoder().decode(result ?? undefined));
+      return new TextDecoder().decode(result);
     });
-    Vitest.expect(saved).toEqual({
-      cells: [
-        { id: "new0", code: "x = 1" },
-        { id: "new1", code: "x" },
-      ],
-      app_config: {},
-      header: null,
-    });
+    Vitest.expect(saved).toContain("def _():\n    x = 1");
+    Vitest.expect(saved).toContain("def _(x):\n    x");
+    Vitest.expect(saved).not.toContain("output");
   }),
 );

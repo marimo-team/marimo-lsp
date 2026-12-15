@@ -12,51 +12,29 @@ import * as Fake from "../../fake/VsCode.ts";
 const makeDoc = () =>
   new Fake.NotebookDocument(NOTEBOOK_TYPE, Fake.Uri.file("/notebook.py"));
 
-it.effect(
-  "preserves IDs from the file and assigns each inserted cell one ID",
-  () =>
-    Effect.gen(function* () {
-      const doc = makeDoc();
-      const original = Object.assign(
-        new Fake.NotebookCellData(2, "1", "python"),
-        {
-          metadata: { id: "Hbol" },
-        },
-      );
-      const missingId = Object.assign(
-        new Fake.NotebookCellData(2, "0", "python"),
-        {
-          metadata: { id: "" },
-        },
-      );
-      doc.insertCells(0, [original, missingId]);
-
-      let sequence = 0;
-      const notebook = yield* Notebook.make(doc).pipe(
-        Effect.provideService(Kernel.Service, {
-          open: () => Effect.die("Unexpected kernel launch"),
-        }),
-        Effect.provideService(Notebook.CellIds, {
-          create: () => S.CellId.make(`new-${++sequence}`),
-        }),
-      );
-
-      for (const source of ["2", "3"]) {
-        doc.insertCells(0, [new Fake.NotebookCellData(2, source, "python")]);
-        yield* notebook.refreshFromEditor;
-      }
-
-      const state = yield* notebook.changes.pipe(
-        Stream.runHead,
-        Effect.flatMap(Effect.fromOption),
-      );
-      expect(state.cells.map((cell) => [cell.code, cell.id])).toEqual([
-        ["3", "new-3"],
-        ["2", "new-2"],
-        ["1", "Hbol"],
-        ["0", "new-1"],
-      ]);
-    }).pipe(Effect.provide(Fake.layer)),
+it.effect("pasting a cell gives it a new ID and preserves the original", () =>
+  Effect.gen(function* () {
+    const doc = makeDoc();
+    const cell = new Fake.NotebookCellData(2, "1", "python");
+    doc.insertCells(0, [cell]);
+    const notebook = yield* Notebook.make(doc).pipe(
+      Effect.provideService(Kernel.Service, {
+        open: () => Effect.die("Unexpected kernel launch"),
+      }),
+    );
+    const current = notebook.changes.pipe(
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+    );
+    const original = (yield* current).cells[0];
+    const copy = new Fake.NotebookCellData(2, "1", "python");
+    copy.metadata = { id: original.id };
+    doc.insertCells(0, [copy]);
+    yield* notebook.refreshFromEditor;
+    const [pasted, moved] = (yield* current).cells;
+    expect(moved.id).toBe(original.id);
+    expect(pasted.id).not.toBe(original.id);
+  }).pipe(Effect.provide(Fake.layer)),
 );
 
 const startNotebook = Effect.fnUntraced(function* (
