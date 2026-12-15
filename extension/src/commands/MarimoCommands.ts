@@ -1,12 +1,12 @@
 import { Schema } from "effect";
 
 import { marimoCommand } from "../commands.ts";
-import { CommandIds } from "./CommandIds.gen.ts";
 import { Invocation } from "./Invocation.ts";
+import * as Protocol from "./Protocol.ts";
 
 export const MarimoCommands = {
   debugCell: marimoCommand(
-    CommandIds.debugCell,
+    Protocol.commandId("DebugCell"),
     Invocation.join(
       Invocation.CommandPalette.notebookCell,
       Invocation.NotebookCellExecute.notebookCell,
@@ -14,7 +14,7 @@ export const MarimoCommands = {
     Schema.Void,
   ),
   openAsMarimoNotebook: marimoCommand(
-    CommandIds.openAsMarimoNotebook,
+    Protocol.commandId("OpenAsMarimoNotebook"),
     Invocation.join(
       Invocation.CommandPalette.resource,
       Invocation.EditorTitle.resource,

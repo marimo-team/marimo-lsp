@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const vscode = require("vscode");
 
-const { CommandIds } = require("../../src/commands/CommandIds.gen.ts");
+const { commandId } = require("../../src/commands/Protocol.ts");
 const { createTestContext } = require("./helpers.cjs");
 
 suite("notebook serializer", () => {
@@ -27,7 +27,7 @@ suite("notebook serializer", () => {
       uri,
     );
     const open = lenses.find(
-      (lens) => lens.command?.command === CommandIds.openAsMarimoNotebook,
+      (lens) => lens.command?.command === commandId("OpenAsMarimoNotebook"),
     );
     assert.equal(open?.range.start.line, 1);
     assert.equal(open.command?.arguments?.[0].toString(), uri.toString());
@@ -53,7 +53,7 @@ suite("notebook serializer", () => {
       );
       listeners.defer(() => listener.dispose());
     });
-    await vscode.commands.executeCommand(CommandIds.openAsMarimoNotebook);
+    await vscode.commands.executeCommand(commandId("OpenAsMarimoNotebook"));
     const notebook = await opened;
     assert.equal(notebook.notebookType, "marimo-notebook");
     assert.deepEqual(

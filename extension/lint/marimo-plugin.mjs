@@ -151,22 +151,13 @@ const noMarimoCommandIdLiterals = defineRule({
   meta: {
     type: "problem",
     docs: {
-      description:
-        "Require typed command tokens instead of contributed command wire IDs",
+      description: "Require typed IDs for contributed commands",
     },
     messages: {
-      useToken:
-        "Use the matching MarimoCommands token; raw contributed command IDs belong only in generated commands.",
+      useToken: "Use commandId from commands/Protocol.ts.",
     },
   },
   create(context) {
-    if (
-      context.filename
-        .replaceAll("\\", "/")
-        .endsWith("/src/commands/MarimoCommands.gen.ts")
-    ) {
-      return {};
-    }
     return {
       Literal(node) {
         if (
