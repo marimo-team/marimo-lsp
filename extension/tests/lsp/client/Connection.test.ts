@@ -59,20 +59,18 @@ it.live(
           Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
         ),
       );
+      const params = {
+        textDocument: { uri: "file:///example.py" },
+        position: { line: 0, character: 0 },
+      };
       const pendingHover = yield* connection
-        .request("textDocument/hover", {
-          textDocument: { uri: "file:///example.py" },
-          position: { line: 0, character: 0 },
-        })
+        .request("textDocument/hover", params)
         .pipe(Effect.forkScoped);
 
       yield* Deferred.await(prompted);
       // A second request can fail while the first is still in flight.
       const error = yield* connection
-        .request("textDocument/definition", {
-          textDocument: { uri: "file:///example.py" },
-          position: { line: 0, character: 0 },
-        })
+        .request("textDocument/definition", params)
         .pipe(Effect.flip);
       expect(error.code).toBe(Lsp.ErrorCodes.MethodNotFound);
       yield* Fiber.interrupt(pendingHover);

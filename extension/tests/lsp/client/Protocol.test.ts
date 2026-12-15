@@ -2,7 +2,7 @@ import * as NodePath from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
 import { expect } from "@effect/vitest";
-import { Effect } from "effect";
+import { Array, Effect } from "effect";
 import { ChildProcess } from "effect/process";
 
 import * as Protocol from "../../../src/lsp/client/Protocol.ts";
@@ -34,33 +34,25 @@ it.live(
   "matches out-of-order replies and rejects only unanswered requests on disconnect",
   Effect.fn(function* () {
     const protocol = yield* Protocol.Service;
-    const uris = Array.from(
-      { length: requestCount },
-      (_, i) => `file:///${i}.py`,
-    );
-    // The server replies to even lines in reverse order. Make the last even
-    // request and its reply larger than the pipe buffer.
-    uris[requestCount - 2] = `file:///${"🐍".repeat(131072)}.py`;
-    const results = yield* Effect.forEach(
-      uris,
-      (uri, line) =>
-        protocol
-          .request("textDocument/hover", {
-            textDocument: { uri },
-            position: { line, character: 0 },
-          })
-          .pipe(
-            Effect.match({
-              onSuccess: (hover) => hover?.contents,
-              onFailure: (error) => error.code,
-            }),
-          ),
-      { concurrency: "unbounded" },
-    );
-    expect(results).toEqual(
-      uris.map((uri, i) =>
-        i % 2 === 0 ? uri : Lsp.ErrorCodes.PendingResponseRejected,
-      ),
+    yield* Effect.forEach(
+      Array.range(0, requestCount - 1),
+      Effect.fnUntraced(function* (line) {
+        // Make the last even request and its reply larger than the pipe buffer.
+        const name = line === requestCount - 2 ? "🐍".repeat(131072) : line;
+        const uri = `file:///${name}.py`;
+        const hover = protocol.request("textDocument/hover", {
+          textDocument: { uri },
+          position: { line, character: 0 },
+        });
+        if (line % 2 === 0) {
+          expect((yield* hover)?.contents).toBe(uri);
+        } else {
+          expect((yield* Effect.flip(hover)).code).toBe(
+            Lsp.ErrorCodes.PendingResponseRejected,
+          );
+        }
+      }),
+      { concurrency: "unbounded", discard: true },
     );
   }, Effect.provide(protocolLayer)),
 );

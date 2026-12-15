@@ -27,9 +27,7 @@ export const layer = <R>(
     Effect.gen(function* () {
       const protocol = yield* Protocol.Service;
       yield* protocol.onRequest("workspace/configuration", (params) =>
-        Effect.forEach(params.items, (item) =>
-          Effect.map(resolve(item), (value) => value ?? null),
-        ),
+        Effect.forEach(params.items, resolve),
       );
     }),
   );

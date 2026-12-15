@@ -12,12 +12,12 @@ reader.listen((request) => {
   // A single burst followed by immediate exit can close the client's stdin
   // before it has dispatched every reply buffered on stdout.
   const replies = [];
-  for (const { id, params } of requests.reverse()) {
-    if (params.position.line % 2 !== 0) continue;
+  for (const request of requests.reverse()) {
+    if (request.params.position.line % 2 !== 0) continue;
     const json = JSON.stringify({
       jsonrpc: "2.0",
-      id,
-      result: { contents: params.textDocument.uri },
+      id: request.id,
+      result: { contents: request.params.textDocument.uri },
     });
     replies.push(`Content-Length: ${Buffer.byteLength(json)}\r\n\r\n${json}`);
   }
