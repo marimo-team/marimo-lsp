@@ -2,14 +2,14 @@
  * Exchanges Language Server Protocol messages with a child process over stdio.
  * @module
  */
-import { PassThrough } from "node:stream";
-
-import { NodeStream } from "@effect/platform-node";
 import {
+  Cause,
   Context,
   Data,
   Deferred,
   Effect,
+  Exit,
+  FiberMap,
   FiberSet,
   Layer,
   Queue,
@@ -17,9 +17,9 @@ import {
   Stream,
 } from "effect";
 import type { ChildProcess } from "effect/process";
-import * as Lsp from "vscode-languageserver-protocol/node";
+import * as Lsp from "vscode-languageserver-protocol";
 
-import * as Scoped from "../../platform/VsCode/Scoped.ts";
+import * as Framing from "./Framing.ts";
 
 /** Reports which request or notification failed and preserves the server's response. */
 export class MessageError extends Data.TaggedError("Protocol.MessageError")<{
@@ -92,26 +92,20 @@ export class Service extends Context.Service<Service, Interface>()(
   "@marimo/lsp/Protocol",
 ) {}
 
+// LSP descriptors carry the payload type but have no runtime decoder.
+// Keep that trust boundary here, after dispatch by method or request ID.
+// oxlint-disable-next-line typescript/no-unnecessary-type-parameters
+function payload<A>(value: unknown): A {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return value as A;
+}
+
 /** Starts the server and listens for messages until the layer closes. */
 export const layer = (command: ChildProcess.Command) =>
   Layer.effect(
     Service,
     Effect.gen(function* () {
       const child = yield* command;
-      const reader = yield* NodeStream.toReadable(child.stdout);
-      const writer = new PassThrough();
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          reader.destroy();
-          writer.destroy();
-        }),
-      );
-
-      yield* NodeStream.fromReadable({ evaluate: () => writer }).pipe(
-        Stream.run(child.stdin),
-        Effect.ignore({ log: true }),
-        Effect.forkScoped,
-      );
       yield* child.stderr.pipe(
         Stream.decodeText(),
         Stream.splitLines,
@@ -124,42 +118,123 @@ export const layer = (command: ChildProcess.Command) =>
         Effect.forkScoped,
       );
 
-      const rpc = yield* Effect.acquireRelease(
-        Effect.sync(() => Lsp.createProtocolConnection(reader, writer)),
-        (rpc) => Effect.sync(() => rpc.dispose()),
-      );
       const disconnected = yield* Deferred.make<void>();
       const closed = Deferred.await(disconnected);
+      const outgoing = yield* Effect.acquireRelease(
+        Queue.unbounded<Stream.Stream<Uint8Array>>(),
+        Queue.shutdown,
+      );
+      const pending = new Map<number, Deferred.Deferred<Lsp.ResponseMessage>>();
+      const running = yield* FiberMap.make<string | number>();
+      const handlers = new Map<
+        string,
+        (id: string | number, params: unknown) => void
+      >();
+      const listeners = new Map<string, (params: unknown) => void>();
+      let sequence = 0;
 
-      // JSON-RPC rejects pending requests on disposal, including an unanswered initialize.
-      rpc.onClose(() => rpc.dispose());
-      rpc.onDispose(() => Deferred.doneUnsafe(disconnected, Effect.void));
-      rpc.listen();
+      const send = (message: object) =>
+        Queue.offer(outgoing, Stream.succeed(Framing.encode(message)));
 
-      const request = Effect.fn("Protocol.request")(function* <P, R, E>(
-        type: Lsp.RequestType<P, R, E>,
-        params: NoInfer<Lsp.RequestParam<P>>,
-      ) {
-        const cancellation = new Lsp.CancellationTokenSource();
-        return yield* Effect.tryPromise({
-          try: (signal) => {
-            signal.addEventListener("abort", () => cancellation.cancel(), {
-              once: true,
+      const receive = Effect.fnUntraced(function* (message: Lsp.Message) {
+        if (Lsp.Message.isResponse(message)) {
+          const response =
+            typeof message.id === "number" && pending.get(message.id);
+          if (response) yield* Deferred.succeed(response, message);
+        } else if (Lsp.Message.isRequest(message) && message.id !== null) {
+          const handler = handlers.get(message.method);
+          if (handler) {
+            handler(message.id, message.params);
+          } else {
+            yield* send({
+              id: message.id,
+              error: {
+                code: Lsp.ErrorCodes.MethodNotFound,
+                message: message.method,
+              },
             });
-            return rpc.sendRequest(type, params, cancellation.token);
-          },
-          catch: (cause) => new MessageError({ method: type.method, cause }),
-        }).pipe(Effect.ensuring(Effect.sync(() => cancellation.dispose())));
+          }
+        } else if (Lsp.Message.isNotification(message)) {
+          if (message.method === "$/cancelRequest") {
+            const { id } = payload<{ id: string | number }>(message.params);
+            yield* FiberMap.remove(running, id).pipe(
+              Effect.forkChild({ startImmediately: true }),
+            );
+          } else {
+            listeners.get(message.method)?.(message.params);
+          }
+        }
       });
 
-      const notify = Effect.fn("Protocol.notify")(function* <P>(
-        type: Lsp.NotificationType<P>,
-        params: NoInfer<Lsp.RequestParam<P>>,
+      const write = Stream.fromQueue(outgoing).pipe(
+        Stream.flatten,
+        Stream.run(child.stdin),
+      );
+      yield* child.stdout.pipe(
+        Framing.decode,
+        Stream.runForEach(receive),
+        Effect.raceFirst(write),
+        Effect.ensuring(Deferred.succeed(disconnected, undefined)),
+        Effect.ensuring(FiberMap.clear(running)),
+        Effect.ignore({ log: true }),
+        Effect.forkScoped,
+      );
+
+      const wait = <A>(method: string, deferred: Deferred.Deferred<A>) =>
+        Effect.raceFirst(
+          Deferred.await(deferred),
+          Effect.flatMap(
+            closed,
+            () =>
+              new MessageError({
+                method,
+                cause: new Lsp.ResponseError(
+                  Lsp.ErrorCodes.PendingResponseRejected,
+                  "Disconnected",
+                ),
+              }),
+          ),
+        );
+
+      const request = Effect.fn("Protocol.request")(function* <R>(
+        {
+          method,
+        }: Lsp.RequestType<unknown, R, unknown> | Lsp.RequestType0<R, unknown>,
+        params?: unknown,
       ) {
-        yield* Effect.tryPromise({
-          try: () => rpc.sendNotification(type, params),
-          catch: (cause) => new MessageError({ method: type.method, cause }),
-        });
+        const id = ++sequence;
+        const response = yield* Deferred.make<Lsp.ResponseMessage>();
+        pending.set(id, response);
+        const { error, result } = yield* send({ method, id, params }).pipe(
+          Effect.andThen(wait(method, response)),
+          Effect.onInterrupt(() =>
+            send({ method: "$/cancelRequest", params: { id } }),
+          ),
+          Effect.ensuring(Effect.sync(() => pending.delete(id))),
+        );
+        if (error) {
+          return yield* new MessageError({
+            method,
+            cause: new Lsp.ResponseError(error.code, error.message, error.data),
+          });
+        }
+        return payload<R>(result);
+      });
+
+      const notify = Effect.fn("Protocol.notify")(function* (
+        { method }: Lsp.NotificationType<unknown> | Lsp.NotificationType0,
+        params?: unknown,
+      ) {
+        const written = yield* Deferred.make<void>();
+        // The stdin sink pulls the next element after writing the frame.
+        yield* Queue.offer(
+          outgoing,
+          Stream.concat(
+            Stream.succeed(Framing.encode({ method, params })),
+            Stream.fromEffectDrain(Deferred.succeed(written, undefined)),
+          ),
+        );
+        yield* wait(method, written);
       });
 
       const subscribe = Effect.fn("Protocol.subscribe")(function* <P>(
@@ -169,10 +244,11 @@ export const layer = (command: ChildProcess.Command) =>
           Queue.unbounded<P>(),
           Queue.shutdown,
         );
-        yield* Scoped.acquireDisposable(() =>
-          rpc.onNotification(type, (params) => {
-            Queue.offerUnsafe(queue, params);
-          }),
+        listeners.set(type.method, (params) =>
+          Queue.offerUnsafe(queue, payload<P>(params)),
+        );
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => listeners.delete(type.method)),
         );
         return Stream.fromQueue(queue).pipe(Stream.interruptWhen(closed));
       });
@@ -183,50 +259,47 @@ export const layer = (command: ChildProcess.Command) =>
           params: NoInfer<P>,
         ) => Effect.Effect<NoInfer<A>, Lsp.ResponseError<NoInfer<E>>, R>,
       ) {
-        const run = yield* FiberSet.makeRuntimePromise<R>();
-        yield* Scoped.acquireDisposable(() =>
-          rpc.onRequest<P, unknown, E>(
-            type,
-            async (params, token): Promise<A> => {
-              const controller = new AbortController();
-              const cancel = () => controller.abort();
-              const cancellation = token.onCancellationRequested(cancel);
-              const disposal = rpc.onDispose(cancel);
-
-              try {
-                return await run(handle(params), { signal: controller.signal });
-              } catch (error) {
-                if (token.isCancellationRequested) {
-                  throw new Lsp.ResponseError(
-                    Lsp.LSPErrorCodes.RequestCancelled,
-                    "Request cancelled",
-                  );
-                }
-                throw error;
-              } finally {
-                cancellation.dispose();
-                disposal.dispose();
-              }
-            },
-          ),
+        const run = yield* FiberSet.makeRuntime<R>();
+        handlers.set(type.method, (id, params) => {
+          const fiber = run(
+            Effect.suspend(() => handle(payload<P>(params))).pipe(
+              Effect.onExit((exit) => {
+                if (Exit.isSuccess(exit))
+                  return send({ id, result: exit.value ?? null });
+                const failure = Cause.squash(exit.cause);
+                const error = Cause.hasInterruptsOnly(exit.cause)
+                  ? new Lsp.ResponseError(
+                      Lsp.LSPErrorCodes.RequestCancelled,
+                      "Request cancelled",
+                    )
+                  : failure instanceof Lsp.ResponseError
+                    ? failure
+                    : new Lsp.ResponseError(
+                        Lsp.ErrorCodes.InternalError,
+                        String(failure),
+                      );
+                return send({ id, error: error.toJson() });
+              }),
+            ),
+          );
+          FiberMap.setUnsafe(running, id, fiber);
+        });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => handlers.delete(type.method)),
         );
       });
 
       // Give the server time to exit normally before the process finalizer runs.
-      const shutdown = Effect.suspend(() => {
-        if (Deferred.isDoneUnsafe(disconnected)) {
-          return Effect.void;
-        }
-        return Effect.tryPromise(async () => {
-          await rpc.sendRequest(Lsp.ShutdownRequest.type);
-          await rpc.sendNotification(Lsp.ExitNotification.type);
-        }).pipe(
-          Effect.andThen(child.exitStatus),
-          Effect.interruptible,
-          Effect.timeout("2 seconds"),
-          Effect.ignore({ log: true }),
-        );
-      });
+      const shutdown = Effect.gen(function* () {
+        if (Deferred.isDoneUnsafe(disconnected)) return;
+        yield* request(Lsp.ShutdownRequest.type);
+        yield* notify(Lsp.ExitNotification.type);
+        yield* child.exitStatus;
+      }).pipe(
+        Effect.interruptible,
+        Effect.timeout("2 seconds"),
+        Effect.ignore({ log: true }),
+      );
 
       return Service.of({
         request,
