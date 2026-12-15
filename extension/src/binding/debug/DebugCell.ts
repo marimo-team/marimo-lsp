@@ -25,12 +25,11 @@ export const make = Effect.gen(function* () {
     cell: vscode.NotebookCell | undefined,
   ) {
     if (!cell) {
-      const editor = yield* code.window.getActiveNotebookEditor;
-      if (
-        Option.isSome(editor) &&
-        editor.value.notebook.notebookType === NOTEBOOK_TYPE
-      ) {
-        cell = editor.value.notebook.getCells()[editor.value.selection.start];
+      const editor = Option.getOrUndefined(
+        yield* code.window.getActiveNotebookEditor,
+      );
+      if (editor?.notebook.notebookType === NOTEBOOK_TYPE) {
+        cell = editor.notebook.getCells()[editor.selection.start];
       }
     }
     if (!cell) {
