@@ -9,6 +9,7 @@
   ],
   "repository": "https://github.com/marimo-team/marimo-lsp",
   "publisher": "marimo-team",
+  "type": "module",
   "main": "./dist/extension.js",
   "scripts": {
     "prepare": "effect-tsgo patch --no-typescript --oxlint",
@@ -20,7 +21,7 @@
     "build:extension": "node scripts/build-extension.mjs",
     "build:renderer": "vp build",
     "build:wasm": "node scripts/run-turbo.mjs build:wasm:worker build:wasm:bundle",
-    "build:wasm:worker": "esbuild --format=cjs --platform=node --minify --bundle --sourcemap src/wasm/pyodideWorker.ts --outdir=dist",
+    "build:wasm:worker": "esbuild --format=esm --platform=node --minify --bundle --sourcemap src/wasm/pyodideWorker.ts --outdir=dist",
     "build:wasm:bundle": "node scripts/build-wasm.mjs",
     "check": "vp check && node ./scripts/check-css-variables.mjs",
     "fix": "vp fmt && vp check --fix",

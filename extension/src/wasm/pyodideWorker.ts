@@ -4,8 +4,7 @@
  * @module
  */
 import * as NodeFs from "node:fs/promises";
-import * as NodeModule from "node:module";
-import * as NodePath from "node:path";
+import * as NodeUrl from "node:url";
 
 import { NodeWorkerRunner } from "@effect/platform-node";
 import { Data, Effect, Schema } from "effect";
@@ -19,14 +18,15 @@ interface PythonModule {
 }
 
 const loadHandlers = Effect.promise(async (): Promise<PythonModule> => {
-  const require = NodeModule.createRequire(__filename);
-  const bundleDir = NodePath.join(__dirname, "..", "bundled", "wasm");
-  const mod: typeof Pyodide = require("../bundled/wasm/pyodide.js");
-  const pyodide = await mod.loadPyodide({ indexURL: bundleDir });
-
-  const archive = await NodeFs.readFile(
-    NodePath.join(bundleDir, "site-packages.zip"),
+  const bundle = new URL("../bundled/wasm/", import.meta.url);
+  const { loadPyodide }: typeof Pyodide = await import(
+    new URL("pyodide.mjs", bundle).href
   );
+  const pyodide = await loadPyodide({
+    indexURL: NodeUrl.fileURLToPath(bundle),
+  });
+
+  const archive = await NodeFs.readFile(new URL("site-packages.zip", bundle));
   const extractDir: string = pyodide.runPython(
     'import sysconfig\nsysconfig.get_path("purelib")',
   );
