@@ -6,8 +6,7 @@
 import { Deferred, Effect, Equal, Fiber, FiberMap, Option } from "effect";
 import type * as vscode from "vscode";
 
-import { defineCommand } from "../../commands.ts";
-import { MarimoCommands } from "../../commands/MarimoCommands.ts";
+import { NOTEBOOK_TYPE } from "../../constants.ts";
 import * as Debug from "../../platform/Debug.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 import * as Controllers from "../notebook/Controllers.ts";
@@ -22,17 +21,25 @@ export const make = Effect.gen(function* () {
   const notebooks = yield* OpenNotebooks.Service;
   const sessions = yield* FiberMap.make<vscode.NotebookDocument>();
 
-  const handler = Effect.fn("command.debugCell")(function* (
-    selected: Option.Option<vscode.NotebookCell>,
+  return Effect.fn("command.debugCell")(function* (
+    cell: vscode.NotebookCell | undefined,
   ) {
-    if (Option.isNone(selected)) {
+    if (!cell) {
+      const editor = yield* code.window.getActiveNotebookEditor;
+      if (
+        Option.isSome(editor) &&
+        editor.value.notebook.notebookType === NOTEBOOK_TYPE
+      ) {
+        cell = editor.value.notebook.getCells()[editor.value.selection.start];
+      }
+    }
+    if (!cell) {
       yield* code.window.showWarningMessage(
         "Select a marimo notebook cell to debug.",
       );
       return;
     }
 
-    const cell = selected.value;
     const document = Equal.byReferenceUnsafe(cell.notebook);
     const version = cell.document.version;
     const submitted = yield* Deferred.make<void>();
@@ -91,6 +98,4 @@ export const make = Effect.gen(function* () {
       Effect.catch((error) => code.window.showErrorMessage(error.message)),
     );
   });
-
-  return defineCommand(MarimoCommands.debugCell, handler);
 });

@@ -1,24 +1,20 @@
-import { Cause, Context, Effect, Layer, PubSub, Result, Scope } from "effect";
+import { Cause, Context, Effect, Layer, Schema, Scope } from "effect";
+import type { Rpc, RpcGroup } from "effect/rpc";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
-import {
-  type CommandArguments,
-  type CommandDefinition,
-  commandId,
-  decodeCommandArguments,
-  decodeCommandResult,
-  type MarimoCommand,
-  type VscodeBuiltinCommand,
-  type VscodeCommandArgs,
-  type VscodeCommandResult,
+import type {
+  VscodeBuiltinCommand,
+  VscodeCommandArgs,
+  VscodeCommandResult,
 } from "../commands.ts";
+import * as Protocol from "../commands/Protocol.ts";
 import * as Request from "./VsCode/Request.ts";
 import * as Scoped from "./VsCode/Scoped.ts";
 import * as Window from "./Window.ts";
 
 /** Only suppress cancellation when no other failure accompanies it. */
-function isExpectedCancellation(cause: Cause.Cause<unknown>): boolean {
+export function isExpectedCancellation(cause: Cause.Cause<unknown>): boolean {
   return (
     cause.reasons.length > 0 &&
     cause.reasons.every((reason) => {
@@ -31,48 +27,30 @@ function isExpectedCancellation(cause: Cause.Cause<unknown>): boolean {
   );
 }
 
-export const withCommandContext = (command: MarimoCommand) => {
-  const wireId = commandId(command);
-  return <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(
-      Effect.tapCause((cause) =>
-        isExpectedCancellation(cause) ? Effect.void : Effect.logError(cause),
-      ),
-      Effect.annotateLogs({ "command.id": wireId }),
-    );
+type Payloads = {
+  [C in RpcGroup.Rpcs<typeof Protocol.Rpcs> as C["_tag"]]: Rpc.Payload<C>;
 };
 
+// Infer each handler's dependencies separately. The scoped runner needs their union.
+type Services = Record<keyof Payloads, unknown>;
+
+type Handlers<R extends Services> = {
+  [K in keyof R]: (
+    payload: Payloads[K & keyof Payloads],
+  ) => Effect.Effect<void, never, R[K]>;
+};
+
+type OnExecuted = (id: string, success: boolean) => Effect.Effect<void>;
+
 export interface Interface {
-  readonly subscribeToCommands: Effect.Effect<
-    PubSub.Subscription<Result.Result<string, string>>,
-    never,
-    Scope.Scope
-  >;
   readonly executeVSCode: <C extends VscodeBuiltinCommand>(
     command: C,
     ...args: VscodeCommandArgs<C>
   ) => Effect.Effect<VscodeCommandResult<C>>;
-  readonly register: <
-    CallArgs extends CommandArguments,
-    HandlerArgs extends CommandArguments,
-    A,
-    DecodeRequirements,
-    E,
-    HandlerRequirements,
-  >(
-    definition: CommandDefinition<
-      CallArgs,
-      HandlerArgs,
-      A,
-      DecodeRequirements,
-      E,
-      HandlerRequirements
-    >,
-  ) => Effect.Effect<
-    void,
-    never,
-    Scope.Scope | DecodeRequirements | HandlerRequirements
-  >;
+  readonly register: <R extends Services>(
+    handlers: Handlers<R>,
+    onExecuted: OnExecuted,
+  ) => Effect.Effect<void, never, Scope.Scope | R[keyof R]>;
 }
 
 export class Service extends Context.Service<Service, Interface>()(
@@ -84,8 +62,6 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const win = yield* Window.Service;
     const api = vscode.commands;
-    const commandPubSub =
-      yield* PubSub.unbounded<Result.Result<string, string>>();
 
     const executeVSCode = Effect.fn("Commands.executeVSCode")(function* <
       C extends VscodeBuiltinCommand,
@@ -95,72 +71,45 @@ export const layer = Layer.effect(
       );
     });
 
-    function registerImplementation<A, E, R>(
-      wireId: string,
-      invoke: (args: ReadonlyArray<unknown>) => Effect.Effect<A, E, R>,
-    ) {
-      return Effect.gen(function* () {
-        const runPromise = yield* Request.makeScopedRunner<R>();
-        const callback = (...args: unknown[]) =>
-          invoke(args).pipe(
-            Effect.tap(() =>
-              PubSub.publish(commandPubSub, Result.succeed(wireId)),
-            ),
-            Effect.catchCause(
-              Effect.fn(function* (cause) {
-                yield* PubSub.publish(commandPubSub, Result.fail(wireId));
-                if (isExpectedCancellation(cause)) {
-                  return;
-                }
+    const register = Effect.fn("Commands.register")(function* <
+      R extends Services,
+    >(handlers: Handlers<R>, onExecuted: OnExecuted) {
+      const runPromise = yield* Request.makeScopedRunner<R[keyof R]>();
+      const bind = <K extends keyof Payloads>(
+        name: K,
+        schema: Schema.Decoder<Payloads[K]>,
+      ) => {
+        const id = Protocol.commandId(name);
+        const decode = Schema.decodeUnknownEffect(schema);
+        const callback = (arg: unknown) =>
+          decode(arg).pipe(
+            Effect.flatMap(handlers[name]),
+            Effect.withSpan("command", { attributes: { "command.id": id } }),
+            Effect.matchCauseEffect({
+              onSuccess: () => onExecuted(id, true),
+              onFailure: Effect.fnUntraced(function* (cause) {
+                yield* onExecuted(id, false);
+                if (isExpectedCancellation(cause)) return;
+                yield* Effect.logError(cause);
                 yield* win.showWarningMessage(
-                  `Something went wrong in ${JSON.stringify(wireId)}. See marimo logs for more info.`,
+                  `Something went wrong in ${JSON.stringify(id)}. See marimo logs for more info.`,
                 );
               }),
-            ),
+            }),
+            Effect.annotateLogs({ "command.id": id }),
             runPromise,
           );
 
-        yield* Scoped.acquireDisposable(() =>
-          api.registerCommand(wireId, callback),
+        return Scoped.acquireDisposable(() =>
+          api.registerCommand(id, callback),
         );
-      });
-    }
-
-    const register = Effect.fn("Commands.register")(function* <
-      CallArgs extends CommandArguments,
-      HandlerArgs extends CommandArguments,
-      A,
-      DecodeRequirements,
-      E,
-      HandlerRequirements,
-    >(
-      definition: CommandDefinition<
-        CallArgs,
-        HandlerArgs,
-        A,
-        DecodeRequirements,
-        E,
-        HandlerRequirements
-      >,
-    ) {
-      const { command, invoke } = definition;
-      const wireId = commandId(command);
-      yield* registerImplementation(wireId, (args) =>
-        Effect.gen(function* () {
-          const decoded = yield* decodeCommandArguments(command, args);
-          const result = yield* invoke(...decoded);
-          return yield* decodeCommandResult(command, result);
-        }).pipe(withCommandContext(command)),
-      );
+      };
+      for (const rpc of Protocol.Rpcs.requests.values()) {
+        yield* bind(rpc._tag, rpc.payloadSchema);
+      }
     });
 
-    const subscribeToCommands = PubSub.subscribe(commandPubSub);
-
-    return Service.of({
-      subscribeToCommands,
-      executeVSCode,
-      register,
-    });
+    return Service.of({ executeVSCode, register });
   }),
 );
 

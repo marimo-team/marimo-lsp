@@ -1,10 +1,8 @@
 import { Effect, Option, Result } from "effect";
 import type * as vscode from "vscode";
 
-import { defineCommand } from "../commands.ts";
 import { NOTEBOOK_TYPE } from "../constants.ts";
 import * as VsCode from "../platform/VsCode.ts";
-import { MarimoCommands } from "./MarimoCommands.ts";
 
 const handler = Effect.fn("command.openAsMarimoNotebook")(function* (
   resource?: string | vscode.Uri,
@@ -63,4 +61,4 @@ const handler = Effect.fn("command.openAsMarimoNotebook")(function* (
   );
 });
 
-export default defineCommand(MarimoCommands.openAsMarimoNotebook, handler);
+export default handler;

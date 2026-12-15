@@ -1,8 +1,6 @@
 import * as Vitest from "@effect/vitest";
 import { Effect, Option, Stream } from "effect";
 
-import { commandId, defineCommand } from "../../src/commands.ts";
-import { MarimoCommands } from "../../src/commands/MarimoCommands.ts";
 import * as VsCode from "../../src/platform/VsCode.ts";
 import * as EffectTest from "../lib/EffectTest.ts";
 import * as VsCodeTest from "./VsCode.ts";
@@ -46,12 +44,6 @@ Vitest.describe("VsCodeTest", () => {
       const code = yield* VsCode.Service;
       yield* Effect.scoped(
         Effect.gen(function* () {
-          yield* code.commands.register(
-            defineCommand(
-              MarimoCommands.openAsMarimoNotebook,
-              (_resource?) => Effect.void,
-            ),
-          );
           yield* code.notebooks.registerController({
             id: "controller",
             notebookType: "test",
@@ -66,19 +58,15 @@ Vitest.describe("VsCodeTest", () => {
             serialize: () => Effect.succeed(new Uint8Array()),
           });
           const snapshot = yield* test.snapshot;
-          Vitest.expect(snapshot.commands).toEqual([
-            commandId(MarimoCommands.openAsMarimoNotebook),
-          ]);
           Vitest.expect(snapshot.controllers).toEqual(["controller"]);
           Vitest.expect(snapshot.serializers).toEqual(["test"]);
         }),
       );
       const snapshot = yield* test.snapshot;
-      Vitest.expect([
-        snapshot.commands,
-        snapshot.controllers,
-        snapshot.serializers,
-      ]).toEqual([[], [], []]);
+      Vitest.expect([snapshot.controllers, snapshot.serializers]).toEqual([
+        [],
+        [],
+      ]);
     }),
   );
 
