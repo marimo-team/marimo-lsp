@@ -72,26 +72,24 @@ export class Service extends Context.Service<Service, Interface>()(
 ) {}
 
 /** Dismisses an interrupted prompt while treating user dismissal as an empty result. */
-export const makePrompt =
-  (acquire: Effect.Effect<vscode.CancellationTokenSource>) =>
-  <A>(show: (token: vscode.CancellationToken) => PromiseLike<A | undefined>) =>
-    Effect.acquireUseRelease(
-      acquire,
-      (source) => Effect.promise(() => show(source.token)),
-      (source, exit) =>
-        Effect.sync(() => {
-          if (Exit.hasInterrupts(exit)) source.cancel();
-          source.dispose();
-        }),
-    ).pipe(Effect.map(Option.fromNullishOr));
+function prompt<A>(
+  show: (token: vscode.CancellationToken) => PromiseLike<A | undefined>,
+) {
+  return Effect.acquireUseRelease(
+    Effect.sync(() => new vscode.CancellationTokenSource()),
+    (source) => Effect.promise(() => show(source.token)),
+    (source, exit) =>
+      Effect.sync(() => {
+        if (Exit.hasInterrupts(exit)) source.cancel();
+        source.dispose();
+      }),
+  ).pipe(Effect.map(Option.fromNullishOr));
+}
 
 export const layer = Layer.effect(
   Service,
   Effect.sync(() => {
     const api = vscode.window;
-    const prompt = makePrompt(
-      Effect.sync(() => new vscode.CancellationTokenSource()),
-    );
     const visibleDocuments = () =>
       api.visibleTextEditors.map((editor) => editor.document);
     const visibleTextDocumentChanges = Stream.unwrap(
