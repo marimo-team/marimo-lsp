@@ -3,9 +3,6 @@
 Read, write, and analyze marimo notebooks in Node.js or the browser without
 running Python.
 
-This Node.js example saves a copy of a notebook with the code hidden for
-the cell that defines `chart`.
-
 ```ts
 import { NodeFileSystem } from "@effect/platform-node";
 import * as MarimoTools from "@marimo-team/tools";
