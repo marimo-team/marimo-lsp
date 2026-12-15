@@ -1,47 +1,46 @@
-//! Analyze marimo notebooks without running Python cells.
+//! Read, write, and analyze marimo notebooks without running Python.
 //!
-//! [`Library::call`] accepts JSON requests with a `tag` and a `payload`.
-//!
-//! | Tag | Payload | Success value |
-//! | --- | --- | --- |
-//! | `Analyze` | An object with `key` and `cells` | A map from cell ID to analysis |
-//! | `ReleaseAnalysis` | The notebook key | `null` |
-//!
-//! This build supports analysis only. `Decode` and `Encode` return a codec error.
-//!
-//! # Inspect dependencies
-//!
-//! Send all cells in editor order on every edit. Reuse the same key for the
-//! lifetime of the notebook. Each cell needs a string `id` and its `code`.
-//! The response includes definitions, references resolved to other cells,
-//! direct parent IDs, diagnostics, and ranges of cell-local names.
+//! Suppose you want to change the first cell in a notebook. Use `Decode` to
+//! get the cells in file order, edit the cell's source and pass the notebook
+//! back to `Encode`.
 //!
 //! ```
 //! use marimo_wasm::Library;
 //! use serde_json::{json, Value};
 //!
-//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let mut library = Library::new();
-//! let request = json!({
-//!     "tag": "Analyze",
-//!     "payload": {"key": "example", "cells": [
-//!         {"id": "first", "code": "x = 1"},
-//!         {"id": "second", "code": "y = x + 1"},
-//!     ]},
-//! });
-//! let response: Value = serde_json::from_str(&library.call(&request.to_string())?)?;
-//! assert_eq!(response["value"]["second"]["parents"], json!(["first"]));
-//! assert_eq!(response["value"]["second"]["refs"], json!(["x"]));
+//! let source = r#"import marimo
+//! app = marimo.App()
 //!
-//! // Release the cached analysis when the notebook closes.
-//! library.call(r#"{"tag":"ReleaseAnalysis","payload":"example"}"#)?;
-//! # Ok(())
-//! # }
+//! @app.cell
+//! def _():
+//!     x = 1
+//! "#;
+//! let request = json!({"tag": "Decode", "payload": source});
+//! let reply: Value = serde_json::from_str(&library.call(&request.to_string())?)?;
+//! assert_eq!(reply["value"]["cells"][0]["code"], "x = 1");
+//!
+//! let mut notebook = reply["value"].clone();
+//! notebook["cells"][0]["code"] = json!("x = 2");
+//! let request = json!({"tag": "Encode", "payload": notebook});
+//! let reply: Value = serde_json::from_str(&library.call(&request.to_string())?)?;
+//! assert!(reply["value"].as_str().unwrap().contains("x = 2"));
+//!
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+//!
+//! The writer infers the arguments and return values of each cell from
+//! the names it reads and defines. Saving can change formatting or drop
+//! unsupported options. Try the experimental writer on a copy first.
+//!
+//! To find out which cells depend on each other, see the example on
+//! [`Library::call`]. Only analysis requires cell IDs.
 #![warn(missing_docs)]
 
 mod analysis;
 mod generated;
+mod markdown;
+mod notebook;
 mod scope;
 
 use analysis::NotebookAnalyzer;
@@ -51,9 +50,13 @@ use std::collections::BTreeMap;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
-/// Handles notebook requests for one library instance.
+/// A marimo notebook reader, writer, and incremental analyzer.
 ///
-/// Each notebook key has its own analysis cache.
+/// Use a distinct key for each notebook. On every edit, send all cells in
+/// order, keeping each cell's ID stable across edits and moves. Omit a cell
+/// to delete it. Call `ReleaseAnalysis` when the notebook closes.
+///
+/// Reading and writing a notebook requires no key and leaves the cache alone.
 #[derive(Default)]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 pub struct Library {
@@ -68,32 +71,64 @@ impl Library {
         Self::default()
     }
 
-    /// Handles a JSON request with `tag` and `payload` fields.
+    /// Runs one request and returns its response as JSON.
     ///
-    /// The JSON response has an `_tag` field. A `Success` carries the result
-    /// in `value`. If a notebook cannot be read or written, the response is a
-    /// `Failure` with the codec error in `cause[0].error`.
+    /// Each request has a `tag` that selects the operation and a `payload`
+    /// that supplies its input.
+    ///
+    /// | Tag | Payload | Result |
+    /// | --- | --- | --- |
+    /// | `Decode` | Python source | A notebook with `header`, `app_config`, and `cells` |
+    /// | `Encode` | A notebook | Python source |
+    /// | `Analyze` | A notebook `key` and its `cells` | Analysis by cell ID |
+    /// | `ReleaseAnalysis` | A notebook key | `null` |
+    ///
+    /// A successful response has `_tag` set to `Success` and the result in
+    /// `value`. If the reader or writer rejects a notebook, the response
+    /// has `_tag` set to `Failure` and the error in `cause[0].error`.
     ///
     /// # Errors
     ///
     /// Returns an error if the request cannot be decoded or the response
-    /// cannot be serialized. JavaScript callers receive an exception.
+    /// cannot be serialized. In JavaScript this throws an exception.
+    ///
+    /// # Example
+    ///
+    /// Here, the second cell reads `x` from the first. The result tells us
+    /// both the name it reads and the ID of the cell that defines it.
+    ///
+    /// ```
+    /// use marimo_wasm::Library;
+    /// use serde_json::{json, Value};
+    ///
+    /// let mut library = Library::new();
+    /// let request = json!({
+    ///     "tag": "Analyze",
+    ///     "payload": {"key": "example", "cells": [
+    ///         {"id": "first", "code": "x = 1"},
+    ///         {"id": "second", "code": "y = x + 1"},
+    ///     ]},
+    /// });
+    /// let reply: Value = serde_json::from_str(&library.call(&request.to_string())?)?;
+    /// let second = &reply["value"]["second"];
+    /// assert_eq!(second["refs"], json!(["x"]));
+    /// assert_eq!(second["parents"], json!(["first"]));
+    ///
+    /// library.call(r#"{"tag":"ReleaseAnalysis","payload":"example"}"#)?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn call(&mut self, request: &str) -> Result<String, String> {
         self.dispatch(request).map_err(|error| error.to_string())
     }
 }
 
 impl RpcHandler for Library {
-    fn decode(&mut self, _source: String) -> Result<Notebook, CodecError> {
-        Err(CodecError {
-            message: "Reading notebooks is unavailable in the analysis worker.".into(),
-        })
+    fn decode(&mut self, source: String) -> Result<Notebook, CodecError> {
+        notebook::decode(&source)
     }
 
-    fn encode(&mut self, _notebook: Notebook) -> Result<String, CodecError> {
-        Err(CodecError {
-            message: "Writing notebooks is unavailable in the analysis worker.".into(),
-        })
+    fn encode(&mut self, notebook: Notebook) -> Result<String, CodecError> {
+        notebook::encode(&notebook)
     }
 
     fn analyze(&mut self, request: AnalysisRequest) -> BTreeMap<CellId, CellAnalysis> {
@@ -131,7 +166,7 @@ fn encode_result(value: Result<impl Serialize, impl Serialize>) -> serde_json::R
 #[cfg(test)]
 mod tests {
     use super::Library;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     #[test]
     fn release_only_evicts_its_own_notebook() {
@@ -150,5 +185,18 @@ mod tests {
         }
         assert_eq!(library.analyzers.len(), 1);
         assert!(library.analyzers.contains_key("two"));
+    }
+
+    #[test]
+    fn distinguishes_request_errors_from_codec_failures() {
+        let mut library = Library::new();
+        assert!(library.call(r#"{"tag":"Missing","payload":null}"#).is_err());
+        let request = json!({
+            "tag": "Decode",
+            "payload": "import marimo\napp = marimo.App()\nunknown()",
+        });
+        let exit: Value =
+            serde_json::from_str(&library.call(&request.to_string()).unwrap()).unwrap();
+        assert_eq!(exit["cause"][0]["error"]["_tag"], "MarimoTools.CodecError");
     }
 }
