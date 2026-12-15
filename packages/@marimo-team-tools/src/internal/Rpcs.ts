@@ -23,36 +23,38 @@ const Setup = Schema.Struct({
 const NotebookCell = Schema.Struct({
   /** Python source without the cell function wrapper. */
   code: Schema.String,
-  /** Use `_` for an anonymous cell. */
+  /** The wrapper name, `_` for anonymous cells, or `*name` for reusable definitions. */
   name: Schema.optionalKey(Schema.String),
   config: Schema.optionalKey(CellConfig),
 }).annotate({ identifier: "NotebookCell" });
 
 /** Describes the contents of a marimo notebook on disk. */
 export const Notebook = Schema.Struct({
-  /** The module-level `with app.setup` block, when present. */
+  /** The module-level `with app.setup` block. A cell named `setup` stays in `cells`. */
   setup: Schema.optionalKey(Setup),
   /** Cells in file order, without editor IDs. */
   cells: Schema.Array(NotebookCell),
-  /** Options that override the defaults for `marimo.App`. */
+  /** Non-default options passed to `marimo.App`, using Python keyword names. */
   app_config: Schema.Record(Schema.String, Schema.Json),
   /** Comments and standalone string literals before `import marimo`, or `null` if absent. */
   header: Schema.NullOr(Schema.String),
 }).annotate({ identifier: "Notebook" });
 export type Notebook = typeof Notebook.Type;
 
-/** An editor cell with a unique, stable ID supplied by the caller. */
 const AnalysisCell = Schema.Struct({
   id: CellId,
   code: Schema.String,
 }).annotate({ identifier: "AnalysisCell" });
+
+/** Source and a stable, caller-assigned ID for one cell or the setup block. */
 export type AnalysisCell = typeof AnalysisCell.Type;
 
-/** The current source of one notebook, with distinct IDs across setup and cells. */
 const AnalysisInput = Schema.Struct({
   setup: Schema.optionalKey(AnalysisCell),
   cells: Schema.Array(AnalysisCell),
 });
+
+/** A complete notebook snapshot with distinct IDs across setup and cells. */
 export type AnalysisInput = typeof AnalysisInput.Type;
 
 const AnalysisRequest = Schema.Struct({
@@ -73,37 +75,38 @@ const Range = Schema.Struct({
   end: Position,
 }).annotate({ identifier: "Range" });
 
-const Related = Schema.Struct({
+const RelatedLocation = Schema.Struct({
   cell_id: CellId,
   range: Schema.NullOr(Range),
   message: Schema.String,
-}).annotate({ identifier: "Related" });
+}).annotate({ identifier: "RelatedLocation" });
 
 const CellDiagnostic = Schema.Struct({
   source: Schema.String,
   kind: Schema.String,
   severity: Schema.Literals(["error", "warning", "information", "hint"]),
   message: Schema.String,
-  /** A location in the cell, or `null` for a diagnostic without a specific location. */
+  /** A range within the cell, or `null` when the diagnostic applies to the whole cell. */
   range: Schema.NullOr(Range),
-  related: Schema.Array(Related),
+  /** Cells involved in a cycle or a duplicate definition. */
+  related: Schema.Array(RelatedLocation),
 }).annotate({ identifier: "CellDiagnostic" });
 
 const CellAnalysis = Schema.Struct({
-  /** Names defined by this cell. */
+  /** Names this cell defines for use in other cells. */
   defs: Schema.Array(Schema.String),
   /** Names this cell reads from other cells. */
   refs: Schema.Array(Schema.String),
   /** IDs of the cells this cell depends on directly. */
   parents: Schema.Array(CellId),
   diagnostics: Schema.Array(CellDiagnostic),
-  /** Occurrences of cell-local names in source order. */
+  /** Occurrences of cell-local names such as `_data`, in source order. */
   local_name_ranges: Schema.Array(Range),
 }).annotate({ identifier: "CellAnalysis" });
 
 const Analysis = Schema.Record(CellId, CellAnalysis);
 
-/** Maps each cell ID to its dependencies, diagnostics, and name ranges for one update. */
+/** Results for one update, including the setup block under its own ID. */
 export type Analysis = typeof Analysis.Type;
 
 const SourceIssue = { range: Range, detail: Schema.String };
@@ -114,17 +117,18 @@ const SourceIssue = { range: Range, detail: Schema.String };
  * Match `reason._tag` to recover. When present, `reason.range` points into
  * the original source using zero-based lines and UTF-16 columns.
  */
-export class DecodeError extends Schema.TaggedError<DecodeError, { readonly brand: unique symbol }>(
-  "DecodeError",
-)("MarimoTools.DecodeError", {
-  reason: Schema.TaggedUnion({
-    InvalidHeader: SourceIssue,
-    MissingApp: {},
-    InvalidApp: SourceIssue,
-    UnsupportedStatement: { range: Range },
-    InvalidCell: SourceIssue,
-  }).annotate({ identifier: "DecodeReason" }),
-}) {
+export class DecodeError extends Schema.TaggedError<DecodeError>("DecodeError")(
+  "MarimoTools.DecodeError",
+  {
+    reason: Schema.TaggedUnion({
+      InvalidHeader: SourceIssue,
+      MissingApp: {},
+      InvalidApp: SourceIssue,
+      UnsupportedStatement: { range: Range },
+      InvalidCell: SourceIssue,
+    }).annotate({ identifier: "DecodeReason" }),
+  },
+) {
   override get message(): string {
     switch (this.reason._tag) {
       case "MissingApp":
@@ -140,32 +144,33 @@ export class DecodeError extends Schema.TaggedError<DecodeError, { readonly bran
 /**
  * Describes why a notebook could not be written as Python source.
  *
- * `InvalidHeader` points into the supplied header. `UnsupportedAppOption`
- * identifies the option by name.
+ * `InvalidHeader` points into the supplied header. `AmbiguousSetup` means
+ * marimo would reopen an unfinished first cell named `setup` as a setup block.
  */
-export class EncodeError extends Schema.TaggedError<EncodeError, { readonly brand: unique symbol }>(
-  "EncodeError",
-)("MarimoTools.EncodeError", {
-  reason: Schema.TaggedUnion({
-    InvalidHeader: SourceIssue,
-    UnsupportedAppOption: { name: Schema.String },
-    AmbiguousSetup: {},
-    InvalidGeneratedSource: { detail: Schema.String },
-  }).annotate({ identifier: "EncodeReason" }),
-}) {
+export class EncodeError extends Schema.TaggedError<EncodeError>("EncodeError")(
+  "MarimoTools.EncodeError",
+  {
+    reason: Schema.TaggedUnion({
+      InvalidHeader: SourceIssue,
+      UnsupportedAppOption: { name: Schema.String },
+      AmbiguousSetup: {},
+      InvalidGeneratedSource: { detail: Schema.String },
+    }).annotate({ identifier: "EncodeReason" }),
+  },
+) {
   override get message(): string {
     switch (this.reason._tag) {
       case "UnsupportedAppOption":
         return `Unsupported app option "${this.reason.name}"`;
       case "AmbiguousSetup":
-        return 'Rename the first cell or fix its syntax. marimo treats an unfinished first cell named "setup" as the setup block.';
+        return "Fix the syntax or rename the first cell to avoid saving it as setup.";
       default:
         return this.reason.detail;
     }
   }
 }
 
-/** Two cells in the same update share an ID. */
+/** Reports the cell ID that appeared twice in an update. */
 export class DuplicateCellId extends Schema.TaggedError<DuplicateCellId>("DuplicateCellId")(
   "MarimoTools.DuplicateCellId",
   { id: CellId },

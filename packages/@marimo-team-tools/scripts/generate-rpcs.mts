@@ -7,7 +7,7 @@ import { type Schema, SchemaRepresentation } from "effect";
 import { Rpcs } from "../src/internal/Rpcs.ts";
 
 type WireType = SchemaRepresentation.Representation;
-const records = new Map<string, string>();
+const declarations = new Map<string, string>();
 
 /** Maps the encoded schema to the Rust type used by Serde. */
 function rustType(type: WireType): string {
@@ -21,24 +21,26 @@ function rustType(type: WireType): string {
       return "i64";
     case "Null":
       return "()";
-    case "Never":
-      return "std::convert::Infallible";
     case "Reference":
       return type.$ref;
     case "Arrays":
-      if (!type.elements.length && type.rest.length === 1) return `Vec<${rustType(type.rest[0])}>`;
+      if (type.elements.length === 0 && type.rest.length === 1) {
+        return `Vec<${rustType(type.rest[0])}>`;
+      }
       break;
     case "Objects": {
       const [index] = type.indexSignatures;
-      if (!type.propertySignatures.length && type.indexSignatures.length === 1)
+      if (type.propertySignatures.length === 0 && type.indexSignatures.length === 1) {
         return `BTreeMap<${rustType(index.parameter)}, ${rustType(index.type)}>`;
+      }
       break;
     }
     case "Union": {
       const inner = type.types.filter((t) => t._tag !== "Null");
       if (inner.length === 1 && type.types.length === 2) return `Option<${rustType(inner[0])}>`;
-      if (type.types.every((t) => t._tag === "Literal" && typeof t.literal === "string"))
+      if (type.types.every((t) => t._tag === "Literal" && typeof t.literal === "string")) {
         return "String";
+      }
       break;
     }
     case "Declaration":
@@ -47,7 +49,7 @@ function rustType(type: WireType): string {
   throw new Error(`Unsupported Rust RPC schema: ${type._tag}`);
 }
 
-function recordFields(type: SchemaRepresentation.Objects, visibility: "pub " | "") {
+function renderFields(type: SchemaRepresentation.Objects, visibility: "pub " | "") {
   let tag = "";
   const fields: string[] = [];
   for (const field of type.propertySignatures) {
@@ -67,11 +69,11 @@ function recordFields(type: SchemaRepresentation.Objects, visibility: "pub " | "
 }
 
 /** Tagged unions become internally tagged Serde enums, including variants with no fields. */
-function renderRecord(name: string, type: WireType) {
+function renderDeclaration(name: string, type: WireType) {
   const derive = "#[derive(Clone, Debug, Deserialize, Serialize)]";
   if (type._tag === "Union" && type.types.every((t) => t._tag === "Objects")) {
     const variants = type.types.map((variant) => {
-      const { tag, fields } = recordFields(variant, "");
+      const { tag, fields } = renderFields(variant, "");
       if (!tag) throw new Error(`Expected a tagged variant in ${name}`);
       return fields ? `${tag} { ${fields} },` : `${tag},`;
     });
@@ -82,7 +84,7 @@ ${variants.join("\n")}
 }`;
   }
   if (type._tag !== "Objects") return `pub(crate) type ${name} = ${rustType(type)};`;
-  const { tag, fields } = recordFields(type, "pub ");
+  const { tag, fields } = renderFields(type, "pub ");
   const serde = tag ? `#[serde(tag = "_tag", rename = ${JSON.stringify(tag)})]\n` : "";
   return `${derive}
 ${serde}pub(crate) struct ${name} {
@@ -90,48 +92,50 @@ ${fields}
 }`;
 }
 
-/** Keep the schema name when Effect describes its encoded form. */
+/** Emits each named type once, even when several operations share it. */
 function renderType(schema: Schema.Top) {
   const { representation, references } = SchemaRepresentation.toRepresentation(schema.ast, {
     referencePolicy: ({ identifier }) => identifier?.replace(/Encoded$/, ""),
   });
   for (const [name, type] of Object.entries(references)) {
-    if (!records.has(name)) records.set(name, renderRecord(name, type));
+    if (!declarations.has(name)) declarations.set(name, renderDeclaration(name, type));
   }
   return rustType(representation);
 }
 
-const operations = [...Rpcs.requests.values()].map((rpc) => ({
-  tag: rpc._tag,
-  handler: rpc._tag.replace(/(?!^)([A-Z])/g, "_$1").toLowerCase(),
-  payload: renderType(rpc.payloadSchema),
-  success: renderType(rpc.successSchema),
-  error: renderType(rpc.errorSchema),
-}));
+const variants: string[] = [];
+const methods: string[] = [];
+const dispatchArms: string[] = [];
 
-const variants = operations.map(({ tag, payload }) => `${tag}(${payload}),`);
-const methods = operations.map(({ handler, payload, success, error }) => {
-  const output = error === "std::convert::Infallible" ? success : `Result<${success}, ${error}>`;
-  return `fn ${handler}(&mut self, payload: ${payload})${output === "()" ? "" : " -> " + output};`;
-});
-const dispatchArms = operations.map(({ tag, handler, error, success }) => {
-  if (success === "()" && error === "std::convert::Infallible")
-    return `Request::${tag}(payload) => { self.${handler}(payload); encode_success(()) },`;
-  const encode = error === "std::convert::Infallible" ? "encode_success" : "encode_result";
-  return `Request::${tag}(payload) => ${encode}(self.${handler}(payload)),`;
-});
+for (const rpc of Rpcs.requests.values()) {
+  const tag = rpc._tag;
+  const handler = tag.replace(/(?!^)([A-Z])/g, "_$1").toLowerCase();
+  const payload = renderType(rpc.payloadSchema);
+  const success = renderType(rpc.successSchema);
+  const error = rpc.errorSchema.ast._tag === "Never" ? undefined : renderType(rpc.errorSchema);
+  const output = error ? `Result<${success}, ${error}>` : success;
+
+  variants.push(`${tag}(${payload}),`);
+  const returnType = output === "()" ? "" : ` -> ${output}`;
+  methods.push(`fn ${handler}(&mut self, payload: ${payload})${returnType};`);
+
+  const call = `self.${handler}(payload)`;
+  const encode = error ? "encode_result" : "encode_success";
+  const response = output === "()" ? `{ ${call}; encode_success(()) }` : `${encode}(${call})`;
+  dispatchArms.push(`Request::${tag}(payload) => ${response},`);
+}
 
 process.stdout
   .write(`// Generated from @marimo-team/tools RPC schemas by \`just codegen\`. Do not edit.
 //! Request and response types shared by the notebook reader, writer, and analyzer.
 //!
-//! The Effect schemas specify the JSON field names. Optional fields may be
-//! absent, while nullable fields use an explicit JSON null.
+//! Each RPC schema supplies the JSON field names. On write, Serde omits
+//! absent optional fields and keeps nulls for nullable fields.
 use std::collections::BTreeMap;
 use serde::{Deserialize,Serialize};
 use super::{encode_success, encode_result};
 
-${[...records.values()].join("\n\n")}
+${[...declarations.values()].join("\n\n")}
 
 #[derive(Deserialize)]
 #[serde(tag="tag", content="payload")]

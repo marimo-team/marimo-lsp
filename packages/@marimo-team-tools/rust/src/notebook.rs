@@ -6,7 +6,7 @@
 //! [`encode`] computes a new wrapper because other cells may have
 //! changed which names the cell needs to accept or return.
 
-use super::analysis::{self, CellFacts, ModuleBindings};
+use super::analysis::{self, CellFacts, CellRole, ModuleBindings};
 use super::generated::{
     CellConfig, DecodeReason, EncodeReason, Notebook, NotebookCell, Range, Setup,
 };
@@ -214,16 +214,15 @@ fn dedent_cell(lines: &str, tokens: &Tokens, offset: usize) -> String {
             );
         }
     }
-    let mut pos = 0;
+    let mut line_start = 0;
     let mut result = String::with_capacity(lines.len());
     for line in lines.split_inclusive('\n') {
-        let original = protected_lines.contains(&pos);
-        result.push_str(if original {
+        result.push_str(if protected_lines.contains(&line_start) {
             line
         } else {
             line.strip_prefix(indent).unwrap_or(line)
         });
-        pos += line.len();
+        line_start += line.len();
     }
     result
 }
@@ -278,20 +277,17 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
     // A syntax error in one cell need not prevent us from opening the rest.
     let tree = parse_unchecked_source(source, PySourceType::Python);
     let statements = &tree.syntax().body;
-    let mut setup = None;
-    let mut cells = vec![];
-    let import = statements.iter().enumerate().find_map(|(i, s)| {
-        if let Stmt::Import(stmt) = s
-            && let [alias] = stmt.names.as_slice()
-            && alias.name.as_str() == "marimo"
-        {
-            Some((i, alias.asname.as_ref().map_or("marimo", |n| n.as_str())))
-        } else {
-            None
-        }
+    let import = statements.iter().enumerate().find_map(|(index, stmt)| {
+        let [alias] = stmt.as_import_stmt()?.names.as_slice() else {
+            return None;
+        };
+        (alias.name.as_str() == "marimo")
+            .then(|| (index, alias.asname.as_ref().unwrap_or(&alias.name).as_str()))
     });
     let (import_index, marimo_name) = import.unwrap_or((statements.len(), "marimo"));
-    let mut app = None;
+    let mut app_config = None;
+    let mut setup = None;
+    let mut cells = vec![];
     for (i, stmt) in statements.iter().enumerate().skip(import_index + 1) {
         let mut end = statements
             .get(i + 1)
@@ -318,6 +314,7 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
                 hide_code: config.hide_code,
             })
         };
+        let can_start_setup = setup.is_none() && cells.is_empty();
         let (name, code, config) = match stmt {
             Stmt::Assign(assignment)
                 if assignment.targets.len() == 1
@@ -327,7 +324,7 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
                 continue;
             }
             Stmt::Assign(assignment)
-                if app.is_none()
+                if app_config.is_none()
                     && assignment.targets.len() == 1
                     && &source[assignment.targets[0].range()] == "app" =>
             {
@@ -345,22 +342,18 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
                     .ok_or_else(|| invalid_app("Expected marimo.App()".into()))?;
                 let mut options = parse_keywords(source, &call.arguments).map_err(invalid_app)?;
                 options.retain(|k, v| is_app_override(k, v));
-                app = Some(options);
+                app_config = Some(options);
                 continue;
             }
-            _ if app.is_none() => return Err(DecodeReason::MissingApp),
-            Stmt::With(with_stmt)
-                if setup.is_none() && cells.is_empty() && with_stmt.items.len() == 1 =>
-            {
+            _ if app_config.is_none() => return Err(DecodeReason::MissingApp),
+            Stmt::With(with_stmt) if can_start_setup && with_stmt.items.len() == 1 => {
                 let expr = &with_stmt.items[0].context_expr;
                 let mut code = cell_body(source, tree.tokens(), expr.end(), end, &with_stmt.body)
                     .map_err(invalid_cell)?;
-                if matches!(with_stmt.body.as_slice(), [Stmt::Pass(_)]) {
-                    code = code
-                        .strip_suffix("pass")
-                        .unwrap_or(&code)
-                        .trim_end()
-                        .to_owned();
+                if matches!(with_stmt.body.as_slice(), [Stmt::Pass(_)])
+                    && let Some(comments) = code.strip_suffix("pass")
+                {
+                    code.truncate(comments.trim_end().len());
                 }
                 let config = parse_cell_config(source, expr, "app.setup").map_err(invalid_cell)?;
                 setup = Some(setup_block(code, config)?);
@@ -368,8 +361,8 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
             }
             Stmt::FunctionDef(function) => {
                 let decorator = app_decorator(&function.decorator_list).map_err(invalid_cell)?;
-                // A leading '*' marks a reusable definition in the editor.
-                // Its source includes the definition itself.
+                // Reusable definitions include their own signature. A leading
+                // '*' distinguishes them from a cell with the same name.
                 if source[decorator.range()].starts_with("@app.function") {
                     (
                         format!("*{}", function.name),
@@ -378,19 +371,15 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
                             .map_err(invalid_cell)?,
                     )
                 } else {
+                    let signature_end = function
+                        .returns
+                        .as_ref()
+                        .map_or(function.parameters.end(), |annotation| annotation.end());
+                    let code = cell_body(source, tree.tokens(), signature_end, end, &function.body)
+                        .map_err(invalid_cell)?;
                     (
                         function.name.to_string(),
-                        cell_body(
-                            source,
-                            tree.tokens(),
-                            function
-                                .returns
-                                .as_ref()
-                                .map_or(function.parameters.end(), |r| r.end()),
-                            end,
-                            &function.body,
-                        )
-                        .map_err(invalid_cell)?,
+                        code,
                         parse_cell_config(source, &decorator.expression, "app.cell")
                             .map_err(invalid_cell)?,
                     )
@@ -430,7 +419,7 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
                 };
                 let config = cell_config(options).map_err(invalid_cell)?;
                 // Only a leading placeholder uses its name to identify unfinished setup.
-                if setup.is_none() && cells.is_empty() && name == "setup" {
+                if can_start_setup && name == "setup" {
                     setup = Some(setup_block(code, config)?);
                     continue;
                 }
@@ -455,7 +444,7 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
             config: Some(config),
         });
     }
-    if app.is_none() && import.is_some() {
+    if app_config.is_none() && import.is_some() {
         return Err(DecodeReason::MissingApp);
     }
     let preamble = statements
@@ -474,7 +463,7 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
     Ok(Notebook {
         setup,
         cells,
-        app_config: app.unwrap_or_default(),
+        app_config: app_config.unwrap_or_default(),
         header,
     })
 }
@@ -594,8 +583,10 @@ fn format_cell(
         None | Some("" | "__") => "_",
         Some(name) => name,
     };
+    let placeholder =
+        |name| format_unparsable_cell(&cell.code, name, format_cell_options(cell, true));
     if facts.error.is_some() {
-        return format_unparsable_cell(&cell.code, name, format_cell_options(cell, true));
+        return placeholder(name);
     }
     let args = format_cell_options(cell, false);
     let config = if args.is_empty() {
@@ -603,34 +594,24 @@ fn format_cell(
     } else {
         format!("({})", args.join(", "))
     };
-    let async_prefix = if facts.is_async { "async " } else { "" };
-    if let Some(kind) = facts.definition_kind
-        && let Some(defined_name) = facts.definitions.keys().next()
-        && module.globals.contains(defined_name.as_str())
-    {
+    if let Some((kind, defined_name)) = module.reusable_definition(facts) {
         let code = cell.code.trim();
         if code.ends_with('\\') {
-            return format_unparsable_cell(
-                &cell.code,
-                defined_name,
-                format_cell_options(cell, true),
-            );
+            return placeholder(defined_name);
         }
         return format!("@app.{kind}{config}\n{code}");
     }
-    let parameters: Vec<_> = facts
-        .reads
-        .iter()
-        .map(String::as_str)
-        .filter(|n| !facts.definitions.contains_key(*n) && !module.globals.contains(n))
-        .map(|n| match annotations.get(n) {
-            Some(annotation) => format!("{n}: {annotation}"),
-            None => n.to_owned(),
+    let parameters: Vec<_> = module
+        .parameters(facts)
+        .map(|name| match annotations.get(name) {
+            Some(annotation) => format!("{name}: {annotation}"),
+            None => name.to_owned(),
         })
         .collect();
     // If a definition lost its reusable status, drop the editor's '*' marker
     // and use the anonymous wrapper name.
     let name = if name.starts_with('*') { "_" } else { name };
+    let async_prefix = if facts.is_async { "async " } else { "" };
     let mut lines = vec![
         format!("@app.cell{config}"),
         format_arguments(&format!("{async_prefix}def {name}"), &parameters, ":"),
@@ -639,12 +620,7 @@ fn format_cell(
         let code = super::markdown::format_call(&cell.code);
         lines.push(indent(code.as_deref().unwrap_or(&cell.code)));
     }
-    let returns: Vec<_> = facts
-        .definitions
-        .keys()
-        .map(String::as_str)
-        .filter(|n| module.reads.contains(n))
-        .collect();
+    let returns: Vec<_> = module.returns(facts).collect();
     if !returns.is_empty() || facts.needs_bare_return {
         if facts.blank_line_before_return {
             lines.push(String::new());
@@ -666,7 +642,7 @@ fn format_cell(
 }
 
 /// Quotes a type annotation if a name in it is unavailable at module scope.
-fn format_annotation(annotation: &str, globals: &BTreeSet<&str>) -> String {
+fn format_annotation(annotation: &str, module: &ModuleBindings) -> String {
     let Ok(parsed) = parse_module(annotation) else {
         return annotation.to_owned();
     };
@@ -677,11 +653,7 @@ fn format_annotation(annotation: &str, globals: &BTreeSet<&str>) -> String {
     let mut needs_quotes = false;
     ruff_python_ast::helpers::any_over_expr(&stmt.value, |expr| {
         match expr {
-            Expr::Name(n)
-                if !analysis::is_builtin(n.id.as_str()) && !globals.contains(n.id.as_str()) =>
-            {
-                needs_quotes = true
-            }
+            Expr::Name(name) if !module.resolves_annotation_name(&name.id) => needs_quotes = true,
             Expr::StringLiteral(s) => literals.push((s.range(), s.value.to_str().to_owned())),
             _ => {}
         }
@@ -765,17 +737,17 @@ pub(crate) fn encode(notebook: &Notebook) -> Result<String, EncodeReason> {
     let setup_facts = notebook
         .setup
         .as_ref()
-        .map(|setup| analysis::analyze_cell(&setup.code, true));
-    let cells: Vec<_> = notebook
+        .map(|setup| analysis::analyze_cell(&setup.code, CellRole::Setup));
+    let cell_facts: Vec<_> = notebook
         .cells
         .iter()
-        .map(|cell| analysis::analyze_cell(&cell.code, false))
+        .map(|cell| analysis::analyze_cell(&cell.code, CellRole::Regular))
         .collect();
-    let facts = setup_facts.iter().chain(&cells);
+    let facts = setup_facts.iter().chain(&cell_facts);
     let module = ModuleBindings::resolve(facts.clone());
     let annotations = facts
         .flat_map(|facts| &facts.annotations)
-        .map(|(n, annotation)| (n.as_str(), format_annotation(annotation, &module.globals)))
+        .map(|(name, annotation)| (name.as_str(), format_annotation(annotation, &module)))
         .collect();
 
     source.push_str("\n\n");
@@ -784,20 +756,21 @@ pub(crate) fn encode(notebook: &Notebook) -> Result<String, EncodeReason> {
         source.push_str("\n\n");
     }
 
-    let mut blocks = Vec::new();
-    for (cell, facts) in notebook.cells.iter().zip(&cells) {
+    source.push('\n');
+    for (index, (cell, facts)) in notebook.cells.iter().zip(&cell_facts).enumerate() {
         // marimo would reopen this placeholder as the setup block.
         if notebook.setup.is_none()
-            && blocks.is_empty()
+            && index == 0
             && cell.name.as_deref() == Some("setup")
             && facts.error.is_some()
         {
             return Err(EncodeReason::AmbiguousSetup);
         }
-        blocks.push(format_cell(cell, facts, &module, &annotations));
+        if index > 0 {
+            source.push_str("\n\n\n");
+        }
+        source.push_str(&format_cell(cell, facts, &module, &annotations));
     }
-    source.push('\n');
-    source.push_str(&blocks.join("\n\n\n"));
     source.push_str("\n\n\nif __name__ == \"__main__\":\n    app.run()\n");
     parse_module(&source[header.len()..]).map_err(|e| EncodeReason::InvalidGeneratedSource {
         detail: e.to_string(),

@@ -1,8 +1,7 @@
 //! Read, write, and analyze marimo notebooks without running Python.
 //!
-//! Suppose you want to change the first cell in a notebook. Use `Decode` to
-//! get the cells in file order, edit the cell's source and pass the notebook
-//! back to `Encode`.
+//! [`Library`] accepts JSON requests. To edit a notebook, decode its Python
+//! source, change a cell, then encode the updated notebook.
 //!
 //! ```
 //! use marimo_wasm::Library;
@@ -17,10 +16,9 @@
 //!     x = 1
 //! "#;
 //! let request = json!({"tag": "Decode", "payload": source});
-//! let reply: Value = serde_json::from_str(&library.call(&request.to_string())?)?;
-//! assert_eq!(reply["value"]["cells"][0]["code"], "x = 1");
-//!
-//! let mut notebook = reply["value"].clone();
+//! let mut reply: Value = serde_json::from_str(&library.call(&request.to_string())?)?;
+//! let notebook = &mut reply["value"];
+//! assert_eq!(notebook["cells"][0]["code"], "x = 1");
 //! notebook["cells"][0]["code"] = json!("x = 2");
 //! let request = json!({"tag": "Encode", "payload": notebook});
 //! let reply: Value = serde_json::from_str(&library.call(&request.to_string())?)?;
@@ -29,12 +27,8 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! The writer infers the arguments and return values of each cell from
-//! the names it reads and defines. Saving can change formatting or drop
-//! unsupported options. Try the experimental writer on a copy first.
-//!
-//! To find out which cells depend on each other, see the example on
-//! [`Library::call`]. Only analysis requires cell IDs.
+//! Encoding rebuilds cell signatures and can change formatting or omit
+//! unsupported options. See [`Library::call`] for dependency analysis.
 #![warn(missing_docs)]
 
 mod analysis;
@@ -55,11 +49,10 @@ use wasm_bindgen::prelude::*;
 
 /// A marimo notebook reader, writer, and incremental analyzer.
 ///
-/// Use a distinct key for each notebook. On every edit, send all cells in
-/// order, keeping each cell's ID stable across edits and moves. Omit a cell
-/// to delete it. Call `ReleaseAnalysis` when the notebook closes.
-///
-/// Reading and writing a notebook requires no key and leaves the cache alone.
+/// Share one library across notebooks. For analysis, give each open notebook
+/// its own key and send its full contents after every edit. Keep cell IDs
+/// stable across edits and moves. Call `ReleaseAnalysis` when the notebook
+/// closes. Reading and writing need neither a key nor cell IDs.
 #[derive(Default)]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 pub struct Library {
@@ -76,8 +69,7 @@ impl Library {
 
     /// Runs one request and returns its response as JSON.
     ///
-    /// Each request has a `tag` that selects the operation and a `payload`
-    /// that supplies its input.
+    /// Pass a JSON object with a `tag` and a `payload`.
     ///
     /// | Tag | Payload | Result |
     /// | --- | --- | --- |
@@ -86,16 +78,15 @@ impl Library {
     /// | `Analyze` | A notebook `key`, optional `setup`, and `cells` | Analysis by cell ID |
     /// | `ReleaseAnalysis` | A notebook key | `null` |
     ///
-    /// A successful response has `_tag` set to `Success` and the result in
-    /// `value`. A failure has `_tag` set to `Failure` and the error in
-    /// `cause[0].error`. Analysis rejects duplicate IDs across setup and cells.
-    /// Codec errors identify the failure with `reason._tag`. Source ranges
-    /// use zero-based lines and UTF-16 columns.
+    /// On success, `_tag` is `Success` and `value` holds the result. A rejected
+    /// notebook or duplicate ID produces a `Failure` with the error in
+    /// `cause[0].error`. Syntax errors during analysis appear in the cell's
+    /// diagnostics. Ranges use zero-based lines and UTF-16 columns.
     ///
     /// # Errors
     ///
-    /// Returns an error if the request cannot be decoded or the response
-    /// cannot be serialized. In JavaScript this throws an exception.
+    /// Returns `Err` for a malformed request or a response that cannot be
+    /// serialized. The JavaScript bindings throw in these cases.
     ///
     /// # Example
     ///
@@ -143,7 +134,7 @@ impl RpcHandler for Library {
         self.analyzers
             .entry(request.key)
             .or_default()
-            .analyze(request.setup, request.cells)
+            .update(request.setup, request.cells)
     }
 
     fn release_analysis(&mut self, key: String) {

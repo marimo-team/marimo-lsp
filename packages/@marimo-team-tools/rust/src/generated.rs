@@ -1,8 +1,8 @@
 // Generated from @marimo-team/tools RPC schemas by `just codegen`. Do not edit.
 //! Request and response types shared by the notebook reader, writer, and analyzer.
 //!
-//! The Effect schemas specify the JSON field names. Optional fields may be
-//! absent, while nullable fields use an explicit JSON null.
+//! Each RPC schema supplies the JSON field names. On write, Serde omits
+//! absent optional fields and keeps nulls for nullable fields.
 use super::{encode_result, encode_success};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -103,7 +103,7 @@ pub(crate) struct AnalysisRequest {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct Related {
+pub(crate) struct RelatedLocation {
     pub cell_id: CellId,
     pub range: Option<Range>,
     pub message: String,
@@ -116,7 +116,7 @@ pub(crate) struct CellDiagnostic {
     pub severity: String,
     pub message: String,
     pub range: Option<Range>,
-    pub related: Vec<Related>,
+    pub related: Vec<RelatedLocation>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

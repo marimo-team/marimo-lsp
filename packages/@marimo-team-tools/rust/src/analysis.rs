@@ -8,7 +8,7 @@
 use super::{
     generated::{
         AnalysisCell, CellAnalysis, CellDiagnostic, CellId, DuplicateCellId, Position, Range,
-        Related,
+        RelatedLocation,
     },
     scope,
 };
@@ -20,13 +20,21 @@ use ruff_source_file::{LineIndex, PositionEncoding};
 use ruff_text_size::{Ranged, TextRange};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Names, diagnostics, and formatting decisions derived from one cell.
+/// The cell's role determines which names enter the module and where lazy imports are legal.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum CellRole {
+    Setup,
+    #[default]
+    Regular,
+}
+
+/// Information that stays valid until a cell's source or role changes.
 #[derive(Default)]
 pub(crate) struct CellFacts {
-    pub(crate) is_setup: bool,
-    pub(crate) definitions: BTreeMap<String, Range>,
+    role: CellRole,
+    definitions: BTreeMap<String, Range>,
     /// Names to resolve against the notebook, including possible builtins.
-    pub(crate) reads: BTreeSet<String>,
+    reads: BTreeSet<String>,
     /// Source text of type annotations to carry into other cells' signatures.
     pub(crate) annotations: BTreeMap<String, String>,
     /// Why the definition cannot be reused, independent of its dependencies.
@@ -35,7 +43,7 @@ pub(crate) struct CellFacts {
     pub(crate) blank_line_before_return: bool,
     pub(crate) needs_bare_return: bool,
     /// The marimo decorator to use if this function or class can be reused.
-    pub(crate) definition_kind: Option<&'static str>,
+    definition_kind: Option<&'static str>,
     pub(crate) error: Option<CellDiagnostic>,
     local_name_ranges: Vec<Range>,
     /// Names needed while evaluating the definition itself.
@@ -46,7 +54,7 @@ fn error_diagnostic(
     kind: &str,
     message: String,
     range: Option<Range>,
-    related: Vec<Related>,
+    related: Vec<RelatedLocation>,
 ) -> CellDiagnostic {
     CellDiagnostic {
         kind: kind.into(),
@@ -76,16 +84,28 @@ impl Range {
 }
 
 /// Parses one cell and resolves locations relative to its source.
-pub(crate) fn analyze_cell(code: &str, is_setup: bool) -> CellFacts {
+pub(crate) fn analyze_cell(code: &str, role: CellRole) -> CellFacts {
     let parsed = parse_unchecked_source(code, PySourceType::Python);
     let body = &parsed.syntax().body;
     let lines = LineIndex::from_source_text(code);
     let range = |span| Range::from_span(code, &lines, span);
-    let cell = scope::collect_names(body, is_setup);
+    let cell = scope::collect_names(body, role == CellRole::Setup);
     let mut facts = CellFacts {
-        is_setup,
+        role,
         ..Default::default()
     };
+    if let Some(star) = cell.star_import {
+        facts.error = Some(error_diagnostic(
+            "invalid-syntax",
+            format!(
+                "line {} SyntaxError: Importing symbols with `import *` is not allowed in marimo.",
+                lines.line_index(star.start()).get()
+            ),
+            None,
+            vec![],
+        ));
+        return facts;
+    }
     let syntax_error = |message, offset| {
         Some(error_diagnostic(
             "invalid-syntax",
@@ -94,8 +114,7 @@ pub(crate) fn analyze_cell(code: &str, is_setup: bool) -> CellFacts {
             vec![],
         ))
     };
-    let parse_error = parsed.errors().first();
-    if let Some(error) = parse_error {
+    if let Some(error) = parsed.errors().first() {
         let mut offset = error.location.start();
         // CPython points at the start of a comment after a trailing dot.
         let before = &code[..offset.to_usize()];
@@ -132,29 +151,10 @@ pub(crate) fn analyze_cell(code: &str, is_setup: bool) -> CellFacts {
             _ => "invalid syntax".into(),
         };
         facts.error = syntax_error(message, offset);
-    }
-    if let Some(star) = cell.star_import {
-        facts.error = Some(error_diagnostic(
-            "invalid-syntax",
-            format!(
-                "line {} SyntaxError: Importing symbols with `import *` is not allowed in marimo.",
-                lines.line_index(star.start()).get()
-            ),
-            None,
-            vec![],
-        ));
-        return facts;
-    }
-    if facts.error.is_none()
-        && let Some((message, location)) = cell.error
-    {
-        facts.error = syntax_error(message, location.start());
-    }
-    // While the user is typing `x.` or `x =`, Ruff can still tell us
-    // which local names to highlight. Other errors may change the scope.
-    if let Some(error) = parse_error {
-        let prefix = &code[..error.location.start().to_usize()];
-        let previous = prefix
+
+        // Keep local highlights while the user is typing `x.` or `x =`.
+        // Other syntax errors can change the scope of the rest of the cell.
+        let previous = before
             .lines()
             .last()
             .unwrap_or_default()
@@ -165,6 +165,8 @@ pub(crate) fn analyze_cell(code: &str, is_setup: bool) -> CellFacts {
         if !previous.ends_with(['.', '=']) {
             return facts;
         }
+    } else if let Some((message, location)) = cell.error {
+        facts.error = syntax_error(message, location.start());
     }
     // Only the first binding supplies the annotation for dependent cells.
     for stmt in body {
@@ -204,13 +206,11 @@ pub(crate) fn analyze_cell(code: &str, is_setup: bool) -> CellFacts {
     facts.eager_reads = cell.eager_reads;
     facts.is_async = cell.is_async;
     facts.definition_kind = match body.as_slice() {
+        _ if facts.definitions.len() > 1 => None,
         [Stmt::FunctionDef(_)] => Some("function"),
         [Stmt::ClassDef(_)] => Some("class_definition"),
         _ => None,
     };
-    if facts.definitions.len() > 1 {
-        facts.definition_kind = None;
-    }
     let trailing_comment = code
         .trim_end()
         .lines()
@@ -237,8 +237,8 @@ pub(crate) fn analyze_cell(code: &str, is_setup: bool) -> CellFacts {
     facts
 }
 
-/// Checks the names supplied by the bundled Python runtime and marimo.
-pub(crate) fn is_builtin(name: &str) -> bool {
+/// Names available in Python 3.13 or supplied by marimo.
+fn is_builtin(name: &str) -> bool {
     ruff_python_stdlib::builtins::is_python_builtin(name, 13, false)
         || matches!(
             name,
@@ -254,9 +254,9 @@ pub(crate) fn is_builtin(name: &str) -> bool {
 /// imported from another Python module.
 #[derive(Default)]
 pub(crate) struct ModuleBindings<'a> {
-    pub(crate) globals: BTreeSet<&'a str>,
+    globals: BTreeSet<&'a str>,
     /// Names read anywhere in the notebook, used to choose cell return values.
-    pub(crate) reads: BTreeSet<&'a str>,
+    reads: BTreeSet<&'a str>,
     reuse_blockers: BTreeMap<&'a str, String>,
 }
 
@@ -272,7 +272,7 @@ impl<'a> ModuleBindings<'a> {
         for facts in cells {
             defined.extend(facts.definitions.keys().map(String::as_str));
             module.reads.extend(facts.reads.iter().map(String::as_str));
-            if facts.is_setup {
+            if facts.role == CellRole::Setup {
                 module
                     .globals
                     .extend(facts.definitions.keys().map(String::as_str));
@@ -359,6 +359,37 @@ impl<'a> ModuleBindings<'a> {
         self.globals.contains(name)
     }
 
+    /// Returns the decorator and name for a definition that can live at module scope.
+    pub(crate) fn reusable_definition(
+        &self,
+        cell: &'a CellFacts,
+    ) -> Option<(&'static str, &'a str)> {
+        let kind = cell.definition_kind?;
+        let name = cell.definitions.keys().next()?.as_str();
+        self.globals.contains(name).then_some((kind, name))
+    }
+
+    /// A wrapper receives only names it cannot resolve locally or at module scope.
+    pub(crate) fn parameters(&self, cell: &'a CellFacts) -> impl Iterator<Item = &'a str> {
+        cell.reads
+            .iter()
+            .map(String::as_str)
+            .filter(|name| !cell.definitions.contains_key(*name) && !self.globals.contains(name))
+    }
+
+    /// A wrapper returns only names read in the notebook.
+    pub(crate) fn returns(&self, cell: &'a CellFacts) -> impl Iterator<Item = &'a str> {
+        cell.definitions
+            .keys()
+            .map(String::as_str)
+            .filter(|name| self.reads.contains(name))
+    }
+
+    /// Annotations can use builtins even if no cell reads them directly.
+    pub(crate) fn resolves_annotation_name(&self, name: &str) -> bool {
+        is_builtin(name) || self.globals.contains(name)
+    }
+
     fn reuse_hint(&self, facts: &CellFacts) -> Option<CellDiagnostic> {
         facts.definition_kind?;
         let reason = facts.reuse_blocker.or_else(|| {
@@ -396,26 +427,31 @@ impl NotebookAnalyzer {
     ///
     /// Each cell needs a distinct ID. A cell can move without being
     /// parsed again if its ID, source, and setup status stay the same.
-    pub(crate) fn analyze(
+    pub(crate) fn update(
         &mut self,
         setup: Option<AnalysisCell>,
         cells: Vec<AnalysisCell>,
     ) -> Result<BTreeMap<CellId, CellAnalysis>, DuplicateCellId> {
-        let mut next_cache = IndexMap::with_capacity(cells.len() + usize::from(setup.is_some()));
-        let setup = setup.into_iter().map(|cell| (cell, true));
-        let cells = cells.into_iter().map(|cell| (cell, false));
-        for (cell, is_setup) in setup.chain(cells) {
+        let setup = setup.into_iter().map(|cell| (cell, CellRole::Setup));
+        let cells = cells.into_iter().map(|cell| (cell, CellRole::Regular));
+        let mut next_cache = IndexMap::with_capacity(setup.len() + cells.len());
+        for (cell, role) in setup.chain(cells) {
             if next_cache.contains_key(&cell.id) {
                 return Err(DuplicateCellId { id: cell.id });
             }
             let facts = self
                 .cache
                 .swap_remove(&cell.id)
-                .filter(|(code, facts)| code == &cell.code && facts.is_setup == is_setup)
-                .map_or_else(|| analyze_cell(&cell.code, is_setup), |(_, facts)| facts);
+                .filter(|(code, facts)| code == &cell.code && facts.role == role)
+                .map_or_else(|| analyze_cell(&cell.code, role), |(_, facts)| facts);
             next_cache.insert(cell.id, (cell.code, facts));
         }
         self.cache = next_cache;
+        Ok(self.analyze())
+    }
+
+    /// Rebuilds the graph even when an edit changed only the order of cells.
+    fn analyze(&self) -> BTreeMap<CellId, CellAnalysis> {
         let mut defining_cells: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (id, (_, facts)) in &self.cache {
             for name in facts.definitions.keys() {
@@ -458,7 +494,7 @@ impl NotebookAnalyzer {
                 if owners.len() > 1 {
                     let related = owners
                         .iter()
-                        .map(|&owner| Related {
+                        .map(|&owner| RelatedLocation {
                             cell_id: owner.to_owned(),
                             message: format!("Defines {name}"),
                             range: self.cache[owner].1.definitions.get(name).cloned(),
@@ -473,7 +509,7 @@ impl NotebookAnalyzer {
                 }
             }
             if diagnostics.is_empty()
-                && !facts.is_setup
+                && facts.role == CellRole::Regular
                 && let Some(hint) = module.reuse_hint(facts)
             {
                 diagnostics.push(hint);
@@ -516,7 +552,7 @@ impl NotebookAnalyzer {
         for cycle in cycles.into_iter().rev() {
             let related = cycle
                 .iter()
-                .map(|(id, message)| Related {
+                .map(|(id, message)| RelatedLocation {
                     cell_id: id.to_string(),
                     message: message.clone(),
                     range: None,
@@ -534,6 +570,6 @@ impl NotebookAnalyzer {
                 diagnostics.insert(at, finding.clone());
             }
         }
-        Ok(analyses)
+        analyses
     }
 }

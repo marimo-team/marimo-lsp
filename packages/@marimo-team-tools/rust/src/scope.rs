@@ -9,7 +9,7 @@ use ruff_python_ast::{
     self as ast, Expr, ExprContext, Pattern, Stmt,
     visitor::{self, Visitor},
 };
-use ruff_text_size::{Ranged, TextRange};
+use ruff_text_size::{Ranged, TextRange, TextSize};
 use std::collections::BTreeSet;
 
 /// Returns true for names like `_x` and `__` that marimo keeps private to a cell.
@@ -30,7 +30,7 @@ pub(crate) struct CellNames {
     pub(crate) eager_reads: BTreeSet<String>,
     pub(crate) is_async: bool,
     /// Used to decide whether to leave a blank line before the final return.
-    pub(crate) last_definition_end: Option<ruff_text_size::TextSize>,
+    pub(crate) last_definition_end: Option<TextSize>,
     pub(crate) star_import: Option<TextRange>,
     pub(crate) error: Option<(String, TextRange)>,
 }
@@ -406,21 +406,21 @@ impl<'a> Visitor<'a> for ScopeVisitor {
             | Expr::SetComp(ast::ExprSetComp {
                 generators, elt, ..
             }) => {
-                self.with_comprehension(ScopeKind::Comprehension, generators, |v| {
-                    v.visit_expr(elt)
+                self.with_comprehension(ScopeKind::Comprehension, generators, |visitor| {
+                    visitor.visit_expr(elt)
                 });
             }
             Expr::DictComp(dict) => {
-                self.with_comprehension(ScopeKind::Comprehension, &dict.generators, |v| {
+                self.with_comprehension(ScopeKind::Comprehension, &dict.generators, |visitor| {
                     if let Some(key) = &dict.key {
-                        v.visit_expr(key);
+                        visitor.visit_expr(key);
                     }
-                    v.visit_expr(&dict.value);
+                    visitor.visit_expr(&dict.value);
                 });
             }
             Expr::Generator(expr) => {
-                self.with_comprehension(ScopeKind::Generator, &expr.generators, |v| {
-                    v.visit_expr(&expr.elt)
+                self.with_comprehension(ScopeKind::Generator, &expr.generators, |visitor| {
+                    visitor.visit_expr(&expr.elt)
                 });
             }
             _ => {
