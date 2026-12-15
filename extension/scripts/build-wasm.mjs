@@ -16,7 +16,7 @@ const pyodideDir = NodePath.dirname(
 const outputDir = NodePath.join(extensionDir, "bundled", "wasm");
 const uvCacheDir = NodePath.join(NodeOs.tmpdir(), "marimo-lsp-uv-cache");
 const runtimeFiles = [
-  "pyodide.js",
+  "pyodide.mjs",
   "pyodide.asm.mjs",
   "pyodide.asm.wasm",
   "pyodide-lock.json",

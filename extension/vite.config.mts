@@ -7,15 +7,13 @@ import stylesheet from "./scripts/vite-plugin-virtual-stylesheet.mts";
 
 export default vite.defineConfig({
   build: {
-    // The extension bundle shares dist/ and is built independently by Turbo.
-    // Output cleanup happens once in scripts/run-turbo.mjs before cache restore.
-    emptyOutDir: false,
+    outDir: "dist/renderer",
     // Shipped in: Electron 37.7, VSCode 1.106
     target: "chrome138",
     minify: process.env.NODE_ENV === "production",
     sourcemap: process.env.NODE_ENV === "development" ? "inline" : false,
     lib: {
-      entry: { renderer: "./src/renderer/renderer.ts" },
+      entry: { index: "./src/renderer/renderer.ts" },
       formats: ["es"],
     },
   },
