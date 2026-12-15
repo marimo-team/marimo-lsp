@@ -38,13 +38,7 @@ const program = Effect.gen(function* () {
   });
 
   // Write the updated notebook to a new file.
-  yield* fs.writeFileString(
-    "./report.py",
-    yield* mo.encode({
-      ...notebook,
-      cells: updatedCells,
-    }),
-  );
+  yield* fs.writeFileString("./report.py", yield* mo.encode({ ...notebook, cells: updatedCells }));
 });
 
 await Effect.runPromise(
