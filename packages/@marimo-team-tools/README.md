@@ -1,32 +1,47 @@
 # @marimo-team/tools
 
-Read, write, and analyze marimo notebooks without running Python.
+Read, write, and analyze marimo notebooks in Node.js or the browser without
+running Python.
 
 ```ts
 import * as MarimoTools from "@marimo-team/tools";
 import { Effect } from "effect";
 
+const analyze = Effect.gen(function* () {
+  const tools = yield* MarimoTools.Service;
+  const analyzer = yield* tools.makeAnalyzer;
+  const { total } = yield* analyzer.update([
+    { id: "price", code: "price = 10" },
+    { id: "total", code: "total = price * 2" },
+  ]);
+  return total.parents; // ["price"]
+});
+
+await Effect.runPromise(analyze.pipe(Effect.scoped, Effect.provide(MarimoTools.layer)));
+```
+
+In an editor, keep one analyzer per open notebook. After each edit, pass all
+cells in notebook order with stable IDs. Closing the scope releases the cache.
+
+## Notebook source
+
+```ts
 const source = "import marimo\napp = marimo.App()\n";
-const program = Effect.gen(function* () {
+const roundTrip = Effect.gen(function* () {
   const tools = yield* MarimoTools.Service;
   const notebook = yield* tools.decode(source);
   return yield* tools.encode(notebook);
 });
 
-await Effect.runPromise(program.pipe(Effect.provide(MarimoTools.layer)));
+await Effect.runPromise(roundTrip.pipe(Effect.provide(MarimoTools.layer)));
 ```
 
-The writer is experimental. Saving can change formatting or omit unsupported
-options.
-
-For incremental analysis, yield `tools.makeAnalyzer` once per open notebook.
-Pass all cells in notebook order to `analyzer.update(cells)` after each edit.
-Closing the scope releases the cache.
+The experimental writer can change formatting or omit unsupported options.
 
 ## Workers
 
-`MarimoTools.layer` runs on the calling thread. To run in a worker, replace
-it with the layer for your platform.
+To move work off the calling thread, replace `MarimoTools.layer` with one of
+these layers.
 
 **Node.js**
 
