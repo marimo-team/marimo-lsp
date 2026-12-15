@@ -1,6 +1,6 @@
 # @marimo-team/tools
 
-Language tools for marimo notebooks.
+TypeScript tools for marimo notebooks.
 
 ## Usage
 
