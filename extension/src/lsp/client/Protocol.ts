@@ -191,7 +191,7 @@ export const layer = (command: ChildProcess.Command) =>
 
       // If the handler returns a value JSON cannot represent, send an error
       // so the server can stop waiting for a response.
-      const sendResponse = (message: Omit<Framing.Response, "jsonrpc">) => {
+      const sendResponse = (message: Framing.OutgoingResponse) => {
         let bytes;
         try {
           bytes = Framing.encodeSync(message);
@@ -320,23 +320,24 @@ export const layer = (command: ChildProcess.Command) =>
           Effect.ensuring(Effect.sync(() => pendingResponses.delete(id))),
         );
 
-        const hasResult = response.result !== undefined;
-        const hasError = response.error !== undefined;
-        if (hasResult === hasError) {
-          return yield* new MessageError({
-            method,
-            cause: {
-              code: Lsp.ErrorCodes.MessageReadError,
-              message: "Expected exactly one of result or error",
-            },
-          });
+        if (response.result !== undefined && response.error === undefined) {
+          return Function.cast<unknown, Lsp.Requests[M]["result"]>(
+            response.result,
+          );
         }
-        if (hasError) {
+        if (
+          response.result === undefined &&
+          Framing.isResponseError(response.error)
+        ) {
           return yield* new MessageError({ method, cause: response.error });
         }
-        return Function.cast<unknown, Lsp.Requests[M]["result"]>(
-          response.result,
-        );
+        return yield* new MessageError({
+          method,
+          cause: {
+            code: Lsp.ErrorCodes.MessageReadError,
+            message: "Expected exactly one result or a valid error object",
+          },
+        });
       });
 
       const notify = Effect.fn("Protocol.notify")(function* (

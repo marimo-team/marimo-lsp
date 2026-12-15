@@ -6,6 +6,19 @@ import { Effect, Stream } from "effect";
 import * as Framing from "../../../../src/lsp/client/Protocol/Framing.ts";
 
 it.effect(
+  "rejects a header that reaches 8 KiB without a separator",
+  Effect.fn(function* () {
+    const chunk = NodeBuffer.Buffer.alloc(4096, "x");
+    const error = yield* Stream.make(chunk, chunk).pipe(
+      Framing.decode,
+      Stream.runDrain,
+      Effect.flip,
+    );
+    expect(error._tag).toBe("Framing.InvalidHeaderError");
+  }),
+);
+
+it.effect(
   "reads split headers, split UTF-8 characters and consecutive LSP messages",
   Effect.fn(function* () {
     const first = Framing.encodeSync({ id: 1, result: "🐍" });

@@ -31,7 +31,7 @@ it.live(
 );
 
 it.live(
-  "matches out-of-order replies and rejects only unanswered requests on disconnect",
+  "isolates a malformed error and matches out-of-order replies before disconnect",
   Effect.fn(function* () {
     const protocol = yield* Protocol.Service;
     yield* Effect.forEach(
@@ -44,7 +44,11 @@ it.live(
           textDocument: { uri },
           position: { line, character: 0 },
         });
-        if (line % 2 === 0) {
+        if (line === 1) {
+          expect((yield* Effect.flip(hover)).code).toBe(
+            Lsp.ErrorCodes.MessageReadError,
+          );
+        } else if (line % 2 === 0) {
           expect((yield* hover)?.contents).toBe(uri);
         } else {
           expect((yield* Effect.flip(hover)).code).toBe(
