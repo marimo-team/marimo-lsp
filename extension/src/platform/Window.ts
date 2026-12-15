@@ -24,6 +24,8 @@ export interface Interface {
   >;
   readonly showQuickPick: <T extends vscode.QuickPickItem>(
     items: readonly T[],
+    // VS Code's showQuickPick overload for canPickMany: true returns an array.
+    // Expose it separately as showQuickPickMany when needed.
     options: vscode.QuickPickOptions & { canPickMany?: false },
   ) => Effect.Effect<Option.Option<T>>;
   readonly showInputBox: (
