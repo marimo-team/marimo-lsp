@@ -29,7 +29,6 @@ suite("notebook command context", () => {
     try {
       // The clickable "Stale" NotebookCellStatusBarItem uses a bare command
       // string. VS Code prepends the item's NotebookCell when invoking it.
-      // oxlint-disable-next-line marimo/no-marimo-command-id-literals -- exercises the external VS Code seam
       await vscode.commands.executeCommand("marimo.runStale", originalCell);
 
       NodeAssert.strictEqual(warning.callCount, 0);

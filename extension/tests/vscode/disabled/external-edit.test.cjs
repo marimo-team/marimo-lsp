@@ -249,7 +249,6 @@ suite("external edit output preservation (issue #497)", function () {
 
     // Exercise the same action as the cell's Stale indicator. Only cells the
     // extension considers stale are executed by this command.
-    // oxlint-disable-next-line marimo/no-marimo-command-id-literals -- exercises the external VS Code seam
     await vscode.commands.executeCommand("marimo.runStale", nb.cellAt(1));
     await ctx.waitUntil(() => {
       NodeAssert.match(cellOutputText(nb.cellAt(1)), /99/);
@@ -262,7 +261,6 @@ suite("external edit output preservation (issue #497)", function () {
       async () => undefined,
     );
     try {
-      // oxlint-disable-next-line marimo/no-marimo-command-id-literals -- exercises the external VS Code seam
       await vscode.commands.executeCommand("marimo.runStale", nb.cellAt(1));
       NodeAssert.strictEqual(
         information.calls[0]?.[0],

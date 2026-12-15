@@ -5,32 +5,46 @@
 from __future__ import annotations
 
 import argparse
+import json
 import pathlib
 import subprocess
 from collections.abc import Callable
 
-from scripts.codegen import (
-    extension_commands,
-    extension_constants,
-)
-from scripts.codegen.output import ROOT, write_text, write_typescript
+from scripts.codegen import extension_constants
+from scripts.codegen.output import EXTENSION, ROOT, write_text, write_typescript
 
 Generator = tuple[str, pathlib.Path, Callable[[], str]]
 
 
-def library_rpcs() -> str:
-    source = subprocess.check_output(
+def run_extension_script(script: str) -> str:
+    return subprocess.check_output(  # noqa: S603
         [  # noqa: S607
             "pnpm",
             "-C",
             "extension",
+            "--silent",
             "exec",
             "node",
-            "scripts/generate-bundled-rpcs.mts",
+            f"scripts/{script}",
         ],
         cwd=ROOT,
         encoding="utf-8",
     )
+
+
+def extension_manifest() -> str:
+    source = (EXTENSION / "package.json").read_text(encoding="utf-8")
+    manifest = json.loads(source)
+    entries = json.loads(run_extension_script("generate-command-contributions.mts"))
+    contributes = manifest["contributes"]
+    if all(contributes.get(key) == value for key, value in entries.items()):
+        return source
+    contributes.update(entries)
+    return json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+
+
+def library_rpcs() -> str:
+    source = run_extension_script("generate-bundled-rpcs.mts")
     return subprocess.check_output(
         ["uv", "run", "ruff", "format", "-"],  # noqa: S607
         cwd=ROOT,
@@ -46,9 +60,9 @@ GENERATORS: tuple[Generator, ...] = (
         extension_constants.generate,
     ),
     (
-        extension_commands.LABEL,
-        extension_commands.OUTPUT,
-        extension_commands.generate,
+        "commands and menus from extension/src/commands/Protocol.ts",
+        EXTENSION / "package.json",
+        extension_manifest,
     ),
     ("marimo library RPCs", ROOT / "src/marimo_lsp/_generated.py", library_rpcs),
 )
