@@ -67,18 +67,15 @@ export const register = Effect.fn("CodeActions.register")(function* (
     }
 
     const serverLocation = sourceMap.value.toServer(document, range);
-    const actions = yield* connection.request(
-      Lsp.method("textDocument/codeAction"),
-      {
-        textDocument: { uri: serverLocation.uri },
-        range: serverLocation.range,
-        context: {
-          diagnostics,
-          only: only ? [only] : undefined,
-          triggerKind: context.triggerKind,
-        },
+    const actions = yield* connection.request("textDocument/codeAction", {
+      textDocument: { uri: serverLocation.uri },
+      range: serverLocation.range,
+      context: {
+        diagnostics,
+        only: only ? [only] : undefined,
+        triggerKind: context.triggerKind,
       },
-    );
+    });
 
     // A notebook action can depend on cells other than the one that requested it.
     if (!actions || !sourceMap.value.isCurrent()) {

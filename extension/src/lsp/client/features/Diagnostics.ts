@@ -39,7 +39,7 @@ export const subscribe = Effect.fn("Diagnostics.subscribe")(function* (
 ) {
   const code = yield* VsCode.Service;
   const reports = yield* connection.subscribe(
-    Lsp.method("textDocument/publishDiagnostics"),
+    "textDocument/publishDiagnostics",
   );
   const collection = yield* code.languages.createDiagnosticCollection(
     connection.serverInfo?.name,

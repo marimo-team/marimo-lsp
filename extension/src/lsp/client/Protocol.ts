@@ -40,18 +40,26 @@ export class MessageError extends Data.TaggedError("Protocol.MessageError")<{
   }
 }
 
+type Handler<M extends keyof Lsp.Requests, R> = (
+  params: Lsp.Requests[M]["params"],
+) => Effect.Effect<
+  Lsp.Requests[M]["result"],
+  Framing.ResponseError & { data?: Lsp.Requests[M]["error"] },
+  R
+>;
+
 /** Exchanges messages before, during, and after the initialization handshake. */
 export interface Interface {
   /** Sends a request and cancels it if the requesting fiber is interrupted. */
-  readonly request: <P, R, E>(
-    type: Lsp.RequestType<P, R, E>,
-    params: NoInfer<Lsp.RequestParam<P>>,
-  ) => Effect.Effect<R, MessageError>;
+  readonly request: <M extends keyof Lsp.Requests>(
+    method: M,
+    params: Lsp.Requests[M]["params"],
+  ) => Effect.Effect<Lsp.Requests[M]["result"], MessageError>;
 
   /** Completes once the notification has been written, without waiting for a reply. */
-  readonly notify: <P>(
-    type: Lsp.NotificationType<P>,
-    params: NoInfer<Lsp.RequestParam<P>>,
+  readonly notify: <M extends keyof Lsp.Notifications>(
+    method: M,
+    params: Lsp.Notifications[M],
   ) => Effect.Effect<void, MessageError>;
 
   /**
@@ -60,9 +68,9 @@ export interface Interface {
    * Subscribe once per method, before sending anything that can trigger a
    * notification. Closing the subscription scope removes the listener.
    */
-  readonly subscribe: <P>(
-    type: Lsp.NotificationType<P>,
-  ) => Effect.Effect<Stream.Stream<P>, never, Scope.Scope>;
+  readonly subscribe: <M extends keyof Lsp.Notifications>(
+    method: M,
+  ) => Effect.Effect<Stream.Stream<Lsp.Notifications[M]>, never, Scope.Scope>;
 
   /** Completes when the server disconnects or the connection is disposed. */
   readonly closed: Effect.Effect<void>;
@@ -71,13 +79,11 @@ export interface Interface {
    * Handles requests from the server for the lifetime of the caller's scope.
    *
    * Register one handler per method. Closing the scope removes the handler and
-   * interrupts pending calls. Fail with a ResponseError to send an LSP error.
+   * interrupts pending calls. Fail with `{ code, message, data? }` to send an LSP error.
    */
-  readonly onRequest: <P, A, E, R>(
-    type: Lsp.RequestType<P, A, E>,
-    handle: (
-      params: NoInfer<P>,
-    ) => Effect.Effect<NoInfer<A>, Lsp.ResponseError<NoInfer<E>>, R>,
+  readonly onRequest: <M extends keyof Lsp.Requests, R>(
+    method: M,
+    handle: Handler<M, R>,
   ) => Effect.Effect<void, never, Scope.Scope | R>;
 
   /** Requests a graceful exit. Only an initialized connection should run this effect. */
@@ -89,7 +95,7 @@ export class Service extends Context.Service<Service, Interface>()(
   "@marimo/lsp/Protocol",
 ) {}
 
-// LSP descriptors carry the payload type but have no runtime decoder.
+// LSP declarations describe the payload but have no runtime decoder.
 // Keep that trust boundary here, after dispatch by method or request ID.
 // oxlint-disable-next-line typescript/no-unnecessary-type-parameters
 function payload<A>(value: unknown): A {
@@ -192,12 +198,9 @@ export const layer = (command: ChildProcess.Command) =>
           ),
         );
 
-      const request = Effect.fn("Protocol.request")(function* <R>(
-        {
-          method,
-        }: Lsp.RequestType<unknown, R, unknown> | Lsp.RequestType0<R, unknown>,
-        params?: unknown,
-      ) {
+      const request = Effect.fn("Protocol.request")(function* <
+        M extends keyof Lsp.Requests,
+      >(method: M | "shutdown", params?: unknown) {
         const id = ++sequence;
         const response = yield* Deferred.make<Framing.Response>();
         const writeRequest = send({ method, id, params });
@@ -212,11 +215,11 @@ export const layer = (command: ChildProcess.Command) =>
         if (error) {
           return yield* new MessageError({ method, cause: error });
         }
-        return payload<R>(result);
+        return payload<Lsp.Requests[M]["result"]>(result);
       });
 
       const notify = Effect.fn("Protocol.notify")(function* (
-        { method }: { method: string },
+        method: keyof Lsp.Notifications | "exit",
         params?: unknown,
       ) {
         const written = yield* Latch.make();
@@ -227,38 +230,41 @@ export const layer = (command: ChildProcess.Command) =>
         yield* wait(method, written.await);
       });
 
-      const subscribe = Effect.fn("Protocol.subscribe")(function* <P>(
-        type: Lsp.NotificationType<P>,
-      ) {
+      const subscribe = Effect.fn("Protocol.subscribe")(function* <
+        M extends keyof Lsp.Notifications,
+      >(method: M) {
         const queue = yield* Effect.acquireRelease(
-          Queue.unbounded<P>(),
+          Queue.unbounded<Lsp.Notifications[M]>(),
           Queue.shutdown,
         );
-        listeners.set(type.method, (params) =>
-          Queue.offerUnsafe(queue, payload<P>(params)),
+        listeners.set(method, (params) =>
+          Queue.offerUnsafe(queue, payload<Lsp.Notifications[M]>(params)),
         );
         yield* Effect.addFinalizer(() =>
-          Effect.sync(() => listeners.delete(type.method)),
+          Effect.sync(() => listeners.delete(method)),
         );
         return Stream.fromQueue(queue).pipe(Stream.interruptWhen(closed));
       });
 
-      const onRequest = Effect.fn("Protocol.onRequest")(function* <P, A, E, R>(
-        type: Lsp.RequestType<P, A, E>,
-        handle: (
-          params: NoInfer<P>,
-        ) => Effect.Effect<NoInfer<A>, Lsp.ResponseError<NoInfer<E>>, R>,
-      ) {
+      const onRequest = Effect.fn("Protocol.onRequest")(function* <
+        M extends keyof Lsp.Requests,
+        R,
+      >(method: M, handle: Handler<M, R>) {
         const run = yield* FiberSet.makeRuntime<R>();
-        handlers.set(type.method, (id, params) => {
-          const reply = Effect.suspend(() => handle(payload<P>(params))).pipe(
+        handlers.set(method, (id, params) => {
+          const reply = Effect.suspend(() =>
+            handle(payload<Lsp.Requests[M]["params"]>(params)),
+          ).pipe(
             Effect.onExit((exit) => {
               if (Exit.isSuccess(exit))
                 return send({ id, result: exit.value ?? null });
               const failure = Option.getOrUndefined(
                 Cause.findErrorOption(exit.cause),
               );
-              if (failure) return send({ id, error: failure.toJson() });
+              if (failure) {
+                const { code, message, data } = failure;
+                return send({ id, error: { code, message, data } });
+              }
               const error = Cause.hasInterruptsOnly(exit.cause)
                 ? {
                     code: Lsp.ErrorCodes.RequestCancelled,
@@ -274,15 +280,15 @@ export const layer = (command: ChildProcess.Command) =>
           FiberMap.setUnsafe(running, id, run(reply));
         });
         yield* Effect.addFinalizer(() =>
-          Effect.sync(() => handlers.delete(type.method)),
+          Effect.sync(() => handlers.delete(method)),
         );
       });
 
       // Give the server time to exit normally before the process finalizer runs.
       const shutdown = Effect.gen(function* () {
         if (disconnected.isOpen()) return;
-        yield* request(Lsp.method("shutdown"));
-        yield* notify(Lsp.method("exit"));
+        yield* request("shutdown");
+        yield* notify("exit");
         yield* child.exitStatus;
       }).pipe(
         Effect.interruptible,

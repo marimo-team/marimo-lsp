@@ -1,5 +1,5 @@
 /**
- * Derives typed method descriptors from the LSP declarations without loading the JSON-RPC runtime.
+ * Maps LSP method names to their types without loading the JSON-RPC runtime.
  * @module
  */
 import type * as Protocol from "vscode-languageserver-protocol";
@@ -17,30 +17,29 @@ export {
   SemanticTokenTypes,
 } from "vscode-languageserver-types";
 
-type Signature<T extends { method: string; _: unknown }> = Pick<
-  T,
-  "method" | "_"
->;
-
-export type RequestType<P, R, E> = Signature<Protocol.RequestType<P, R, E>>;
-export type RequestType0<R, E> = Signature<Protocol.RequestType0<R, E>>;
-export type NotificationType<P> = Signature<Protocol.NotificationType<P>>;
-
-type Descriptor = Extract<
+type Descriptor<T> = Extract<
   (typeof Protocol)[keyof typeof Protocol],
-  {
-    method: string;
-    type: { method: string; _: unknown };
-  }
+  { method: string; type: T }
 >;
-type Methods = { [D in Descriptor as D["method"]]: D["type"] };
 
-/** Keeps the upstream phantom parameter and result types on a method name. */
-export function method<M extends keyof Methods>(
-  method: M,
-): Signature<Methods[M]> {
-  return { method, _: undefined };
-}
+type Request = Descriptor<Protocol.RequestType<unknown, unknown, unknown>>;
+type Notification = Descriptor<Protocol.NotificationType<unknown>>;
+
+export type Requests = {
+  [D in Request as D["method"]]: D["type"] extends Protocol.RequestType<
+    infer P,
+    infer A,
+    infer E
+  >
+    ? { params: P; result: A; error: E }
+    : never;
+};
+
+export type Notifications = {
+  [
+    D in Notification as D["method"]
+  ]: D["type"] extends Protocol.NotificationType<infer P> ? P : never;
+};
 
 export const ErrorCodes = {
   PendingResponseRejected: -32097,

@@ -26,12 +26,10 @@ export const layer = <R>(
   Layer.effectDiscard(
     Effect.gen(function* () {
       const protocol = yield* Protocol.Service;
-      yield* protocol.onRequest(
-        Lsp.method("workspace/configuration"),
-        (params) =>
-          Effect.forEach(params.items, (item) =>
-            Effect.map(resolve(item), (value) => value ?? null),
-          ),
+      yield* protocol.onRequest("workspace/configuration", (params) =>
+        Effect.forEach(params.items, (item) =>
+          Effect.map(resolve(item), (value) => value ?? null),
+        ),
       );
     }),
   );

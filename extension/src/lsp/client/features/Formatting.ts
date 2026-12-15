@@ -57,14 +57,11 @@ export const register = Effect.fn("Formatting.register")(function* (
     };
 
     const serverEdits = selection
-      ? yield* connection.request(Lsp.method("textDocument/rangeFormatting"), {
+      ? yield* connection.request("textDocument/rangeFormatting", {
           ...params,
           range: serverLocation.range,
         })
-      : yield* connection.request(
-          Lsp.method("textDocument/formatting"),
-          params,
-        );
+      : yield* connection.request("textDocument/formatting", params);
 
     if (!serverEdits || !sourceMap.value.isCurrent()) return undefined;
     return Edits.fromTextEdits(

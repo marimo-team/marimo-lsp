@@ -4,7 +4,6 @@ import { pathToFileURL } from "node:url";
 import { expect } from "@effect/vitest";
 import { Effect, FileSystem, Layer, Stream } from "effect";
 import { ChildProcess } from "effect/process";
-import * as Lsp from "vscode-languageserver-protocol";
 
 import * as Connection from "../../../../src/lsp/client/Connection.ts";
 import * as Protocol from "../../../../src/lsp/client/Protocol.ts";
@@ -51,10 +50,10 @@ it.live(
     yield* Effect.gen(function* () {
       const connection = yield* Connection.Service;
       const reports = yield* connection.subscribe(
-        Lsp.PublishDiagnosticsNotification.type,
+        "textDocument/publishDiagnostics",
       );
       const uri = pathToFileURL(NodePath.join(root, "example.py")).href;
-      yield* connection.notify(Lsp.DidOpenTextDocumentNotification.type, {
+      yield* connection.notify("textDocument/didOpen", {
         textDocument: {
           uri,
           languageId: "python",

@@ -56,7 +56,7 @@ it.live(
 
       // Ruff can publish diagnostics as soon as the notebook layer starts.
       const reports = yield* connection.subscribe(
-        Lsp.PublishDiagnosticsNotification.type,
+        "textDocument/publishDiagnostics",
       );
 
       const code = yield* VsCodeTest.Service;
@@ -160,7 +160,7 @@ typeChecker.live(
       const editedCell = notebook.cellAt(0).document;
       yield* code.openNotebook(notebook);
       const reports = yield* connection.subscribe(
-        Lsp.PublishDiagnosticsNotification.type,
+        "textDocument/publishDiagnostics",
       );
       const session = yield* documents.synchronize(connection, []);
       const waitForSync = session

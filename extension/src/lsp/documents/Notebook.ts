@@ -226,7 +226,7 @@ const make = (mode: "original" | "typeChecker") =>
             name: NodePath.basename(directory),
             uri: code.Uri.file(directory).toString(),
           };
-          const change = Lsp.method("workspace/didChangeWorkspaceFolders");
+          const change = "workspace/didChangeWorkspaceFolders";
           return Effect.acquireRelease(
             connection.notify(change, {
               event: { added: [folder], removed: [] },
@@ -272,10 +272,7 @@ const make = (mode: "original" | "typeChecker") =>
             );
             const previouslySent = sent;
             if (!sent) {
-              yield* connection.notify(
-                Lsp.method("notebookDocument/didOpen"),
-                next.params,
-              );
+              yield* connection.notify("notebookDocument/didOpen", next.params);
               sent = next;
             } else {
               const changeParams = toDidChangeParams(
@@ -284,7 +281,7 @@ const make = (mode: "original" | "typeChecker") =>
               );
               if (changeParams) {
                 yield* connection.notify(
-                  Lsp.method("notebookDocument/didChange"),
+                  "notebookDocument/didChange",
                   changeParams,
                 );
                 sent = next;
@@ -313,17 +310,14 @@ const make = (mode: "original" | "typeChecker") =>
               HashMap.remove(notebookKey),
             );
             if (sent) {
-              yield* connection.notify(
-                Lsp.method("notebookDocument/didClose"),
-                {
-                  notebookDocument: { uri: notebook.uri.toString() },
-                  cellTextDocuments: sent.params.cellTextDocuments.map(
-                    (cell) => ({
-                      uri: cell.uri,
-                    }),
-                  ),
-                },
-              );
+              yield* connection.notify("notebookDocument/didClose", {
+                notebookDocument: { uri: notebook.uri.toString() },
+                cellTextDocuments: sent.params.cellTextDocuments.map(
+                  (cell) => ({
+                    uri: cell.uri,
+                  }),
+                ),
+              });
             }
           });
 

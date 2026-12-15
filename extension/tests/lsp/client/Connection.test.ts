@@ -53,14 +53,14 @@ it.live(
       ]);
       const prompted = yield* Deferred.make<void>();
       const interrupted = yield* Deferred.make<void>();
-      yield* connection.onRequest(Lsp.ShowMessageRequest.type, () =>
+      yield* connection.onRequest("window/showMessageRequest", () =>
         Deferred.succeed(prompted, undefined).pipe(
           Effect.andThen(Effect.never),
           Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
         ),
       );
       const pendingHover = yield* connection
-        .request(Lsp.HoverRequest.type, {
+        .request("textDocument/hover", {
           textDocument: { uri: "file:///example.py" },
           position: { line: 0, character: 0 },
         })
@@ -69,7 +69,7 @@ it.live(
       yield* Deferred.await(prompted);
       // A second request can fail while the first is still in flight.
       const error = yield* connection
-        .request(Lsp.DefinitionRequest.type, {
+        .request("textDocument/definition", {
           textDocument: { uri: "file:///example.py" },
           position: { line: 0, character: 0 },
         })

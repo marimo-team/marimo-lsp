@@ -63,14 +63,11 @@ export const layer = (options: Options) =>
         feature.onBuildClientCapabilities(clientCapabilities);
       }
 
-      const initializeResult = yield* protocol.request(
-        Lsp.method("initialize"),
-        {
-          ...options.initialize,
-          capabilities: clientCapabilities,
-        },
-      );
-      yield* protocol.notify(Lsp.method("initialized"), {});
+      const initializeResult = yield* protocol.request("initialize", {
+        ...options.initialize,
+        capabilities: clientCapabilities,
+      });
+      yield* protocol.notify("initialized", {});
 
       yield* Effect.addFinalizer(() => protocol.shutdown);
 
