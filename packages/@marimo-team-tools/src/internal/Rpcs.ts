@@ -6,10 +6,7 @@ import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 
 /** Identifies a cell across edits and moves within one notebook. */
-export const CellId = Schema.String.check(Schema.isMinCodePoints(1))
-  .pipe(Schema.brand("CellId"))
-  .annotate({ identifier: "CellId" });
-export type CellId = typeof CellId.Type;
+const CellId = Schema.NonEmptyString.annotate({ identifier: "CellId" });
 
 const CellConfig = Schema.Struct({
   column: Schema.optionalKey(Schema.NullOr(Schema.Int)),

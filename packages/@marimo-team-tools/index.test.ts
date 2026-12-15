@@ -57,7 +57,7 @@ for (const [name, layer] of [
       }).pipe(Effect.provide(layer)),
     ));
 
-  test(`${name} drops dependencies when a cell is deleted`, () =>
+  test(`${name} updates importability when cells move`, () =>
     Effect.runPromise(
       Effect.gen(function* () {
         const tools = yield* MarimoTools.Service;
@@ -67,14 +67,15 @@ for (const [name, layer] of [
         const missingIds = yield* Effect.exit(analyzer.update(cells));
         expect(Exit.isFailure(missingIds)).toBe(true);
 
-        const x = MarimoTools.CellId.make("x");
-        const y = MarimoTools.CellId.make("y");
-        const reader = { ...cells[1], id: y };
-        const before = yield* analyzer.update([{ ...cells[0], id: x }, reader]);
-        expect(before[y].parents).toEqual([x]);
-        const after = yield* analyzer.update([reader]);
-        expect(after[y].parents).toEqual([]);
-        expect(after[x]).toBeUndefined();
+        const price = { id: "price", code: "def price(): return 10" };
+        const total = { id: "total", code: "def total(x=price()): return x * 2" };
+        const before = yield* analyzer.update([price, total]);
+        expect(before.total.parents).toEqual(["price"]);
+        expect(before.total.diagnostics[0].kind).toBe("reusable-definition");
+
+        const after = yield* analyzer.update([total, price]);
+        expect(after.total.parents).toEqual(["price"]);
+        expect(after.total.diagnostics[0].kind).toBe("non-reusable-definition");
       }).pipe(Effect.scoped, Effect.provide(layer)),
     ));
 }

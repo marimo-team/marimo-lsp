@@ -19,8 +19,9 @@ export interface Analyzer {
   /**
    * Analyzes the current notebook and returns results by cell ID.
    *
-   * Pass all cells in editor order on every update. Keep each ID stable
-   * when a cell moves or changes. Omit deleted cells to remove them.
+   * Pass all cells in notebook order on every update. Order matters for
+   * decorators and default arguments, which run when a function is defined.
+   * Keep each ID stable across edits and moves. Omit deleted cells.
    * Syntax errors appear in the affected cell's diagnostics.
    */
   readonly update: (

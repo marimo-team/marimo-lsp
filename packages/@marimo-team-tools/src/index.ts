@@ -15,7 +15,6 @@ export { type Analyzer, type Interface, Service } from "./internal/Client.ts";
 export {
   type Analysis,
   type AnalysisCell,
-  CellId,
   DecodeError,
   EncodeError,
   Notebook,
