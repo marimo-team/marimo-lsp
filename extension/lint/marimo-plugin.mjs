@@ -4,15 +4,9 @@ import * as NodeUrl from "node:url";
 
 import { definePlugin, defineRule } from "@oxlint/plugins";
 
-import pkg from "../package.json" with { type: "json" };
-
 const extensionRoot = NodePath.resolve(
   NodePath.dirname(NodeUrl.fileURLToPath(import.meta.url)),
   "..",
-);
-
-const marimoCommandIds = new Set(
-  pkg.contributes.commands.map(({ command }) => command),
 );
 
 const vscodeTypeOnly = defineRule({
@@ -147,40 +141,6 @@ const noAtImports = defineRule({
   },
 });
 
-const noMarimoCommandIdLiterals = defineRule({
-  meta: {
-    type: "problem",
-    docs: {
-      description: "Require typed IDs for contributed commands",
-    },
-    messages: {
-      useToken: "Use commandId from commands/Protocol.ts.",
-    },
-  },
-  create(context) {
-    return {
-      Literal(node) {
-        if (
-          typeof node.value === "string" &&
-          marimoCommandIds.has(node.value)
-        ) {
-          context.report({ node, messageId: "useToken" });
-        }
-      },
-      TemplateLiteral(node) {
-        const value = node.quasis[0]?.value.cooked;
-        if (
-          node.expressions.length === 0 &&
-          typeof value === "string" &&
-          marimoCommandIds.has(value)
-        ) {
-          context.report({ node, messageId: "useToken" });
-        }
-      },
-    };
-  },
-});
-
 const effectArchitecture = defineRule({
   meta: {
     type: "problem",
@@ -285,7 +245,6 @@ export default definePlugin({
   rules: {
     "vscode-type-only": vscodeTypeOnly,
     "no-at-imports": noAtImports,
-    "no-marimo-command-id-literals": noMarimoCommandIdLiterals,
     "effect-architecture": effectArchitecture,
   },
 });

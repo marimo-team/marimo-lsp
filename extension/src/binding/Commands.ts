@@ -16,8 +16,8 @@ export const layer = Layer.effectDiscard(
     const telemetry = yield* Telemetry.Service;
     yield* code.commands.register(
       Protocol.Rpcs.of({
-        DebugCell: yield* DebugCell.make,
-        OpenAsMarimoNotebook: openAsMarimoNotebook,
+        "marimo.debugCell": yield* DebugCell.make,
+        "marimo.openAsMarimoNotebook": openAsMarimoNotebook,
       }),
       telemetry.commandExecuted,
     );

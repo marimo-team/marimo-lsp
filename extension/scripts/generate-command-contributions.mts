@@ -4,7 +4,7 @@
  */
 import { Context } from "effect";
 
-import { commandId, Contribution, Rpcs } from "../src/commands/Protocol.ts";
+import { Contribution, Rpcs } from "../src/commands/Protocol.ts";
 
 const commands = [];
 const menus: Record<
@@ -12,8 +12,7 @@ const menus: Record<
   Array<{ command: string; when: string; group: string }>
 > = {};
 
-for (const rpc of Rpcs.requests.values()) {
-  const command = commandId(rpc._tag);
+for (const [command, rpc] of Rpcs.requests) {
   const {
     title,
     menus: locations,

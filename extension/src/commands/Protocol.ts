@@ -4,7 +4,7 @@
  *
  * Run `just codegen` to update contributes.commands and contributes.menus.
  */
-import { Context, Schema, String } from "effect";
+import { Context, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 
 import * as VsCode from "../platform/VsCode/Schema.ts";
@@ -21,7 +21,7 @@ export const Contribution = Context.Service<{
 }>("@marimo/CommandContribution");
 
 export const Rpcs = RpcGroup.make(
-  Rpc.make("DebugCell", {
+  Rpc.make("marimo.debugCell", {
     payload: Schema.UndefinedOr(VsCode.NotebookCell),
   }).annotate(Contribution, {
     title: "Debug cell",
@@ -36,7 +36,7 @@ export const Rpcs = RpcGroup.make(
     ],
   }),
 
-  Rpc.make("OpenAsMarimoNotebook", {
+  Rpc.make("marimo.openAsMarimoNotebook", {
     payload: Schema.UndefinedOr(Schema.Union([Schema.String, VsCode.Uri])),
   }).annotate(Contribution, {
     title: "Open as marimo notebook",
@@ -51,7 +51,4 @@ export const Rpcs = RpcGroup.make(
   }),
 );
 
-/** Returns the public VS Code command ID for a declared RPC. */
-export function commandId(name: RpcGroup.Rpcs<typeof Rpcs>["_tag"]) {
-  return `marimo.${String.uncapitalize(name)}`;
-}
+export type Command = RpcGroup.Rpcs<typeof Rpcs>;

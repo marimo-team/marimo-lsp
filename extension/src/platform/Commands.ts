@@ -1,5 +1,5 @@
 import { Cause, Context, Effect, Layer, Schema, Scope } from "effect";
-import type { Rpc, RpcGroup } from "effect/rpc";
+import type { Rpc } from "effect/rpc";
 // oxlint-disable-next-line marimo/vscode-type-only
 import * as vscode from "vscode";
 
@@ -28,7 +28,7 @@ export function isExpectedCancellation(cause: Cause.Cause<unknown>): boolean {
 }
 
 type Payloads = {
-  [C in RpcGroup.Rpcs<typeof Protocol.Rpcs> as C["_tag"]]: Rpc.Payload<C>;
+  [C in Protocol.Command as C["_tag"]]: Rpc.Payload<C>;
 };
 
 // Infer each handler's dependencies separately. The scoped runner needs their union.
@@ -76,14 +76,13 @@ export const layer = Layer.effect(
     >(handlers: Handlers<R>, onExecuted: OnExecuted) {
       const runPromise = yield* Request.makeScopedRunner<R[keyof R]>();
       const bind = <K extends keyof Payloads>(
-        name: K,
+        id: K,
         schema: Schema.Decoder<Payloads[K]>,
       ) => {
-        const id = Protocol.commandId(name);
         const decode = Schema.decodeUnknownEffect(schema);
         const callback = (arg: unknown) =>
           decode(arg).pipe(
-            Effect.flatMap(handlers[name]),
+            Effect.flatMap(handlers[id]),
             Effect.withSpan("command", { attributes: { "command.id": id } }),
             Effect.matchCauseEffect({
               onSuccess: () => onExecuted(id, true),
