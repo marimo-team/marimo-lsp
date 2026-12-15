@@ -1,6 +1,7 @@
 import { NodeWorker } from "@effect/platform-node";
 import * as MarimoTools from "@marimo-team/tools";
 import { Effect, Exit, Layer } from "effect";
+import { Worker } from "effect/workers";
 import { expect, test } from "vite-plus/test";
 
 const source = `import marimo
@@ -17,6 +18,29 @@ def _():
 def _(x):
     y = x + 1
 `;
+
+test("preload and first use share one lazy worker", () => {
+  let starts = 0;
+  const layer = MarimoTools.layerWorker.pipe(
+    Layer.updateService(Worker.WorkerPlatform, (platform) => ({
+      spawn: (id) => {
+        starts++;
+        return platform.spawn(id);
+      },
+    })),
+    Layer.provide(NodeWorker.layerPlatform),
+  );
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const tools = yield* MarimoTools.Service;
+      expect(starts).toBe(0);
+      yield* Effect.all([tools.preload, tools.preload], { concurrency: "unbounded" });
+      expect(starts).toBe(1);
+      yield* tools.decode(source);
+      expect(starts).toBe(1);
+    }).pipe(Effect.provide(layer)),
+  );
+});
 
 for (const [name, layer] of [
   ["in process", MarimoTools.layer],

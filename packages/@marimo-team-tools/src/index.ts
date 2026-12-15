@@ -2,9 +2,9 @@
  * Reads, writes, and analyzes marimo notebooks.
  * @module
  */
-import { Context, Effect, Layer, type Scope } from "effect";
-import { RpcClient, type RpcClientError, RpcSerialization } from "effect/rpc";
-import { Worker, type WorkerError } from "effect/workers";
+import { Context, Effect, Layer, RcRef, type Scope } from "effect";
+import { RpcClient, RpcClientError, RpcSerialization } from "effect/rpc";
+import { Worker } from "effect/workers";
 
 import { spawnWorker } from "#platform";
 
@@ -42,6 +42,14 @@ export interface Analyzer {
 /** Operations available through `MarimoTools.Service`. */
 export interface Interface {
   /**
+   * Starts initialization early to reduce latency on the first notebook operation.
+   *
+   * Calling `preload` is optional. `decode`, `encode`, and `makeAnalyzer` start
+   * initialization automatically. Concurrent calls share the same startup.
+   */
+  readonly preload: Effect.Effect<void, RpcClientError.RpcClientError>;
+
+  /**
    * Reads a notebook from Python source without executing it.
    *
    * An empty file or a header on its own opens with one empty cell.
@@ -67,34 +75,46 @@ export interface Interface {
    * Reuse it across edits to avoid parsing unchanged cells. Closing the
    * enclosing scope releases the notebook's cache.
    */
-  readonly makeAnalyzer: Effect.Effect<Analyzer, never, Scope.Scope>;
+  readonly makeAnalyzer: Effect.Effect<Analyzer, RpcClientError.RpcClientError, Scope.Scope>;
 }
 
 /** Yield `MarimoTools.Service` to read, write, or analyze a notebook. */
 export class Service extends Context.Service<Service, Interface>()("@marimo/MarimoTools") {}
 
-const clientLayer = Layer.effect(
-  Service,
-  Effect.gen(function* () {
-    const client = yield* RpcClient.make(Rpcs, { spanPrefix: "MarimoTools" });
+function clientLayer<R>(
+  protocol: Effect.Effect<RpcClient.Protocol["Service"], RpcClientError.RpcClientError, R>,
+) {
+  return Layer.effect(
+    Service,
+    Effect.gen(function* () {
+      const ref = yield* RcRef.make({
+        acquire: RpcClient.make(Rpcs, { spanPrefix: "MarimoTools" }).pipe(
+          Effect.provideServiceEffect(RpcClient.Protocol, protocol),
+        ),
+        idleTimeToLive: Infinity,
+      });
+      const client = Effect.scoped(RcRef.get(ref));
 
-    // Keys only need to be unique within this client's library.
-    let nextKey = 0;
-    const makeAnalyzer = Effect.gen(function* () {
-      const key = String(nextKey++);
-      yield* Effect.addFinalizer(() =>
-        client.ReleaseAnalysis(key).pipe(Effect.ignore({ log: true })),
-      );
-      return { update: (input: AnalysisInput) => client.Analyze({ ...input, key }) };
-    }).pipe(Effect.withSpan("MarimoTools.makeAnalyzer"));
+      // Keys only need to be unique within this client's library.
+      let nextKey = 0;
+      const makeAnalyzer = Effect.gen(function* () {
+        const rpc = yield* client;
+        const key = String(nextKey++);
+        yield* Effect.addFinalizer(() =>
+          rpc.ReleaseAnalysis(key).pipe(Effect.ignore({ log: true })),
+        );
+        return { update: (input: AnalysisInput) => rpc.Analyze({ ...input, key }) };
+      }).pipe(Effect.withSpan("MarimoTools.makeAnalyzer"));
 
-    return Service.of({
-      decode: client.Decode,
-      encode: client.Encode,
-      makeAnalyzer,
-    });
-  }),
-);
+      return Service.of({
+        preload: Effect.asVoid(client),
+        decode: (source) => Effect.flatMap(client, (rpc) => rpc.Decode(source)),
+        encode: (notebook) => Effect.flatMap(client, (rpc) => rpc.Encode(notebook)),
+        makeAnalyzer,
+      });
+    }),
+  );
+}
 
 // The in-process client sends the same requests as a worker, without a message port.
 const makeLocalProtocol = RpcClient.Protocol.make(
@@ -111,23 +131,21 @@ const makeLocalProtocol = RpcClient.Protocol.make(
 );
 
 /**
- * Runs the bundled WebAssembly module on the calling thread.
+ * Initializes the bundled WebAssembly module on first use and runs it on the calling thread.
  *
  * For large notebooks, use `layerWorker` to keep the UI responsive.
  */
-export const layer: Layer.Layer<Service> = clientLayer.pipe(
-  Layer.provide(Layer.effect(RpcClient.Protocol, makeLocalProtocol)),
-);
+export const layer: Layer.Layer<Service> = clientLayer(makeLocalProtocol);
 
 /**
- * Runs the notebook service in a dedicated worker.
+ * Starts a dedicated worker on first use and shares it until the layer closes.
  *
  * Supply `NodeWorker.layerPlatform` or `BrowserWorker.layerPlatform`.
  * The package locates the worker script and WebAssembly module.
  */
-export const layerWorker: Layer.Layer<Service, WorkerError.WorkerError, Worker.WorkerPlatform> =
-  clientLayer.pipe(
-    // Each analyzer must reach the same cache on every update.
-    Layer.provide(RpcClient.layerProtocolWorker({ size: 1 })),
-    Layer.provide(Worker.layerSpawner(spawnWorker)),
-  );
+export const layerWorker: Layer.Layer<Service, never, Worker.WorkerPlatform> = clientLayer(
+  // Each analyzer must reach the same cache on every update.
+  RpcClient.makeProtocolWorker({ size: 1 }).pipe(
+    Effect.mapError(({ reason }) => new RpcClientError.RpcClientError({ reason })),
+  ),
+).pipe(Layer.provide(Worker.layerSpawner(spawnWorker)));
