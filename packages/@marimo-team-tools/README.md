@@ -18,6 +18,7 @@ const program = Effect.gen(function* () {
   const cells = notebook.cells.map((cell, i) => ({ ...cell, id: String(i) }));
   const analysis = yield* analyzer.update(cells);
 
+  // Hide code for cells that define chart.
   const updated = cells.map(({ id, ...cell }) => {
     if (!analysis[id].defs.includes("chart")) return cell;
     return { ...cell, config: { ...cell.config, hide_code: true } };
