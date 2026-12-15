@@ -33,9 +33,9 @@ This will run linting and formatting checks automatically before each commit.
 Edit [the command RPCs](extension/src/commands/Protocol.ts) to change a command
 or its menus. Use the full VS Code command ID (e.g. `marimo.debugCell`) as
 both the RPC tag and the handler key in `extension/src/binding/Commands.ts`.
-`Contribution.make` checks that the payload schema accepts the argument each
-menu supplies. It also allows `undefined` for the Command Palette, so handle
-that case when choosing a target.
+Pass the RPC and its VS Code metadata to `Contribution.make(rpc, metadata)`.
+It checks that the payload schema accepts the argument each menu supplies
+and allows `undefined` for the Command Palette.
 
 Run `just codegen` and commit the resulting changes to
 `extension/package.json`. CI checks that `contributes.commands` and

@@ -3,7 +3,7 @@
  * @module
  */
 import { Context, Schema } from "effect";
-import { Rpc } from "effect/rpc";
+import type { Rpc } from "effect/rpc";
 import type * as vscode from "vscode";
 
 // A menu can invoke a command only if the schema accepts its argument.
@@ -26,16 +26,17 @@ export const Annotation = Context.Service<Metadata<unknown>>(
   "@marimo/CommandContribution",
 );
 
-/** Includes the no-argument invocation from the Command Palette. */
-export function make<const Tag extends string, Payload extends Schema.Top>(
-  tag: Tag,
-  {
-    payload,
-    ...metadata
-  }: { readonly payload: Payload } & Metadata<Payload["Encoded"]>,
+/** Adds VS Code metadata and allows the Command Palette to invoke the RPC without an argument. */
+export function make<
+  Tag extends string,
+  Payload extends Schema.Top,
+  Success extends Schema.Top,
+  Error extends Schema.Top,
+>(
+  rpc: Rpc.Rpc<Tag, Payload, Success, Error>,
+  metadata: Metadata<Payload["Encoded"]>,
 ) {
-  return Rpc.make(tag, { payload: Schema.UndefinedOr(payload) }).annotate(
-    Annotation,
-    metadata,
-  );
+  return rpc
+    .setPayload(Schema.UndefinedOr(rpc.payloadSchema))
+    .annotate(Annotation, metadata);
 }
