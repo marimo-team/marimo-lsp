@@ -10,22 +10,31 @@ import { Effect, FileSystem } from "effect";
 
 const program = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const tools = yield* MarimoTools.Service;
-  const source = yield* fs.readFileString("./notebook.py");
-  const notebook = yield* tools.decode(source);
+  const mo = yield* MarimoTools.Service;
 
-  const analyzer = yield* tools.makeAnalyzer;
+  // Read the notebook.
+  const source = yield* fs.readFileString("./notebook.py");
+  const notebook = yield* mo.decode(source);
+
+  // Analyze the cells.
+  const analyzer = yield* mo.makeAnalyzer;
   const cells = notebook.cells.map((cell, i) => ({ ...cell, id: String(i) }));
   const analysis = yield* analyzer.update(cells);
 
-  // Hide code for cells that define chart.
   const updated = cells.map(({ id, ...cell }) => {
+    // Hide the code for cells that define `chart`.
     if (!analysis[id].defs.includes("chart")) return cell;
     return { ...cell, config: { ...cell.config, hide_code: true } };
   });
 
-  const report = yield* tools.encode({ ...notebook, cells: updated });
-  yield* fs.writeFileString("./report.py", report);
+  // Write the updated notebook to a new file.
+  yield* fs.writeFileString(
+    "./report.py",
+    yield* mo.encode({
+      ...notebook,
+      cells: updated,
+    }),
+  );
 });
 
 await Effect.runPromise(
