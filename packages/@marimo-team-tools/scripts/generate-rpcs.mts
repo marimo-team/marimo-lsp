@@ -47,14 +47,12 @@ function rustType(type: WireType): string {
   throw new Error(`Unsupported Rust RPC schema: ${type._tag}`);
 }
 
-/** Keeps the protocol's field names when generating Rust records. */
-function renderRecord(name: string, type: WireType) {
-  if (type._tag !== "Objects") return `pub(crate) type ${name} = ${rustType(type)};`;
+function recordFields(type: SchemaRepresentation.Objects, visibility: "pub " | "") {
   let tag = "";
   const fields: string[] = [];
   for (const field of type.propertySignatures) {
     if (field.name === "_tag" && field.type._tag === "Literal") {
-      tag = `#[serde(tag = "_tag", rename = ${JSON.stringify(field.type.literal)})]`;
+      tag = String(field.type.literal);
       continue;
     }
     let value = rustType(field.type);
@@ -63,11 +61,32 @@ function renderRecord(name: string, type: WireType) {
       fields.push('#[serde(skip_serializing_if = "Option::is_none")]');
       value = `Option<${value}>`;
     }
-    fields.push(`pub ${String(field.name)}: ${value},`);
+    fields.push(`${visibility}${String(field.name)}: ${value},`);
   }
-  return `#[derive(Clone, Debug, Deserialize, Serialize)]
-${tag ? tag + "\n" : ""}pub(crate) struct ${name} {
-${fields.join("\n")}
+  return { tag, fields: fields.join("\n") };
+}
+
+/** Tagged unions become internally tagged Serde enums, including variants with no fields. */
+function renderRecord(name: string, type: WireType) {
+  const derive = "#[derive(Clone, Debug, Deserialize, Serialize)]";
+  if (type._tag === "Union" && type.types.every((t) => t._tag === "Objects")) {
+    const variants = type.types.map((variant) => {
+      const { tag, fields } = recordFields(variant, "");
+      if (!tag) throw new Error(`Expected a tagged variant in ${name}`);
+      return fields ? `${tag} { ${fields} },` : `${tag},`;
+    });
+    return `${derive}
+#[serde(tag = "_tag")]
+pub(crate) enum ${name} {
+${variants.join("\n")}
+}`;
+  }
+  if (type._tag !== "Objects") return `pub(crate) type ${name} = ${rustType(type)};`;
+  const { tag, fields } = recordFields(type, "pub ");
+  const serde = tag ? `#[serde(tag = "_tag", rename = ${JSON.stringify(tag)})]\n` : "";
+  return `${derive}
+${serde}pub(crate) struct ${name} {
+${fields}
 }`;
 }
 

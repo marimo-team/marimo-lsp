@@ -7,23 +7,23 @@
 //! changed which names the cell needs to accept or return.
 
 use super::analysis::{self, CellFacts, ModuleBindings};
-use super::generated::{CellConfig, CodecError, Notebook, NotebookCell};
+use super::generated::{CellConfig, DecodeReason, EncodeReason, Notebook, NotebookCell, Range};
 use ruff_python_ast::{
     Arguments, Decorator, Expr, PySourceType, Stmt,
     token::{TokenKind, Tokens},
 };
 use ruff_python_parser::{parse_module, parse_unchecked_source};
-use ruff_text_size::{Ranged, TextSize};
+use ruff_source_file::LineIndex;
+use ruff_text_size::{Ranged, TextRange, TextSize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Notebook format targeted by the writer and its compatibility tests.
 const MARIMO_VERSION: &str = "0.26.1";
 
-fn codec_error(message: impl Into<String>) -> CodecError {
-    CodecError {
-        message: message.into(),
-    }
+// Successful reads need no line index for the entire file.
+fn source_range(source: &str, span: TextRange) -> Range {
+    Range::from_span(source, &LineIndex::from_source_text(source), span)
 }
 
 // Emit options in marimo's order, regardless of the order in the input.
@@ -48,13 +48,13 @@ fn is_app_override(key: &str, value: &Value) -> bool {
 }
 
 /// Reads a literal app or cell option without evaluating Python expressions.
-fn parse_option(source: &str, expr: &Expr) -> Result<Value, CodecError> {
+fn parse_option(source: &str, expr: &Expr) -> Result<Value, String> {
     match expr {
         Expr::StringLiteral(s) => Ok(s.value.to_str().into()),
         Expr::BooleanLiteral(b) => Ok(b.value.into()),
         Expr::NoneLiteral(_) => Ok(Value::Null),
         Expr::NumberLiteral(n) => {
-            serde_json::from_str(&source[n.range()]).map_err(|_| codec_error("Expected a number"))
+            serde_json::from_str(&source[n.range()]).map_err(|_| "Expected a number".into())
         }
         Expr::List(list) => list
             .elts
@@ -62,25 +62,25 @@ fn parse_option(source: &str, expr: &Expr) -> Result<Value, CodecError> {
             .map(|e| parse_option(source, e))
             .collect::<Result<_, _>>()
             .map(Value::Array),
-        _ => Err(codec_error("Expected a literal option")),
+        _ => Err("Expected a literal option".into()),
     }
 }
 
-fn parse_keywords(source: &str, args: &Arguments) -> Result<BTreeMap<String, Value>, CodecError> {
+fn parse_keywords(source: &str, args: &Arguments) -> Result<BTreeMap<String, Value>, String> {
     args.keywords
         .iter()
         .map(|keyword| {
             let key = keyword
                 .arg
                 .as_ref()
-                .ok_or_else(|| codec_error("Unsupported keyword expansion"))?;
+                .ok_or("Unsupported keyword expansion")?;
             Ok((key.to_string(), parse_option(source, &keyword.value)?))
         })
         .collect()
 }
 
 /// Reads cell options from a decorator or an `app.setup` context manager.
-fn parse_cell_config(source: &str, expr: &Expr, expected: &str) -> Result<CellConfig, CodecError> {
+fn parse_cell_config(source: &str, expr: &Expr, expected: &str) -> Result<CellConfig, String> {
     let (func, options) = match expr {
         Expr::Call(call) if call.arguments.args.is_empty() => {
             (&*call.func, parse_keywords(source, &call.arguments)?)
@@ -88,17 +88,16 @@ fn parse_cell_config(source: &str, expr: &Expr, expected: &str) -> Result<CellCo
         _ => (expr, BTreeMap::new()),
     };
     if &source[func.range()] != expected {
-        return Err(codec_error(format!("Expected {expected}")));
+        return Err(format!("Expected {expected}"));
     }
     cell_config(options)
 }
 
-fn cell_config(mut options: BTreeMap<String, Value>) -> Result<CellConfig, CodecError> {
+fn cell_config(mut options: BTreeMap<String, Value>) -> Result<CellConfig, String> {
     for flag in ["disabled", "hide_code", "expand_output"] {
         options.entry(flag.into()).or_insert(Value::Bool(false));
     }
-    serde_json::from_value(Value::Object(options.into_iter().collect()))
-        .map_err(|e| codec_error(e.to_string()))
+    serde_json::from_value(Value::Object(options.into_iter().collect())).map_err(|e| e.to_string())
 }
 
 /// Extracts code after the signature's colon and before marimo's final return.
@@ -109,17 +108,15 @@ fn cell_body(
     signature_end: TextSize,
     end: usize,
     statements: &[Stmt],
-) -> Result<String, CodecError> {
+) -> Result<String, String> {
     let start = tokens
         .after(signature_end)
         .iter()
         .find(|t| t.kind() == TokenKind::Colon)
-        .ok_or_else(|| codec_error("Missing cell signature colon"))?
+        .ok_or("Missing cell signature colon")?
         .end()
         .to_usize();
-    let raw = source
-        .get(start..end)
-        .ok_or_else(|| codec_error("Invalid cell body"))?;
+    let raw = source.get(start..end).ok_or("Invalid cell body")?;
     let trailing_return = match statements.last() {
         Some(Stmt::Return(ret)) => Some(ret.start().to_usize()),
         // With a broken dedent Ruff can nest the last return in an invalid suite.
@@ -143,9 +140,7 @@ fn cell_body(
         _ => None,
     };
     let stop = trailing_return.unwrap_or(end);
-    let raw = source
-        .get(start..stop)
-        .ok_or_else(|| codec_error("Invalid cell body"))?;
+    let raw = source.get(start..stop).ok_or("Invalid cell body")?;
     let (first, lines) = raw.split_once('\n').unwrap_or((raw, ""));
     if !first.trim().is_empty() && !first.trim_start().starts_with('#') {
         return Ok(raw
@@ -231,7 +226,7 @@ fn dedent_cell(lines: &str, tokens: &Tokens, offset: usize) -> String {
     result
 }
 
-fn app_decorator(list: &[Decorator]) -> Result<&Decorator, CodecError> {
+fn app_decorator(list: &[Decorator]) -> Result<&Decorator, String> {
     list.iter()
         .find(|d| {
             let Expr::Attribute(attr) = ruff_python_ast::helpers::map_callable(&d.expression)
@@ -240,20 +235,42 @@ fn app_decorator(list: &[Decorator]) -> Result<&Decorator, CodecError> {
             };
             matches!(&*attr.value, Expr::Name(name) if name.id.as_str() == "app")
         })
-        .ok_or_else(|| codec_error("Expected marimo decorator"))
+        .ok_or_else(|| "Expected marimo decorator".into())
+}
+
+// Parse the header separately so recovery from an unfinished cell cannot
+// hide invalid syntax in the part of the file marimo copies verbatim.
+fn validate_header(header: &str) -> Result<(), (Range, String)> {
+    if header.is_empty() {
+        return Ok(());
+    }
+    let parsed = parse_module(header).map_err(|e| {
+        (
+            source_range(header, e.location),
+            format!("Invalid notebook header: {}", e.error),
+        )
+    })?;
+    for stmt in &parsed.syntax().body {
+        if !matches!(stmt, Stmt::Expr(expr) if expr.value.is_string_literal_expr()) {
+            return Err((
+                source_range(header, stmt.range()),
+                "Notebook headers may contain only comments and standalone string literals".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Reads a Python notebook without importing marimo or executing any cell.
 ///
-/// The header holds everything before the marimo import. Without that
-/// import, the whole script becomes the header. A notebook with no cells
-/// opens with one empty cell.
+/// The header may contain comments and standalone string literals.
+/// An empty file or a header on its own opens with one empty cell.
 ///
 /// # Errors
 ///
-/// Returns a [`CodecError`] for unsupported notebook statements, malformed
+/// Returns a [`DecodeReason`] for unsupported notebook statements, malformed
 /// wrappers, or options that cannot be read as literals.
-pub(crate) fn decode(source: &str) -> Result<Notebook, CodecError> {
+pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
     let source = source.replace("\r\n", "\n");
     let source = source.as_str();
     // A syntax error in one cell need not prevent us from opening the rest.
@@ -271,11 +288,6 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, CodecError> {
         }
     });
     let (import_index, marimo_name) = import.unwrap_or((statements.len(), "marimo"));
-    let preamble = statements.get(import_index).map_or_else(
-        || source.trim_end(),
-        |stmt| &source[..stmt.start().to_usize()],
-    );
-    let header = (!preamble.trim().is_empty()).then(|| preamble.to_owned());
     let mut app = None;
     for (i, stmt) in statements.iter().enumerate().skip(import_index + 1) {
         let mut end = statements
@@ -290,6 +302,10 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, CodecError> {
                 .sum::<usize>();
             end -= tail.len() - cell_tail_len;
         }
+        let invalid_cell = |detail| DecodeReason::InvalidCell {
+            range: source_range(source, stmt.range()),
+            detail,
+        };
         let (name, code, config) = match stmt {
             Stmt::Assign(assignment)
                 if assignment.targets.len() == 1
@@ -303,23 +319,28 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, CodecError> {
                     && assignment.targets.len() == 1
                     && &source[assignment.targets[0].range()] == "app" =>
             {
-                let Expr::Call(call) = &*assignment.value else {
-                    return Err(codec_error("Expected marimo.App()"));
+                let invalid_app = |detail| DecodeReason::InvalidApp {
+                    range: source_range(source, assignment.value.range()),
+                    detail,
                 };
-                if !call.arguments.args.is_empty()
-                    || source[call.func.range()] != format!("{marimo_name}.App")
-                {
-                    return Err(codec_error("Expected marimo.App()"));
-                }
-                let mut options = parse_keywords(source, &call.arguments)?;
+                let call = assignment
+                    .value
+                    .as_call_expr()
+                    .filter(|call| {
+                        call.arguments.args.is_empty()
+                            && source[call.func.range()] == format!("{marimo_name}.App")
+                    })
+                    .ok_or_else(|| invalid_app("Expected marimo.App()".into()))?;
+                let mut options = parse_keywords(source, &call.arguments).map_err(invalid_app)?;
                 options.retain(|k, v| is_app_override(k, v));
                 app = Some(options);
                 continue;
             }
-            _ if app.is_none() => return Err(codec_error("`marimo.App` definition expected.")),
+            _ if app.is_none() => return Err(DecodeReason::MissingApp),
             Stmt::With(with_stmt) if cells.is_empty() && with_stmt.items.len() == 1 => {
                 let expr = &with_stmt.items[0].context_expr;
-                let mut code = cell_body(source, tree.tokens(), expr.end(), end, &with_stmt.body)?;
+                let mut code = cell_body(source, tree.tokens(), expr.end(), end, &with_stmt.body)
+                    .map_err(invalid_cell)?;
                 if matches!(with_stmt.body.as_slice(), [Stmt::Pass(_)]) {
                     code = code
                         .strip_suffix("pass")
@@ -330,18 +351,19 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, CodecError> {
                 (
                     "setup".into(),
                     code,
-                    parse_cell_config(source, expr, "app.setup")?,
+                    parse_cell_config(source, expr, "app.setup").map_err(invalid_cell)?,
                 )
             }
             Stmt::FunctionDef(function) => {
-                let decorator = app_decorator(&function.decorator_list)?;
+                let decorator = app_decorator(&function.decorator_list).map_err(invalid_cell)?;
                 // A leading '*' marks a reusable definition in the editor.
                 // Its source includes the definition itself.
                 if source[decorator.range()].starts_with("@app.function") {
                     (
                         format!("*{}", function.name),
                         source[decorator.end().to_usize()..end].trim().into(),
-                        parse_cell_config(source, &decorator.expression, "app.function")?,
+                        parse_cell_config(source, &decorator.expression, "app.function")
+                            .map_err(invalid_cell)?,
                     )
                 } else {
                     (
@@ -355,17 +377,20 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, CodecError> {
                                 .map_or(function.parameters.end(), |r| r.end()),
                             end,
                             &function.body,
-                        )?,
-                        parse_cell_config(source, &decorator.expression, "app.cell")?,
+                        )
+                        .map_err(invalid_cell)?,
+                        parse_cell_config(source, &decorator.expression, "app.cell")
+                            .map_err(invalid_cell)?,
                     )
                 }
             }
             Stmt::ClassDef(class) => {
-                let decorator = app_decorator(&class.decorator_list)?;
+                let decorator = app_decorator(&class.decorator_list).map_err(invalid_cell)?;
                 (
                     format!("*{}", class.name),
                     source[decorator.end().to_usize()..end].trim().into(),
-                    parse_cell_config(source, &decorator.expression, "app.class_definition")?,
+                    parse_cell_config(source, &decorator.expression, "app.class_definition")
+                        .map_err(invalid_cell)?,
                 )
             }
             Stmt::Expr(expr) => {
@@ -373,9 +398,11 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, CodecError> {
                     .value
                     .as_call_expr()
                     .filter(|c| &source[c.func.range()] == "app._unparsable_cell")
-                    .ok_or_else(|| codec_error("Expected a notebook cell"))?;
+                    .ok_or_else(|| DecodeReason::UnsupportedStatement {
+                        range: source_range(source, stmt.range()),
+                    })?;
                 let [arg] = call.arguments.args.as_slice() else {
-                    return Err(codec_error("Expected one cell source argument"));
+                    return Err(invalid_cell("Expected one cell source argument".into()));
                 };
                 // marimo treats a malformed placeholder as an empty cell.
                 let text = arg
@@ -383,13 +410,13 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, CodecError> {
                     .map_or("", |s| s.value.to_str());
                 let parsed = parse_unchecked_source(text, PySourceType::Python);
                 let code = dedent_cell(text, parsed.tokens(), 0).trim().to_owned();
-                let mut options = parse_keywords(source, &call.arguments)?;
+                let mut options = parse_keywords(source, &call.arguments).map_err(invalid_cell)?;
                 let name = match options.remove("name") {
                     Some(Value::String(name)) => name,
                     None => "_".into(),
-                    _ => return Err(codec_error("Expected a cell name")),
+                    _ => return Err(invalid_cell("Expected a cell name".into())),
                 };
-                (name, code, cell_config(options)?)
+                (name, code, cell_config(options).map_err(invalid_cell)?)
             }
             Stmt::If(branch)
                 if &source[branch.test.range()] == "__name__ == \"__main__\""
@@ -398,7 +425,11 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, CodecError> {
             {
                 continue;
             }
-            _ => return Err(codec_error("Unsupported marimo notebook statement")),
+            _ => {
+                return Err(DecodeReason::UnsupportedStatement {
+                    range: source_range(source, stmt.range()),
+                });
+            }
         };
         cells.push(NotebookCell {
             name: Some(name),
@@ -407,13 +438,19 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, CodecError> {
         });
     }
     if app.is_none() && import.is_some() {
-        return Err(codec_error("`marimo.App` definition expected."));
+        return Err(DecodeReason::MissingApp);
     }
+    let preamble = statements
+        .get(import_index)
+        .map_or(source, |stmt| &source[..stmt.start().to_usize()]);
+    validate_header(preamble)
+        .map_err(|(range, detail)| DecodeReason::InvalidHeader { range, detail })?;
+    let header = (!preamble.trim().is_empty()).then(|| preamble.to_owned());
     if cells.is_empty() {
         cells.push(NotebookCell {
             name: Some("_".into()),
             code: String::new(),
-            config: Some(cell_config(BTreeMap::new())?),
+            config: Some(cell_config(BTreeMap::new()).expect("default cell options are valid")),
         });
     }
     Ok(Notebook {
@@ -614,8 +651,8 @@ fn format_annotation(annotation: &str, globals: &BTreeSet<&str>) -> String {
     }
 }
 
-fn format_option(value: &Value) -> Result<String, CodecError> {
-    Ok(match value {
+fn format_option(value: &Value) -> Option<String> {
+    Some(match value {
         Value::Bool(true) => "True".into(),
         Value::Bool(false) => "False".into(),
         Value::Null => "None".into(),
@@ -633,10 +670,10 @@ fn format_option(value: &Value) -> Result<String, CodecError> {
             let values = items
                 .iter()
                 .map(format_option)
-                .collect::<Result<Vec<_>, _>>()?;
+                .collect::<Option<Vec<_>>>()?;
             format!("[{}]", values.join(", "))
         }
-        Value::Object(_) => return Err(codec_error("Unsupported app option")),
+        Value::Object(_) => return None,
     })
 }
 
@@ -647,9 +684,9 @@ fn format_option(value: &Value) -> Result<String, CodecError> {
 ///
 /// # Errors
 ///
-/// Returns a [`CodecError`] if an app option cannot be written as a Python
-/// literal or Ruff cannot parse the generated script after the header.
-pub(crate) fn encode(notebook: &Notebook) -> Result<String, CodecError> {
+/// Returns an [`EncodeReason`] for an invalid header, an unsupported app option,
+/// or a syntax error in the generated script.
+pub(crate) fn encode(notebook: &Notebook) -> Result<String, EncodeReason> {
     let mut args = vec![];
     for key in APP_KEYS {
         if let Some(value) = notebook
@@ -657,14 +694,18 @@ pub(crate) fn encode(notebook: &Notebook) -> Result<String, CodecError> {
             .get(key)
             .filter(|v| is_app_override(key, v))
         {
-            args.push(format!("{key}={}", format_option(value)?));
+            let formatted = format_option(value)
+                .ok_or_else(|| EncodeReason::UnsupportedAppOption { name: key.into() })?;
+            args.push(format!("{key}={formatted}"));
         }
     }
-    let header = notebook
-        .header
-        .as_ref()
-        .map(|s| format!("{}\n\n", s.trim_end()))
-        .unwrap_or_default();
+    let header = if let Some(header) = &notebook.header {
+        validate_header(header)
+            .map_err(|(range, detail)| EncodeReason::InvalidHeader { range, detail })?;
+        format!("{}\n\n", header.trim_end())
+    } else {
+        String::new()
+    };
     let mut source = format!(
         "{header}import marimo\n\n__generated_with = \"{MARIMO_VERSION}\"\n{}",
         format_arguments("app = marimo.App", &args, "")
@@ -712,7 +753,8 @@ pub(crate) fn encode(notebook: &Notebook) -> Result<String, CodecError> {
     source.push('\n');
     source.push_str(&blocks.join("\n\n\n"));
     source.push_str("\n\n\nif __name__ == \"__main__\":\n    app.run()\n");
-    // The header belongs to the user. Only validate code emitted by the writer.
-    parse_module(&source[header.len()..]).map_err(|e| codec_error(e.to_string()))?;
+    parse_module(&source[header.len()..]).map_err(|e| EncodeReason::InvalidGeneratedSource {
+        detail: e.to_string(),
+    })?;
     Ok(source)
 }

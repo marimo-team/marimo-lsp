@@ -54,23 +54,29 @@ fn error_diagnostic(
     }
 }
 
-/// Parses a cell and converts Ruff byte offsets to zero-based UTF-16 positions
-/// relative to the start of its source.
+impl Range {
+    /// Converts Ruff byte offsets to zero-based UTF-16 positions in the given source.
+    pub(crate) fn from_span(code: &str, lines: &LineIndex, span: TextRange) -> Self {
+        let position = |offset| {
+            let location = lines.source_location(offset, code, PositionEncoding::Utf16);
+            Position {
+                line: location.line.to_zero_indexed() as i64,
+                character: location.character_offset.to_zero_indexed() as i64,
+            }
+        };
+        Self {
+            start: position(span.start()),
+            end: position(span.end()),
+        }
+    }
+}
+
+/// Parses one cell and resolves locations relative to its source.
 pub(crate) fn analyze_cell(code: &str) -> CellFacts {
     let parsed = parse_unchecked_source(code, PySourceType::Python);
     let body = &parsed.syntax().body;
     let lines = LineIndex::from_source_text(code);
-    let position = |offset| {
-        let location = lines.source_location(offset, code, PositionEncoding::Utf16);
-        Position {
-            line: location.line.to_zero_indexed() as i64,
-            character: location.character_offset.to_zero_indexed() as i64,
-        }
-    };
-    let range = |span: TextRange| Range {
-        start: position(span.start()),
-        end: position(span.end()),
-    };
+    let range = |span| Range::from_span(code, &lines, span);
     let cell = scope::collect_names(body);
     let mut facts = CellFacts::default();
     let syntax_error = |message, offset| {
@@ -102,7 +108,7 @@ pub(crate) fn analyze_cell(code: &str) -> CellFacts {
                 let line = if triple {
                     code.lines().count()
                 } else {
-                    position(offset).line as usize + 1
+                    lines.line_index(offset).get()
                 };
                 format!("unterminated {kind}string literal (detected at line {line})")
             }
@@ -137,7 +143,7 @@ pub(crate) fn analyze_cell(code: &str) -> CellFacts {
             "invalid-syntax",
             format!(
                 "line {} SyntaxError: Importing symbols with `import *` is not allowed in marimo.",
-                position(star.start()).line + 1
+                lines.line_index(star.start()).get()
             ),
             None,
             vec![],

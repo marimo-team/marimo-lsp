@@ -5,7 +5,14 @@
 import { Context, Effect, Layer, type Scope } from "effect";
 import { RpcClient, type RpcClientError } from "effect/rpc";
 
-import { type Analysis, type AnalysisCell, type CodecError, type Notebook, Rpcs } from "./Rpcs.ts";
+import {
+  type Analysis,
+  type AnalysisCell,
+  type DecodeError,
+  type EncodeError,
+  type Notebook,
+  Rpcs,
+} from "./Rpcs.ts";
 
 /** Tracks dependencies and diagnostics across edits to one notebook. */
 export interface Analyzer {
@@ -26,21 +33,22 @@ export interface Interface {
   /**
    * Parses Python source without executing it or assigning cell IDs.
    *
-   * A notebook with no cells opens with one empty cell. A script without
-   * a marimo import becomes the notebook header.
+   * An empty file or a header on its own opens with one empty cell.
+   * Executable statements before `import marimo` cause a `DecodeError`.
    */
   readonly decode: (
     source: string,
-  ) => Effect.Effect<Notebook, CodecError | RpcClientError.RpcClientError>;
+  ) => Effect.Effect<Notebook, DecodeError | RpcClientError.RpcClientError>;
   /**
    * Renders a notebook as Python source without writing to disk.
    *
    * The writer rebuilds cell arguments and return values from dependencies.
-   * Formatting can change and unsupported app options can be omitted.
+   * It rejects executable code in the header. Formatting can change and
+   * unsupported app options can be omitted.
    */
   readonly encode: (
     notebook: Notebook,
-  ) => Effect.Effect<string, CodecError | RpcClientError.RpcClientError>;
+  ) => Effect.Effect<string, EncodeError | RpcClientError.RpcClientError>;
   /**
    * Creates an analyzer for one open notebook.
    *

@@ -35,9 +35,45 @@ pub(crate) struct Notebook {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(tag = "_tag", rename = "MarimoTools.CodecError")]
-pub(crate) struct CodecError {
-    pub message: String,
+pub(crate) struct Position {
+    pub line: i64,
+    pub character: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct Range {
+    pub start: Position,
+    pub end: Position,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "_tag")]
+pub(crate) enum DecodeReason {
+    InvalidHeader { range: Range, detail: String },
+    MissingApp,
+    InvalidApp { range: Range, detail: String },
+    UnsupportedStatement { range: Range },
+    InvalidCell { range: Range, detail: String },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "_tag", rename = "MarimoTools.DecodeError")]
+pub(crate) struct DecodeError {
+    pub reason: DecodeReason,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "_tag")]
+pub(crate) enum EncodeReason {
+    InvalidHeader { range: Range, detail: String },
+    UnsupportedAppOption { name: String },
+    InvalidGeneratedSource { detail: String },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "_tag", rename = "MarimoTools.EncodeError")]
+pub(crate) struct EncodeError {
+    pub reason: EncodeReason,
 }
 
 pub(crate) type CellId = String;
@@ -56,18 +92,6 @@ pub(crate) struct AnalysisCell {
 pub(crate) struct AnalysisRequest {
     pub key: String,
     pub cells: Vec<AnalysisCell>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct Position {
-    pub line: i64,
-    pub character: i64,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct Range {
-    pub start: Position,
-    pub end: Position,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -107,8 +131,8 @@ enum Request {
 
 /// Handles the notebook operations exposed by the library.
 pub(crate) trait RpcHandler {
-    fn decode(&mut self, payload: String) -> Result<Notebook, CodecError>;
-    fn encode(&mut self, payload: Notebook) -> Result<String, CodecError>;
+    fn decode(&mut self, payload: String) -> Result<Notebook, DecodeError>;
+    fn encode(&mut self, payload: Notebook) -> Result<String, EncodeError>;
     fn analyze(&mut self, payload: AnalysisRequest) -> BTreeMap<CellId, CellAnalysis>;
     fn release_analysis(&mut self, payload: String);
 

@@ -22,7 +22,9 @@ await Effect.runPromise(
 );
 ```
 
-The codec needs no cell IDs.
+The codec needs no cell IDs. Headers accept comments and standalone strings.
+Use `Effect.catchReason` to handle a specific failure, such as `MissingApp` on
+`MarimoTools.DecodeError` or `UnsupportedAppOption` on `MarimoTools.EncodeError`.
 
 For incremental analysis, yield one analyzer per open notebook and share it
 across readers. Pass all cells in order after each edit, keeping their IDs

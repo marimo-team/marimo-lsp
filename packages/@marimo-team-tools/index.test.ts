@@ -27,8 +27,33 @@ for (const [name, layer] of [
         expect(notebook.cells[0]).not.toHaveProperty("id");
         const saved = yield* tools.encode(notebook);
         expect(yield* tools.decode(saved)).toEqual(notebook);
-        const error = yield* Effect.flip(tools.decode("import marimo\nprint(1)"));
-        expect(error).toBeInstanceOf(MarimoTools.CodecError);
+      }).pipe(Effect.provide(layer)),
+    ));
+
+  test(`${name} preserves typed read and write failures across RPC`, () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const tools = yield* MarimoTools.Service;
+        const error = yield* Effect.flip(
+          tools.decode('import marimo\r\napp = marimo.App()\r\nprint("🍃")'),
+        );
+        expect(error).toBeInstanceOf(MarimoTools.DecodeError);
+        expect(error.reason).toEqual({
+          _tag: "UnsupportedStatement",
+          range: { start: { line: 2, character: 0 }, end: { line: 2, character: 11 } },
+        });
+        const missing = yield* Effect.flip(tools.decode("import marimo"));
+        expect(missing.reason).toEqual({ _tag: "MissingApp" });
+
+        const notebook = { cells: [], header: null, app_config: { width: {} } };
+        const option = yield* tools
+          .encode(notebook)
+          .pipe(
+            Effect.catchReason("MarimoTools.EncodeError", "UnsupportedAppOption", ({ name }) =>
+              Effect.succeed(name),
+            ),
+          );
+        expect(option).toBe("width");
       }).pipe(Effect.provide(layer)),
     ));
 

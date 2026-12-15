@@ -44,7 +44,9 @@ mod notebook;
 mod scope;
 
 use analysis::NotebookAnalyzer;
-use generated::{AnalysisRequest, CellAnalysis, CellId, CodecError, Notebook, RpcHandler};
+use generated::{
+    AnalysisRequest, CellAnalysis, CellId, DecodeError, EncodeError, Notebook, RpcHandler,
+};
 use serde::Serialize;
 use std::collections::BTreeMap;
 #[cfg(target_arch = "wasm32")]
@@ -86,6 +88,8 @@ impl Library {
     /// A successful response has `_tag` set to `Success` and the result in
     /// `value`. If the reader or writer rejects a notebook, the response
     /// has `_tag` set to `Failure` and the error in `cause[0].error`.
+    /// Its `reason._tag` identifies the failure. Source ranges use zero-based
+    /// lines and UTF-16 columns in the input file or the supplied header.
     ///
     /// # Errors
     ///
@@ -123,12 +127,12 @@ impl Library {
 }
 
 impl RpcHandler for Library {
-    fn decode(&mut self, source: String) -> Result<Notebook, CodecError> {
-        notebook::decode(&source)
+    fn decode(&mut self, source: String) -> Result<Notebook, DecodeError> {
+        notebook::decode(&source).map_err(|reason| DecodeError { reason })
     }
 
-    fn encode(&mut self, notebook: Notebook) -> Result<String, CodecError> {
-        notebook::encode(&notebook)
+    fn encode(&mut self, notebook: Notebook) -> Result<String, EncodeError> {
+        notebook::encode(&notebook).map_err(|reason| EncodeError { reason })
     }
 
     fn analyze(&mut self, request: AnalysisRequest) -> BTreeMap<CellId, CellAnalysis> {
@@ -197,6 +201,6 @@ mod tests {
         });
         let exit: Value =
             serde_json::from_str(&library.call(&request.to_string()).unwrap()).unwrap();
-        assert_eq!(exit["cause"][0]["error"]["_tag"], "MarimoTools.CodecError");
+        assert_eq!(exit["cause"][0]["error"]["_tag"], "MarimoTools.DecodeError");
     }
 }

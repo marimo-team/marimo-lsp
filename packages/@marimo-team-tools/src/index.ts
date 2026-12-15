@@ -12,7 +12,14 @@ import * as Client from "./internal/Client.ts";
 import * as Library from "./internal/Library.ts";
 
 export { type Analyzer, type Interface, Service } from "./internal/Client.ts";
-export { type Analysis, type AnalysisCell, CellId, CodecError, Notebook } from "./internal/Rpcs.ts";
+export {
+  type Analysis,
+  type AnalysisCell,
+  CellId,
+  DecodeError,
+  EncodeError,
+  Notebook,
+} from "./internal/Rpcs.ts";
 
 // Use the same RPC schemas on both paths, even when no worker is involved.
 const makeLocalProtocol = RpcClient.Protocol.make(

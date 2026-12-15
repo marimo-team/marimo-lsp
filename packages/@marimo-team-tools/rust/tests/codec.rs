@@ -5,15 +5,18 @@ use serde_json::{Value, json};
 
 fn call(tag: &str, payload: Value) -> Value {
     let request = json!({"tag": tag, "payload": payload});
-    let response: Value =
-        serde_json::from_str(&Library::new().call(&request.to_string()).unwrap()).unwrap();
+    serde_json::from_str(&Library::new().call(&request.to_string()).unwrap()).unwrap()
+}
+
+fn call_ok(tag: &str, payload: Value) -> Value {
+    let response = call(tag, payload);
     assert_eq!(response["_tag"], "Success", "{response}");
     response["value"].clone()
 }
 
 fn encode_cells(code: &[&str]) -> String {
     let cells: Vec<_> = code.iter().map(|body| json!({ "code": body })).collect();
-    let source = call(
+    let source = call_ok(
         "Encode",
         json!({ "cells": cells, "app_config": {}, "header": null }),
     );
@@ -22,9 +25,14 @@ fn encode_cells(code: &[&str]) -> String {
 
 #[test]
 fn preserves_header_setup_and_cell_options() {
-    let source = r#"# /// script
+    let source = r#"#!/usr/bin/env python
+# /// script
 # dependencies = ["marimo"]
 # ///
+
+"""Notebook documentation."""
+# A second block
+"Another standalone string"
 
 import marimo
 app = marimo.App(width="medium")
@@ -38,12 +46,10 @@ def area():
     value = math.pi
     return
 "#;
-    let notebook = call("Decode", json!(source));
-    assert!(
-        notebook["header"]
-            .as_str()
-            .unwrap()
-            .starts_with("# /// script")
+    let notebook = call_ok("Decode", json!(source));
+    assert_eq!(
+        notebook["header"],
+        source.split_once("import marimo").unwrap().0
     );
     assert_eq!(notebook["app_config"]["width"], "medium");
     assert_eq!(notebook["cells"][0]["name"], "setup");
@@ -51,8 +57,8 @@ def area():
     assert_eq!(cell["name"], "area");
     assert_eq!(cell["config"]["hide_code"], true);
     assert_eq!(cell["code"], "# Keep this comment.\nvalue = math.pi");
-    let written = call("Encode", notebook.clone());
-    assert_eq!(call("Decode", written), notebook);
+    let written = call_ok("Encode", notebook.clone());
+    assert_eq!(call_ok("Decode", written), notebook);
 }
 
 #[test]
@@ -74,7 +80,7 @@ fn preserves_incomplete_edits_and_cell_names() {
             "cells": [{"name":"draft", "code":code, "config":{"disabled":true}}],
             "app_config": {}, "header":null
         });
-        let reopened = call("Decode", call("Encode", notebook));
+        let reopened = call_ok("Decode", call_ok("Encode", notebook));
         let cell = &reopened["cells"][0];
         assert_eq!(cell["code"], code);
         assert_eq!(cell["name"], "draft");
@@ -83,15 +89,40 @@ fn preserves_incomplete_edits_and_cell_names() {
 }
 
 #[test]
-fn preserves_plain_scripts_as_the_header() {
-    let script = "from __future__ import annotations\n\nprint('keep this')";
-    let notebook = call("Decode", json!(script));
-    assert_eq!(notebook["header"], script);
-    assert_eq!(notebook["cells"][0]["code"], "");
-    let saved = call("Encode", notebook);
-    assert!(saved.as_str().unwrap().starts_with(script));
-    let reopened = call("Decode", saved.clone());
-    assert_eq!(call("Encode", reopened), saved);
+fn rejects_executable_or_malformed_headers() {
+    for header in [
+        "from __future__ import annotations",
+        "print('keep this')",
+        "f'{run()}'",
+        "x =",
+    ] {
+        let notebook = format!("{header}\n\nimport marimo\napp = marimo.App()\n");
+        for response in [
+            call("Decode", json!(header)),
+            call("Decode", json!(notebook)),
+            call(
+                "Encode",
+                json!({"header": header, "cells": [], "app_config": {}}),
+            ),
+        ] {
+            assert_eq!(
+                response["cause"][0]["error"]["reason"]["_tag"], "InvalidHeader",
+                "{header}: {response}"
+            );
+        }
+    }
+}
+
+#[test]
+fn reports_header_errors_in_the_original_text() {
+    let header = "bad = (";
+    let notebook = json!({"header": header, "cells": [], "app_config": {}});
+    let eof = json!({"line": 0, "character": 7});
+    for response in [call("Decode", json!(header)), call("Encode", notebook)] {
+        let reason = &response["cause"][0]["error"]["reason"];
+        assert_eq!(reason["_tag"], "InvalidHeader");
+        assert_eq!(reason["range"], json!({"start": eof, "end": eof}));
+    }
 }
 
 #[test]

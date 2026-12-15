@@ -32,7 +32,7 @@ export const Notebook = Schema.Struct({
   cells: Schema.Array(NotebookCell),
   /** Options that override the defaults for `marimo.App`. */
   app_config: Schema.Record(Schema.String, Schema.Json),
-  /** Leading source such as script metadata or a module docstring, or `null` if absent. */
+  /** Comments and standalone string literals before `import marimo`, or `null` if absent. */
   header: Schema.NullOr(Schema.String),
 }).annotate({ identifier: "Notebook" });
 export type Notebook = typeof Notebook.Type;
@@ -56,7 +56,7 @@ const Position = Schema.Struct({
   character: Offset,
 }).annotate({ identifier: "Position" });
 
-/** A half-open range within a cell, using zero-based lines and UTF-16 offsets. */
+/** A half-open source range, using zero-based lines and UTF-16 offsets. */
 const Range = Schema.Struct({
   start: Position,
   end: Position,
@@ -95,12 +95,58 @@ const Analysis = Schema.Record(CellId, CellAnalysis);
 /** Maps each cell ID to its dependencies, diagnostics, and name ranges for one update. */
 export type Analysis = typeof Analysis.Type;
 
-/** Indicates that the source could not be parsed or the notebook could not be written. */
-export class CodecError extends Schema.TaggedError<CodecError, { readonly brand: unique symbol }>(
-  "CodecError",
-)("MarimoTools.CodecError", {
-  message: Schema.String,
-}) {}
+const SourceIssue = { range: Range, detail: Schema.String };
+
+/**
+ * Describes why a Python source file could not be read as a notebook.
+ *
+ * Match `reason._tag` to recover. When present, `reason.range` points into
+ * the original source using zero-based lines and UTF-16 columns.
+ */
+export class DecodeError extends Schema.TaggedError<DecodeError, { readonly brand: unique symbol }>(
+  "DecodeError",
+)("MarimoTools.DecodeError", {
+  reason: Schema.TaggedUnion({
+    InvalidHeader: SourceIssue,
+    MissingApp: {},
+    InvalidApp: SourceIssue,
+    UnsupportedStatement: { range: Range },
+    InvalidCell: SourceIssue,
+  }).annotate({ identifier: "DecodeReason" }),
+}) {
+  override get message(): string {
+    switch (this.reason._tag) {
+      case "MissingApp":
+        return "`marimo.App` definition expected.";
+      case "UnsupportedStatement":
+        return "Unsupported marimo notebook statement";
+      default:
+        return this.reason.detail;
+    }
+  }
+}
+
+/**
+ * Describes why a notebook could not be written as Python source.
+ *
+ * `InvalidHeader` points into the supplied header. `UnsupportedAppOption`
+ * identifies the option by name.
+ */
+export class EncodeError extends Schema.TaggedError<EncodeError, { readonly brand: unique symbol }>(
+  "EncodeError",
+)("MarimoTools.EncodeError", {
+  reason: Schema.TaggedUnion({
+    InvalidHeader: SourceIssue,
+    UnsupportedAppOption: { name: Schema.String },
+    InvalidGeneratedSource: { detail: Schema.String },
+  }).annotate({ identifier: "EncodeReason" }),
+}) {
+  override get message(): string {
+    return this.reason._tag === "UnsupportedAppOption"
+      ? `Unsupported app option "${this.reason.name}"`
+      : this.reason.detail;
+  }
+}
 
 /**
  * Defines the requests, responses, and errors for the notebook service.
@@ -111,12 +157,12 @@ export const Rpcs = RpcGroup.make(
   Rpc.make("Decode", {
     payload: Schema.String,
     success: Notebook,
-    error: CodecError,
+    error: DecodeError,
   }),
   Rpc.make("Encode", {
     payload: Notebook,
     success: Schema.String,
-    error: CodecError,
+    error: EncodeError,
   }),
   Rpc.make("Analyze", {
     payload: AnalysisRequest,
