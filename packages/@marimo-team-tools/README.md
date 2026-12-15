@@ -1,7 +1,8 @@
 # @marimo-team/tools
 
-Read, write, and analyze marimo notebooks in Node.js or the browser without
-running Python.
+Language tools for marimo notebooks.
+
+## Usage
 
 ```ts
 import { NodeFileSystem } from "@effect/platform-node";
@@ -42,15 +43,12 @@ await Effect.runPromise(
 );
 ```
 
-Cell positions work as IDs for a single pass. In an editor, reuse the
-analyzer and keep IDs stable when cells move.
-
-The experimental writer can change formatting or omit unsupported options.
-
 ## Workers
 
-To run the notebook tools in a worker, replace `MarimoTools.layer` with
-the layer for your platform.
+The Rust core runs as WebAssembly. The TypeScript bindings use Effect RPC.
+
+`MarimoTools.layer` runs on the calling thread. To run in a dedicated worker,
+provide the platform layer to `MarimoTools.layerWorker`.
 
 **Node.js**
 
@@ -72,5 +70,5 @@ Layer.provide(MarimoTools.layerWorker, BrowserWorker.layerPlatform);
 
 ## Development
 
-Run `just setup` once, then `just lint test`. After changing the RPC schemas,
-run `just codegen` to regenerate the Rust bindings.
+Run `just setup` once, then `just lint test`. Run `just codegen` after editing
+the RPC schemas.
