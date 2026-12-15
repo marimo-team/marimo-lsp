@@ -4,9 +4,9 @@
  */
 import { Effect, Option } from "effect";
 import type * as vscode from "vscode";
-import * as Lsp from "vscode-languageserver-protocol";
 
 import * as VsCode from "../../../platform/VsCode.ts";
+import * as Lsp from "../../Lsp.ts";
 import type * as Connection from "../Connection.ts";
 import type * as Documents from "../Documents.ts";
 import * as Edits from "../Edits.ts";
@@ -57,11 +57,14 @@ export const register = Effect.fn("Formatting.register")(function* (
     };
 
     const serverEdits = selection
-      ? yield* connection.request(Lsp.DocumentRangeFormattingRequest.type, {
+      ? yield* connection.request(Lsp.method("textDocument/rangeFormatting"), {
           ...params,
           range: serverLocation.range,
         })
-      : yield* connection.request(Lsp.DocumentFormattingRequest.type, params);
+      : yield* connection.request(
+          Lsp.method("textDocument/formatting"),
+          params,
+        );
 
     if (!serverEdits || !sourceMap.value.isCurrent()) return undefined;
     return Edits.fromTextEdits(

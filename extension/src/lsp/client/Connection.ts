@@ -3,8 +3,8 @@
  * @module
  */
 import { Context, Effect, Layer } from "effect";
-import * as Lsp from "vscode-languageserver-protocol";
 
+import * as Lsp from "../Lsp.ts";
 import * as Protocol from "./Protocol.ts";
 
 /** Describes what a feature advertises during initialization. */
@@ -64,13 +64,13 @@ export const layer = (options: Options) =>
       }
 
       const initializeResult = yield* protocol.request(
-        Lsp.InitializeRequest.type,
+        Lsp.method("initialize"),
         {
           ...options.initialize,
           capabilities: clientCapabilities,
         },
       );
-      yield* protocol.notify(Lsp.InitializedNotification.type, {});
+      yield* protocol.notify(Lsp.method("initialized"), {});
 
       yield* Effect.addFinalizer(() => protocol.shutdown);
 

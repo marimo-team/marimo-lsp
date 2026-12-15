@@ -3,10 +3,10 @@
  * @module
  */
 import { Effect, Layer, Scope, ScopedCache, Stream } from "effect";
-import * as Lsp from "vscode-languageserver-protocol";
 
 import * as VsCode from "../../../platform/VsCode.ts";
 import * as Scoped from "../../../platform/VsCode/Scoped.ts";
+import * as Lsp from "../../Lsp.ts";
 import * as Protocol from "../Protocol.ts";
 
 /** Advertises dynamic registration for workspace glob patterns. */
@@ -26,7 +26,7 @@ export const layer = Layer.effectDiscard(
       capacity: Infinity,
       lookup: (_id: string) => Effect.scope,
     });
-    const method = Lsp.DidChangeWatchedFilesNotification;
+    const method = Lsp.method("workspace/didChangeWatchedFiles");
 
     const watch = Effect.fnUntraced(function* (
       options: Lsp.DidChangeWatchedFilesRegistrationOptions,
@@ -51,7 +51,7 @@ export const layer = Layer.effectDiscard(
           const changes = yield* Scoped.subscribeEvent(event);
           yield* changes.pipe(
             Stream.runForEach((uri) =>
-              protocol.notify(method.type, {
+              protocol.notify(method, {
                 changes: [{ uri: uri.toString(), type }],
               }),
             ),
@@ -62,29 +62,33 @@ export const layer = Layer.effectDiscard(
       }
     });
 
-    yield* protocol.onRequest(Lsp.RegistrationRequest.type, (params) =>
-      Effect.forEach(
-        params.registrations,
-        (registration) => {
-          if (registration.method !== method.method) {
-            return Effect.void;
-          }
-          return Effect.flatMap(
-            ScopedCache.get(registrations, registration.id),
-            (scope) =>
-              Scope.provide(watch(registration.registerOptions), scope),
-          );
-        },
-        { discard: true },
-      ),
+    yield* protocol.onRequest(
+      Lsp.method("client/registerCapability"),
+      (params) =>
+        Effect.forEach(
+          params.registrations,
+          (registration) => {
+            if (registration.method !== method.method) {
+              return Effect.void;
+            }
+            return Effect.flatMap(
+              ScopedCache.get(registrations, registration.id),
+              (scope) =>
+                Scope.provide(watch(registration.registerOptions), scope),
+            );
+          },
+          { discard: true },
+        ),
     );
-    yield* protocol.onRequest(Lsp.UnregistrationRequest.type, (params) =>
-      Effect.forEach(
-        params.unregisterations,
-        (registration) =>
-          ScopedCache.invalidate(registrations, registration.id),
-        { discard: true },
-      ),
+    yield* protocol.onRequest(
+      Lsp.method("client/unregisterCapability"),
+      (params) =>
+        Effect.forEach(
+          params.unregisterations,
+          (registration) =>
+            ScopedCache.invalidate(registrations, registration.id),
+          { discard: true },
+        ),
     );
   }),
 );

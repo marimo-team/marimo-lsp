@@ -67,6 +67,14 @@ it.live(
         .pipe(Effect.forkScoped);
 
       yield* Deferred.await(prompted);
+      // A second request can fail while the first is still in flight.
+      const error = yield* connection
+        .request(Lsp.DefinitionRequest.type, {
+          textDocument: { uri: "file:///example.py" },
+          position: { line: 0, character: 0 },
+        })
+        .pipe(Effect.flip);
+      expect(error.code).toBe(Lsp.ErrorCodes.MethodNotFound);
       yield* Fiber.interrupt(pendingHover);
       yield* Deferred.await(interrupted);
     }).pipe(Effect.provide(connectionLayer));

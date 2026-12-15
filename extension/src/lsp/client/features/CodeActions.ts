@@ -4,10 +4,10 @@
  */
 import { Effect, Option } from "effect";
 import type * as vscode from "vscode";
-import * as Lsp from "vscode-languageserver-protocol";
 
 import type * as Languages from "../../../platform/Languages.ts";
 import * as VsCode from "../../../platform/VsCode.ts";
+import * as Lsp from "../../Lsp.ts";
 import type * as Connection from "../Connection.ts";
 import type * as Documents from "../Documents.ts";
 import * as Edits from "../Edits.ts";
@@ -67,15 +67,18 @@ export const register = Effect.fn("CodeActions.register")(function* (
     }
 
     const serverLocation = sourceMap.value.toServer(document, range);
-    const actions = yield* connection.request(Lsp.CodeActionRequest.type, {
-      textDocument: { uri: serverLocation.uri },
-      range: serverLocation.range,
-      context: {
-        diagnostics,
-        only: only ? [only] : undefined,
-        triggerKind: context.triggerKind,
+    const actions = yield* connection.request(
+      Lsp.method("textDocument/codeAction"),
+      {
+        textDocument: { uri: serverLocation.uri },
+        range: serverLocation.range,
+        context: {
+          diagnostics,
+          only: only ? [only] : undefined,
+          triggerKind: context.triggerKind,
+        },
       },
-    });
+    );
 
     // A notebook action can depend on cells other than the one that requested it.
     if (!actions || !sourceMap.value.isCurrent()) {

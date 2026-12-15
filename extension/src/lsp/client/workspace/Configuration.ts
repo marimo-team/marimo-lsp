@@ -3,8 +3,8 @@
  * @module
  */
 import { Effect, Layer } from "effect";
-import * as Lsp from "vscode-languageserver-protocol";
 
+import * as Lsp from "../../Lsp.ts";
 import * as Protocol from "../Protocol.ts";
 
 /** Tells the server it can request settings for individual workspace folders. */
@@ -26,10 +26,12 @@ export const layer = <R>(
   Layer.effectDiscard(
     Effect.gen(function* () {
       const protocol = yield* Protocol.Service;
-      yield* protocol.onRequest(Lsp.ConfigurationRequest.type, (params) =>
-        Effect.forEach(params.items, (item) =>
-          Effect.map(resolve(item), (value) => value ?? null),
-        ),
+      yield* protocol.onRequest(
+        Lsp.method("workspace/configuration"),
+        (params) =>
+          Effect.forEach(params.items, (item) =>
+            Effect.map(resolve(item), (value) => value ?? null),
+          ),
       );
     }),
   );

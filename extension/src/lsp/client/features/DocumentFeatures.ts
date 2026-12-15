@@ -4,9 +4,9 @@
  */
 import { Effect, Option } from "effect";
 import type * as vscode from "vscode";
-import * as Lsp from "vscode-languageserver-protocol";
 
 import * as VsCode from "../../../platform/VsCode.ts";
+import * as Lsp from "../../Lsp.ts";
 import type * as Connection from "../Connection.ts";
 import type * as Documents from "../Documents.ts";
 import * as Edits from "../Edits.ts";
@@ -29,7 +29,7 @@ export function onBuildClientCapabilities(draft: Lsp.ClientCapabilities) {
     requests: { full: true },
     tokenTypes: Object.values(Lsp.SemanticTokenTypes),
     tokenModifiers: Object.values(Lsp.SemanticTokenModifiers),
-    formats: [Lsp.TokenFormat.Relative],
+    formats: ["relative"],
   };
   draft.textDocument.documentHighlight = {};
   draft.textDocument.references = {};
@@ -291,13 +291,13 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
       Effect.retry({
         times: 1,
         while: (error) =>
-          error.code === Lsp.LSPErrorCodes.RequestCancelled &&
-          (error.method === Lsp.RenameRequest.method ||
-            error.method === Lsp.ImplementationRequest.method) &&
+          error.code === Lsp.ErrorCodes.RequestCancelled &&
+          (error.method === "textDocument/rename" ||
+            error.method === "textDocument/implementation") &&
           sourceMap.isCurrent(),
       }),
       Effect.catchIf(
-        (error) => error.code === Lsp.LSPErrorCodes.RequestCancelled,
+        (error) => error.code === Lsp.ErrorCodes.RequestCancelled,
         () => Effect.succeed(undefined),
       ),
     );
@@ -306,8 +306,9 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
       : undefined;
   });
 
+  const definition = Lsp.method("textDocument/definition");
   const navigationProvider =
-    (type: typeof Lsp.DefinitionRequest.type) =>
+    (type: typeof definition) =>
     (document: vscode.TextDocument, position: vscode.Position) =>
       request(document, position, type, toPositionParams, toLocations);
 
@@ -317,7 +318,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
           request(
             document,
             position,
-            Lsp.HoverRequest.type,
+            Lsp.method("textDocument/hover"),
             toPositionParams,
             toHover,
           )
@@ -332,7 +333,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
             request(
               document,
               position,
-              Lsp.SignatureHelpRequest.type,
+              Lsp.method("textDocument/signatureHelp"),
               toPositionParams,
               toSignatureHelp,
             ),
@@ -345,22 +346,22 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
           request(
             document,
             position,
-            Lsp.CompletionRequest.type,
+            Lsp.method("textDocument/completion"),
             toPositionParams,
             toCompletionList,
           )
       : undefined,
     definition: capabilities.definitionProvider
-      ? navigationProvider(Lsp.DefinitionRequest.type)
+      ? navigationProvider(definition)
       : undefined,
     declaration: capabilities.declarationProvider
-      ? navigationProvider(Lsp.DeclarationRequest.type)
+      ? navigationProvider(Lsp.method("textDocument/declaration"))
       : undefined,
     typeDefinition: capabilities.typeDefinitionProvider
-      ? navigationProvider(Lsp.TypeDefinitionRequest.type)
+      ? navigationProvider(Lsp.method("textDocument/typeDefinition"))
       : undefined,
     implementation: capabilities.implementationProvider
-      ? navigationProvider(Lsp.ImplementationRequest.type)
+      ? navigationProvider(Lsp.method("textDocument/implementation"))
       : undefined,
     semanticTokens: capabilities.semanticTokensProvider?.full
       ? {
@@ -370,7 +371,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
             request(
               document,
               undefined,
-              Lsp.SemanticTokensRequest.type,
+              Lsp.method("textDocument/semanticTokens/full"),
               ({ uri }) => ({ textDocument: { uri } }),
               toSemanticTokenData,
             ),
@@ -381,7 +382,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
           request(
             document,
             position,
-            Lsp.DocumentHighlightRequest.type,
+            Lsp.method("textDocument/documentHighlight"),
             toPositionParams,
             (sourceMap, highlights, uri) => {
               // Pyrefly can include a definition from another cell. Highlights
@@ -404,7 +405,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
           request(
             document,
             position,
-            Lsp.ReferencesRequest.type,
+            Lsp.method("textDocument/references"),
             (location) => ({
               ...toPositionParams(location),
               context,
@@ -419,7 +420,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
             request(
               document,
               position,
-              Lsp.PrepareRenameRequest.type,
+              Lsp.method("textDocument/prepareRename"),
               toPositionParams,
               (sourceMap, result, uri) => {
                 if (!result || "defaultBehavior" in result) return undefined;
@@ -434,7 +435,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
           request(
             document,
             position,
-            Lsp.RenameRequest.type,
+            Lsp.method("textDocument/rename"),
             (location) => ({
               ...toPositionParams(location),
               newName,
@@ -450,7 +451,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
           request(
             document,
             undefined,
-            Lsp.DocumentSymbolRequest.type,
+            Lsp.method("textDocument/documentSymbol"),
             ({ uri }) => ({ textDocument: { uri } }),
             toDocumentSymbols,
           )
@@ -460,7 +461,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
           request(
             document,
             range,
-            Lsp.InlayHintRequest.type,
+            Lsp.method("textDocument/inlayHint"),
             ({ uri, range }) => ({ textDocument: { uri }, range }),
             toInlayHints,
           )

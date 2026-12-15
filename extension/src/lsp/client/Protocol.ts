@@ -12,34 +12,30 @@ import {
   FiberMap,
   FiberSet,
   Layer,
+  Option,
   Queue,
   type Scope,
   Stream,
 } from "effect";
 import type { ChildProcess } from "effect/process";
-import * as Lsp from "vscode-languageserver-protocol";
 
+import * as Lsp from "../Lsp.ts";
 import * as Framing from "./Framing.ts";
 
 /** Reports which request or notification failed and preserves the server's response. */
 export class MessageError extends Data.TaggedError("Protocol.MessageError")<{
   readonly method: string;
-  readonly cause: unknown;
+  readonly cause: NonNullable<Framing.Response["error"]>;
 }> {
   get code() {
-    if (this.cause instanceof Lsp.ResponseError) {
-      return this.cause.code;
-    }
-    return undefined;
+    return this.cause.code;
   }
 
   override get message() {
     if (this.code === Lsp.ErrorCodes.PendingResponseRejected) {
       return `The server disconnected before replying to ${this.method}.`;
     }
-    const detail =
-      this.cause instanceof Error ? this.cause.message : String(this.cause);
-    return `${this.method} failed. ${detail}`;
+    return `${this.method} failed. ${this.cause.message}`;
   }
 }
 
@@ -124,7 +120,7 @@ export const layer = (command: ChildProcess.Command) =>
         Queue.unbounded<Stream.Stream<Uint8Array>>(),
         Queue.shutdown,
       );
-      const pending = new Map<number, Deferred.Deferred<Lsp.ResponseMessage>>();
+      const pending = new Map<number, Deferred.Deferred<Framing.Response>>();
       const running = yield* FiberMap.make<string | number>();
       const handlers = new Map<
         string,
@@ -133,15 +129,15 @@ export const layer = (command: ChildProcess.Command) =>
       const listeners = new Map<string, (params: unknown) => void>();
       let sequence = 0;
 
-      const send = (message: object) =>
+      const send = (message: Framing.Outgoing) =>
         Queue.offer(outgoing, Stream.succeed(Framing.encode(message)));
 
-      const receive = Effect.fnUntraced(function* (message: Lsp.Message) {
-        if (Lsp.Message.isResponse(message)) {
+      const receive = Effect.fnUntraced(function* (message: Framing.Message) {
+        if (!("method" in message)) {
           const response =
             typeof message.id === "number" && pending.get(message.id);
           if (response) yield* Deferred.succeed(response, message);
-        } else if (Lsp.Message.isRequest(message) && message.id !== null) {
+        } else if (message.id !== undefined) {
           const handler = handlers.get(message.method);
           if (handler) {
             handler(message.id, message.params);
@@ -154,15 +150,13 @@ export const layer = (command: ChildProcess.Command) =>
               },
             });
           }
-        } else if (Lsp.Message.isNotification(message)) {
-          if (message.method === "$/cancelRequest") {
-            const { id } = payload<{ id: string | number }>(message.params);
-            yield* FiberMap.remove(running, id).pipe(
-              Effect.forkChild({ startImmediately: true }),
-            );
-          } else {
-            listeners.get(message.method)?.(message.params);
-          }
+        } else if (message.method === "$/cancelRequest") {
+          const { id } = payload<{ id: string | number }>(message.params);
+          yield* FiberMap.remove(running, id).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+        } else {
+          listeners.get(message.method)?.(message.params);
         }
       });
 
@@ -180,19 +174,16 @@ export const layer = (command: ChildProcess.Command) =>
         Effect.forkScoped,
       );
 
+      const disconnectedError = {
+        code: Lsp.ErrorCodes.PendingResponseRejected,
+        message: "Disconnected",
+      };
       const wait = <A>(method: string, deferred: Deferred.Deferred<A>) =>
         Effect.raceFirst(
           Deferred.await(deferred),
           Effect.flatMap(
             closed,
-            () =>
-              new MessageError({
-                method,
-                cause: new Lsp.ResponseError(
-                  Lsp.ErrorCodes.PendingResponseRejected,
-                  "Disconnected",
-                ),
-              }),
+            () => new MessageError({ method, cause: disconnectedError }),
           ),
         );
 
@@ -203,7 +194,7 @@ export const layer = (command: ChildProcess.Command) =>
         params?: unknown,
       ) {
         const id = ++sequence;
-        const response = yield* Deferred.make<Lsp.ResponseMessage>();
+        const response = yield* Deferred.make<Framing.Response>();
         pending.set(id, response);
         const { error, result } = yield* send({ method, id, params }).pipe(
           Effect.andThen(wait(method, response)),
@@ -213,16 +204,13 @@ export const layer = (command: ChildProcess.Command) =>
           Effect.ensuring(Effect.sync(() => pending.delete(id))),
         );
         if (error) {
-          return yield* new MessageError({
-            method,
-            cause: new Lsp.ResponseError(error.code, error.message, error.data),
-          });
+          return yield* new MessageError({ method, cause: error });
         }
         return payload<R>(result);
       });
 
       const notify = Effect.fn("Protocol.notify")(function* (
-        { method }: Lsp.NotificationType<unknown> | Lsp.NotificationType0,
+        { method }: { method: string },
         params?: unknown,
       ) {
         const written = yield* Deferred.make<void>();
@@ -266,19 +254,21 @@ export const layer = (command: ChildProcess.Command) =>
               Effect.onExit((exit) => {
                 if (Exit.isSuccess(exit))
                   return send({ id, result: exit.value ?? null });
-                const failure = Cause.squash(exit.cause);
-                const error = Cause.hasInterruptsOnly(exit.cause)
-                  ? new Lsp.ResponseError(
-                      Lsp.LSPErrorCodes.RequestCancelled,
-                      "Request cancelled",
-                    )
-                  : failure instanceof Lsp.ResponseError
-                    ? failure
-                    : new Lsp.ResponseError(
-                        Lsp.ErrorCodes.InternalError,
-                        String(failure),
-                      );
-                return send({ id, error: error.toJson() });
+                const failure = Option.getOrUndefined(
+                  Cause.findErrorOption(exit.cause),
+                );
+                const error =
+                  failure?.toJson() ??
+                  (Cause.hasInterruptsOnly(exit.cause)
+                    ? {
+                        code: Lsp.ErrorCodes.RequestCancelled,
+                        message: "Request cancelled",
+                      }
+                    : {
+                        code: Lsp.ErrorCodes.InternalError,
+                        message: Cause.pretty(exit.cause),
+                      });
+                return send({ id, error });
               }),
             ),
           );
@@ -292,8 +282,8 @@ export const layer = (command: ChildProcess.Command) =>
       // Give the server time to exit normally before the process finalizer runs.
       const shutdown = Effect.gen(function* () {
         if (Deferred.isDoneUnsafe(disconnected)) return;
-        yield* request(Lsp.ShutdownRequest.type);
-        yield* notify(Lsp.ExitNotification.type);
+        yield* request(Lsp.method("shutdown"));
+        yield* notify(Lsp.method("exit"));
         yield* child.exitStatus;
       }).pipe(
         Effect.interruptible,

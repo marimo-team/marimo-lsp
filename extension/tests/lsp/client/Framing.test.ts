@@ -14,7 +14,8 @@ it.effect(
     const messages = yield* Stream.make(
       first.subarray(0, 5),
       first.subarray(5, split),
-      Buffer.concat([first.subarray(split), second]),
+      first.subarray(split, split + 1),
+      Buffer.concat([first.subarray(split + 1), second]),
     ).pipe(Framing.decode, Stream.runCollect);
     expect(messages).toEqual([
       { jsonrpc: "2.0", id: 1, result: "🐍" },
