@@ -6,7 +6,7 @@ import { Effect } from "effect";
 import type { RpcMessage } from "effect/rpc";
 import { WorkerRunner } from "effect/workers";
 
-import { layer } from "#runner";
+import { layer as runnerLayer } from "#runner";
 
 import * as Library from "./internal/Library.ts";
 
@@ -24,4 +24,4 @@ const run = Effect.gen(function* () {
   });
 });
 
-void Effect.runPromise(run.pipe(Effect.scoped, Effect.provide(layer)));
+void Effect.runPromise(run.pipe(Effect.scoped, Effect.provide(runnerLayer)));

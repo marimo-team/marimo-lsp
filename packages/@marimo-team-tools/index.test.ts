@@ -6,9 +6,12 @@ import { expect, test } from "vite-plus/test";
 const source = `import marimo
 app = marimo.App()
 
+with app.setup:
+    import math
+
 @app.cell
 def _():
-    x = 1
+    x = math.pi
 
 @app.cell
 def _(x):
@@ -24,6 +27,7 @@ for (const [name, layer] of [
       Effect.gen(function* () {
         const tools = yield* MarimoTools.Service;
         const notebook = yield* tools.decode(source);
+        expect(notebook.setup?.code).toBe("import math");
         expect(notebook.cells[0]).not.toHaveProperty("id");
         const saved = yield* tools.encode(notebook);
         expect(yield* tools.decode(saved)).toEqual(notebook);
