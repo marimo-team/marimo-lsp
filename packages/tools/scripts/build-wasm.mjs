@@ -1,4 +1,4 @@
-/** Compile the Rust library and generate bindings for both workers. */
+// Compile the Rust library and generate bindings for both workers.
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 

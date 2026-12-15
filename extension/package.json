@@ -17,7 +17,7 @@
     "check:marimo-source": "cd .. && uv run --no-project python -m scripts.marimo_source --check",
     "precheck": "pnpm check:marimo-source",
     "typecheck-ci": "tsc",
-    "build": "node scripts/run-turbo.mjs build:renderer build:extension",
+    "build": "pnpm check:marimo-source && node scripts/run-turbo.mjs",
     "build:extension": "node scripts/build-extension.mjs",
     "build:renderer": "vp build",
     "check": "vp check && node ./scripts/check-css-variables.mjs",

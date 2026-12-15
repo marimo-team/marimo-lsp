@@ -96,22 +96,27 @@ jobs:
     runs-on: "${{ matrix.os == 'windows-latest' && (vars.CI_RUNNER_WINDOWS || 'windows-latest') || (matrix.os) }}"
 
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - &checkout-lsp
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           path: marimo-lsp
 
-      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+      - &setup-uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
 
-      - name: Set version
+      - &set-version
+        name: Set version
         working-directory: marimo-lsp/extension
         run: npm version ${{ needs.version-bump.outputs.version }} --no-git-tag-version --allow-same-version
 
-      - name: Read marimo version
+      - &marimo-version
+        name: Read marimo version
         id: marimo-version
         working-directory: marimo-lsp
         run: echo "ref=$(uv run --no-project python -m scripts.marimo_version show)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - &checkout-marimo
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           repository: marimo-team/marimo
           ref: ${{ steps.marimo-version.outputs.ref }}
@@ -195,11 +200,13 @@ jobs:
             fi
           fi
 
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+      - &setup-pnpm
+        uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
         with:
           package_json_file: marimo-lsp/package.json
 
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
+      - &setup-node
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
         with:
           node-version-file: marimo-lsp/.node-version
           cache: "pnpm"
@@ -207,7 +214,8 @@ jobs:
             ${{ env.MARIMO_SOURCE_PATH }}/pnpm-lock.yaml
             marimo-lsp/pnpm-lock.yaml
 
-      - name: Build marimo packages
+      - &build-marimo
+        name: Build marimo packages
         run: |
           cd "${{ env.MARIMO_SOURCE_PATH }}"
           pnpm install --frozen-lockfile
@@ -255,46 +263,14 @@ jobs:
     name: Build (universal)
 
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-        with:
-          path: marimo-lsp
-
-      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
-
-      - name: Set version
-        working-directory: marimo-lsp/extension
-        run: npm version ${{ needs.version-bump.outputs.version }} --no-git-tag-version --allow-same-version
-
-      - name: Read marimo version
-        id: marimo-version
-        working-directory: marimo-lsp
-        run: echo "ref=$(uv run --no-project python -m scripts.marimo_version show)" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-        with:
-          repository: marimo-team/marimo
-          ref: ${{ steps.marimo-version.outputs.ref }}
-          path: ${{ env.MARIMO_SOURCE_PATH }}
-
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
-        with:
-          package_json_file: marimo-lsp/package.json
-
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
-        with:
-          node-version-file: marimo-lsp/.node-version
-          cache: "pnpm"
-          cache-dependency-path: |
-            ${{ env.MARIMO_SOURCE_PATH }}/pnpm-lock.yaml
-            marimo-lsp/pnpm-lock.yaml
-
-      - name: Build marimo packages
-        run: |
-          cd "${{ env.MARIMO_SOURCE_PATH }}"
-          pnpm install --frozen-lockfile
-          pnpm --recursive --filter "./packages/*" codegen
-          pnpm --recursive --filter "./packages/*" build
-
+      - *checkout-lsp
+      - *setup-uv
+      - *set-version
+      - *marimo-version
+      - *checkout-marimo
+      - *setup-pnpm
+      - *setup-node
+      - *build-marimo
       - *download-tools
       - *build-extension
 

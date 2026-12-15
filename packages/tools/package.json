@@ -27,8 +27,7 @@
   "scripts": {
     "setup": "rustup target add wasm32-unknown-unknown && cargo install wasm-bindgen-cli --version 0.2.129 --locked --root .cache/wasm-tools --bin wasm-bindgen",
     "codegen": "node scripts/generate-rpcs.mts",
-    "build": "pnpm run build:wasm && vp pack",
-    "build:wasm": "node scripts/build-wasm.mjs",
+    "build": "node scripts/build-wasm.mjs && vp pack",
     "prepack": "pnpm run build",
     "check": "cargo fmt --manifest-path rust/Cargo.toml --check && cargo clippy --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings && vp check",
     "fix": "cargo fmt --manifest-path rust/Cargo.toml && vp fmt && vp check --fix",
