@@ -71,7 +71,7 @@
     "vite": "npm:@voidzero-dev/vite-plus-core@1.4.0",
     "vite-plus": "1.4.0",
     "vitest": "5.0.5",
-    "vscode-languageserver-protocol": "3.18.0"
+    "vscode-languageserver-protocol": "3.18.7"
   },
   "contributes": {
     "configuration": {
