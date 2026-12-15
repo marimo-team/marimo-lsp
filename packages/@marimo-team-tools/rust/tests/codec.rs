@@ -37,7 +37,7 @@ fn preserves_header_setup_and_cell_options() {
 import marimo
 app = marimo.App(width="medium")
 
-with app.setup:
+with app.setup(hide_code=True):
     import math
 
 @app.cell(hide_code=True)
@@ -52,8 +52,11 @@ def area():
         source.split_once("import marimo").unwrap().0
     );
     assert_eq!(notebook["app_config"]["width"], "medium");
-    assert_eq!(notebook["cells"][0]["name"], "setup");
-    let cell = &notebook["cells"][1];
+    assert_eq!(
+        notebook["setup"],
+        json!({"code":"import math", "hide_code":true})
+    );
+    let cell = &notebook["cells"][0];
     assert_eq!(cell["name"], "area");
     assert_eq!(cell["config"]["hide_code"], true);
     assert_eq!(cell["code"], "# Keep this comment.\nvalue = math.pi");
@@ -164,8 +167,8 @@ fn only_eager_async_comprehensions_need_an_async_cell() {
 fn preserves_lazy_imports_in_setup_and_keeps_invalid_cells_editable() {
     let setup = "lazy import json\nlazy from pathlib import Path";
     let notebook = json!({
+        "setup": {"code": setup},
         "cells": [
-            {"name": "setup", "code": setup},
             {"code": "data = json.loads(Path('data.json').read_text())"},
             {"code": "lazy import math"}
         ],
@@ -180,6 +183,61 @@ fn preserves_lazy_imports_in_setup_and_keeps_invalid_cells_editable() {
     );
     assert_eq!(source.matches("app._unparsable_cell(").count(), 1);
     let reopened = call_ok("Decode", json!(source));
-    assert_eq!(reopened["cells"][0]["code"], setup);
-    assert_eq!(reopened["cells"][2]["code"], "lazy import math");
+    assert_eq!(reopened["setup"]["code"], setup);
+    assert_eq!(reopened["cells"][1]["code"], "lazy import math");
+}
+
+#[test]
+fn a_disabled_cell_named_setup_stays_disabled() {
+    for prefix in ["", "with app.setup:\n    import math\n\n"] {
+        let source = format!(
+            "import marimo\napp = marimo.App()\n\n{prefix}@app.cell(disabled=True)\ndef setup():\n    x = 1\n"
+        );
+        let notebook = call_ok("Decode", json!(source));
+        assert_eq!(notebook.get("setup").is_some(), !prefix.is_empty());
+        let written = call_ok("Encode", notebook.clone());
+        assert!(
+            written
+                .as_str()
+                .unwrap()
+                .contains("@app.cell(disabled=True)\ndef setup():")
+        );
+        assert_eq!(call_ok("Decode", written), notebook);
+    }
+}
+
+#[test]
+fn preserves_empty_and_unfinished_setup_without_adding_a_cell() {
+    for code in ["", "x ="] {
+        let notebook = json!({
+            "setup": {"code": code, "hide_code": true},
+            "cells": [], "header": null, "app_config": {}
+        });
+        assert_eq!(
+            call_ok("Decode", call_ok("Encode", notebook.clone())),
+            notebook
+        );
+    }
+
+    let ambiguous = json!({
+        "cells": [{"name": "setup", "code": "x ="}],
+        "header": null, "app_config": {}
+    });
+    let response = call("Encode", ambiguous);
+    assert_eq!(
+        response["cause"][0]["error"]["reason"]["_tag"],
+        "AmbiguousSetup"
+    );
+}
+
+#[test]
+fn rejects_duplicate_or_disabled_setup() {
+    for body in [
+        "with app.setup:\n    pass\nwith app.setup:\n    pass",
+        "with app.setup(disabled=True):\n    x = 1",
+        "app._unparsable_cell('x = 1', name='setup', disabled=True)",
+    ] {
+        let source = format!("import marimo\napp = marimo.App()\n{body}\n");
+        assert_eq!(call("Decode", json!(source))["_tag"], "Failure", "{body}");
+    }
 }

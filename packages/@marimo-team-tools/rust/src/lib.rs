@@ -45,7 +45,8 @@ mod scope;
 
 use analysis::NotebookAnalyzer;
 use generated::{
-    AnalysisRequest, CellAnalysis, CellId, DecodeError, EncodeError, Notebook, RpcHandler,
+    AnalysisRequest, CellAnalysis, CellId, DecodeError, DuplicateCellId, EncodeError, Notebook,
+    RpcHandler,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -80,16 +81,16 @@ impl Library {
     ///
     /// | Tag | Payload | Result |
     /// | --- | --- | --- |
-    /// | `Decode` | Python source | A notebook with `header`, `app_config`, and `cells` |
+    /// | `Decode` | Python source | A notebook with `header`, `app_config`, optional `setup`, and `cells` |
     /// | `Encode` | A notebook | Python source |
-    /// | `Analyze` | A notebook `key` and its `cells` | Analysis by cell ID |
+    /// | `Analyze` | A notebook `key`, optional `setup`, and `cells` | Analysis by cell ID |
     /// | `ReleaseAnalysis` | A notebook key | `null` |
     ///
     /// A successful response has `_tag` set to `Success` and the result in
-    /// `value`. If the reader or writer rejects a notebook, the response
-    /// has `_tag` set to `Failure` and the error in `cause[0].error`.
-    /// Its `reason._tag` identifies the failure. Source ranges use zero-based
-    /// lines and UTF-16 columns in the input file or the supplied header.
+    /// `value`. A failure has `_tag` set to `Failure` and the error in
+    /// `cause[0].error`. Analysis rejects duplicate IDs across setup and cells.
+    /// Codec errors identify the failure with `reason._tag`. Source ranges
+    /// use zero-based lines and UTF-16 columns.
     ///
     /// # Errors
     ///
@@ -135,11 +136,14 @@ impl RpcHandler for Library {
         notebook::encode(&notebook).map_err(|reason| EncodeError { reason })
     }
 
-    fn analyze(&mut self, request: AnalysisRequest) -> BTreeMap<CellId, CellAnalysis> {
+    fn analyze(
+        &mut self,
+        request: AnalysisRequest,
+    ) -> Result<BTreeMap<CellId, CellAnalysis>, DuplicateCellId> {
         self.analyzers
             .entry(request.key)
             .or_default()
-            .analyze(request.cells)
+            .analyze(request.setup, request.cells)
     }
 
     fn release_analysis(&mut self, key: String) {
@@ -147,7 +151,7 @@ impl RpcHandler for Library {
     }
 }
 
-// Effect's RPC client expects an Exit. A codec failure is a valid response,
+// Effect's RPC client expects an Exit. A typed failure is a valid response,
 // so it must reach the client separately from a malformed request.
 fn encode_success(value: impl Serialize) -> serde_json::Result<String> {
     #[derive(Serialize)]

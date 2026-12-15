@@ -6,7 +6,10 @@
 //! can tell us about a cell in isolation. It resolves names on each edit.
 
 use super::{
-    generated::{AnalysisCell, CellAnalysis, CellDiagnostic, CellId, Position, Range, Related},
+    generated::{
+        AnalysisCell, CellAnalysis, CellDiagnostic, CellId, DuplicateCellId, Position, Range,
+        Related,
+    },
     scope,
 };
 use indexmap::IndexMap;
@@ -393,10 +396,18 @@ impl NotebookAnalyzer {
     ///
     /// Each cell needs a distinct ID. A cell can move without being
     /// parsed again if its ID, source, and setup status stay the same.
-    pub(crate) fn analyze(&mut self, cells: Vec<AnalysisCell>) -> BTreeMap<CellId, CellAnalysis> {
-        let mut next_cache = IndexMap::with_capacity(cells.len());
-        for cell in cells {
-            let is_setup = cell.name.as_deref() == Some("setup");
+    pub(crate) fn analyze(
+        &mut self,
+        setup: Option<AnalysisCell>,
+        cells: Vec<AnalysisCell>,
+    ) -> Result<BTreeMap<CellId, CellAnalysis>, DuplicateCellId> {
+        let mut next_cache = IndexMap::with_capacity(cells.len() + usize::from(setup.is_some()));
+        let setup = setup.into_iter().map(|cell| (cell, true));
+        let cells = cells.into_iter().map(|cell| (cell, false));
+        for (cell, is_setup) in setup.chain(cells) {
+            if next_cache.contains_key(&cell.id) {
+                return Err(DuplicateCellId { id: cell.id });
+            }
             let facts = self
                 .cache
                 .swap_remove(&cell.id)
@@ -523,6 +534,6 @@ impl NotebookAnalyzer {
                 diagnostics.insert(at, finding.clone());
             }
         }
-        analyses
+        Ok(analyses)
     }
 }

@@ -57,6 +57,25 @@ for (const [name, layer] of [
       }).pipe(Effect.provide(layer)),
     ));
 
+  test(`${name} requires unique IDs across setup and cells`, () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const tools = yield* MarimoTools.Service;
+        const analyzer = yield* tools.makeAnalyzer;
+        const setup = { id: "imports", code: "import math" };
+        const reader = { id: "imports", code: "x = math.pi" };
+
+        for (const input of [{ setup, cells: [reader] }, { cells: [setup, reader] }]) {
+          const error = yield* Effect.flip(analyzer.update(input));
+          expect(error).toBeInstanceOf(MarimoTools.DuplicateCellId);
+          expect(error).toMatchObject({ id: "imports" });
+        }
+
+        const result = yield* analyzer.update({ setup, cells: [{ ...reader, id: "setup" }] });
+        expect(result.setup.parents).toEqual(["imports"]);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    ));
+
   test(`${name} updates importability when cells move`, () =>
     Effect.runPromise(
       Effect.gen(function* () {
@@ -64,16 +83,16 @@ for (const [name, layer] of [
         const analyzer = yield* tools.makeAnalyzer;
         const { cells } = yield* tools.decode(source);
         // @ts-expect-error Analysis requires IDs, even for decoded cells.
-        const missingIds = yield* Effect.exit(analyzer.update(cells));
+        const missingIds = yield* Effect.exit(analyzer.update({ cells }));
         expect(Exit.isFailure(missingIds)).toBe(true);
 
         const price = { id: "price", code: "def price(): return 10" };
         const total = { id: "total", code: "def total(x=price()): return x * 2" };
-        const before = yield* analyzer.update([price, total]);
+        const before = yield* analyzer.update({ cells: [price, total] });
         expect(before.total.parents).toEqual(["price"]);
         expect(before.total.diagnostics[0].kind).toBe("reusable-definition");
 
-        const after = yield* analyzer.update([total, price]);
+        const after = yield* analyzer.update({ cells: [total, price] });
         expect(after.total.parents).toEqual(["price"]);
         expect(after.total.diagnostics[0].kind).toBe("non-reusable-definition");
       }).pipe(Effect.scoped, Effect.provide(layer)),

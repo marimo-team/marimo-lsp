@@ -23,7 +23,8 @@ const program = Effect.gen(function* () {
     ...cell,
     id: String(index),
   }));
-  const analysis = yield* analyzer.update(cells);
+  const setup = notebook.setup && { ...notebook.setup, id: "setup" };
+  const analysis = yield* analyzer.update(setup ? { setup, cells } : { cells });
 
   // Hide the code for cells that define `chart`.
   const cellsForReport = cells.map(({ id, ...cell }) => {

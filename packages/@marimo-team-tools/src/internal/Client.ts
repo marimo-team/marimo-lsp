@@ -7,8 +7,9 @@ import { RpcClient, type RpcClientError } from "effect/rpc";
 
 import {
   type Analysis,
-  type AnalysisCell,
+  type AnalysisInput,
   type DecodeError,
+  type DuplicateCellId,
   type EncodeError,
   type Notebook,
   Rpcs,
@@ -19,14 +20,15 @@ export interface Analyzer {
   /**
    * Analyzes the current notebook and returns results by cell ID.
    *
-   * Pass all cells in notebook order on every update. Order matters for
-   * decorators and default arguments, which run when a function is defined.
-   * Keep each ID stable across edits and moves. Omit deleted cells.
+   * Pass the optional setup block and all cells in notebook order.
+   * Decorators and default arguments run when a function is defined, so
+   * moving a cell can affect which functions are importable.
+   * Keep IDs unique across setup and cells, and stable across edits and moves.
    * Syntax errors appear in the affected cell's diagnostics.
    */
   readonly update: (
-    cells: readonly AnalysisCell[],
-  ) => Effect.Effect<Analysis, RpcClientError.RpcClientError>;
+    input: AnalysisInput,
+  ) => Effect.Effect<Analysis, DuplicateCellId | RpcClientError.RpcClientError>;
 }
 
 /** Operations available through `MarimoTools.Service`. */
@@ -76,7 +78,7 @@ export const layer = Layer.effect(
         client.ReleaseAnalysis(key).pipe(Effect.ignore({ log: true })),
       );
       return {
-        update: (cells: readonly AnalysisCell[]) => client.Analyze({ key, cells }),
+        update: (input: AnalysisInput) => client.Analyze({ ...input, key }),
       };
     }).pipe(Effect.withSpan("MarimoTools.makeAnalyzer"));
 

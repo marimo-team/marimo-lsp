@@ -8,6 +8,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct Setup {
+    pub code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hide_code: Option<bool>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct CellConfig {
     pub column: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -29,6 +36,8 @@ pub(crate) struct NotebookCell {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Notebook {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setup: Option<Setup>,
     pub cells: Vec<NotebookCell>,
     pub app_config: BTreeMap<String, serde_json::Value>,
     pub header: Option<String>,
@@ -67,6 +76,7 @@ pub(crate) struct DecodeError {
 pub(crate) enum EncodeReason {
     InvalidHeader { range: Range, detail: String },
     UnsupportedAppOption { name: String },
+    AmbiguousSetup,
     InvalidGeneratedSource { detail: String },
 }
 
@@ -82,15 +92,13 @@ pub(crate) type CellId = String;
 pub(crate) struct AnalysisCell {
     pub id: CellId,
     pub code: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub config: Option<CellConfig>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct AnalysisRequest {
     pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setup: Option<AnalysisCell>,
     pub cells: Vec<AnalysisCell>,
 }
 
@@ -120,6 +128,12 @@ pub(crate) struct CellAnalysis {
     pub local_name_ranges: Vec<Range>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "_tag", rename = "MarimoTools.DuplicateCellId")]
+pub(crate) struct DuplicateCellId {
+    pub id: CellId,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "tag", content = "payload")]
 enum Request {
@@ -133,7 +147,10 @@ enum Request {
 pub(crate) trait RpcHandler {
     fn decode(&mut self, payload: String) -> Result<Notebook, DecodeError>;
     fn encode(&mut self, payload: Notebook) -> Result<String, EncodeError>;
-    fn analyze(&mut self, payload: AnalysisRequest) -> BTreeMap<CellId, CellAnalysis>;
+    fn analyze(
+        &mut self,
+        payload: AnalysisRequest,
+    ) -> Result<BTreeMap<CellId, CellAnalysis>, DuplicateCellId>;
     fn release_analysis(&mut self, payload: String);
 
     /// Decodes one request and serializes the handler's response as an Effect exit.
@@ -141,7 +158,7 @@ pub(crate) trait RpcHandler {
         match serde_json::from_str(request)? {
             Request::Decode(payload) => encode_result(self.decode(payload)),
             Request::Encode(payload) => encode_result(self.encode(payload)),
-            Request::Analyze(payload) => encode_success(self.analyze(payload)),
+            Request::Analyze(payload) => encode_result(self.analyze(payload)),
             Request::ReleaseAnalysis(payload) => {
                 self.release_analysis(payload);
                 encode_success(())

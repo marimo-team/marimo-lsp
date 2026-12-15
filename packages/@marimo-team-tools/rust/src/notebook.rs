@@ -7,7 +7,9 @@
 //! changed which names the cell needs to accept or return.
 
 use super::analysis::{self, CellFacts, ModuleBindings};
-use super::generated::{CellConfig, DecodeReason, EncodeReason, Notebook, NotebookCell, Range};
+use super::generated::{
+    CellConfig, DecodeReason, EncodeReason, Notebook, NotebookCell, Range, Setup,
+};
 use ruff_python_ast::{
     Arguments, Decorator, Expr, PySourceType, Stmt,
     token::{TokenKind, Tokens},
@@ -276,6 +278,7 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
     // A syntax error in one cell need not prevent us from opening the rest.
     let tree = parse_unchecked_source(source, PySourceType::Python);
     let statements = &tree.syntax().body;
+    let mut setup = None;
     let mut cells = vec![];
     let import = statements.iter().enumerate().find_map(|(i, s)| {
         if let Stmt::Import(stmt) = s
@@ -305,6 +308,15 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
         let invalid_cell = |detail| DecodeReason::InvalidCell {
             range: source_range(source, stmt.range()),
             detail,
+        };
+        let setup_block = |code, config: CellConfig| {
+            if config.disabled == Some(true) {
+                return Err(invalid_cell("A setup block cannot be disabled".into()));
+            }
+            Ok(Setup {
+                code,
+                hide_code: config.hide_code,
+            })
         };
         let (name, code, config) = match stmt {
             Stmt::Assign(assignment)
@@ -337,7 +349,9 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
                 continue;
             }
             _ if app.is_none() => return Err(DecodeReason::MissingApp),
-            Stmt::With(with_stmt) if cells.is_empty() && with_stmt.items.len() == 1 => {
+            Stmt::With(with_stmt)
+                if setup.is_none() && cells.is_empty() && with_stmt.items.len() == 1 =>
+            {
                 let expr = &with_stmt.items[0].context_expr;
                 let mut code = cell_body(source, tree.tokens(), expr.end(), end, &with_stmt.body)
                     .map_err(invalid_cell)?;
@@ -348,11 +362,9 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
                         .trim_end()
                         .to_owned();
                 }
-                (
-                    "setup".into(),
-                    code,
-                    parse_cell_config(source, expr, "app.setup").map_err(invalid_cell)?,
-                )
+                let config = parse_cell_config(source, expr, "app.setup").map_err(invalid_cell)?;
+                setup = Some(setup_block(code, config)?);
+                continue;
             }
             Stmt::FunctionDef(function) => {
                 let decorator = app_decorator(&function.decorator_list).map_err(invalid_cell)?;
@@ -416,7 +428,13 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
                     None => "_".into(),
                     _ => return Err(invalid_cell("Expected a cell name".into())),
                 };
-                (name, code, cell_config(options).map_err(invalid_cell)?)
+                let config = cell_config(options).map_err(invalid_cell)?;
+                // Only a leading placeholder uses its name to identify unfinished setup.
+                if setup.is_none() && cells.is_empty() && name == "setup" {
+                    setup = Some(setup_block(code, config)?);
+                    continue;
+                }
+                (name, code, config)
             }
             Stmt::If(branch)
                 if &source[branch.test.range()] == "__name__ == \"__main__\""
@@ -446,7 +464,7 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
     validate_header(preamble)
         .map_err(|(range, detail)| DecodeReason::InvalidHeader { range, detail })?;
     let header = (!preamble.trim().is_empty()).then(|| preamble.to_owned());
-    if cells.is_empty() {
+    if setup.is_none() && cells.is_empty() {
         cells.push(NotebookCell {
             name: Some("_".into()),
             code: String::new(),
@@ -454,6 +472,7 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
         });
     }
     Ok(Notebook {
+        setup,
         cells,
         app_config: app.unwrap_or_default(),
         header,
@@ -505,17 +524,17 @@ fn format_cell_options(cell: &NotebookCell, include_defaults: bool) -> Vec<Strin
 }
 
 /// Stores unfinished edits as a string in `app._unparsable_cell`.
-fn format_unparsable_cell(cell: &NotebookCell, name: &str) -> String {
-    let code = if cell.code.contains("\"\"\"") {
+fn format_unparsable_cell(code: &str, name: &str, options: Vec<String>) -> String {
+    let code = if code.contains("\"\"\"") {
         format!(
             "\"\"\"\n{}\n\"\"\",",
-            cell.code.replace('\\', "\\\\").replace('"', "\\\"")
+            code.replace('\\', "\\\\").replace('"', "\\\"")
         )
     } else {
-        format!("r\"\"\"\n{}\n\"\"\",", cell.code)
+        format!("r\"\"\"\n{}\n\"\"\",", code)
     };
     let mut lines = vec!["app._unparsable_cell(".to_string(), indent(&code)];
-    for arg in format_cell_options(cell, true) {
+    for arg in options {
         lines.push(format!("    {arg},"));
     }
     lines.push(format!("    name={},", Value::String(name.into())));
@@ -530,6 +549,35 @@ fn format_arguments(prefix: &str, items: &[String], suffix: &str) -> String {
         return short;
     }
     format!("{prefix}(\n{},\n){suffix}", indent(&items.join(",\n")))
+}
+
+/// Writes setup at module scope. Python requires a statement even when
+/// the block is empty or contains only comments.
+fn format_setup(setup: &Setup, facts: &CellFacts) -> String {
+    let hidden = setup.hide_code == Some(true);
+    if facts.error.is_some() {
+        let options = if hidden {
+            vec!["hide_code=True".into()]
+        } else {
+            vec![]
+        };
+        return format_unparsable_cell(&setup.code, "setup", options);
+    }
+
+    let prefix = if facts.is_async { "async " } else { "" };
+    let options = if hidden { "(hide_code=True)" } else { "" };
+    let mut lines = vec![format!("{prefix}with app.setup{options}:")];
+    if !setup.code.trim().is_empty() {
+        lines.push(indent(&setup.code));
+    }
+    if setup
+        .code
+        .lines()
+        .all(|l| l.trim().is_empty() || l.trim_start().starts_with('#'))
+    {
+        lines.push("    pass".into());
+    }
+    lines.join("\n")
 }
 
 /// Writes a reusable definition at module scope or wraps the cell in a function.
@@ -547,7 +595,7 @@ fn format_cell(
         Some(name) => name,
     };
     if facts.error.is_some() {
-        return format_unparsable_cell(cell, name);
+        return format_unparsable_cell(&cell.code, name, format_cell_options(cell, true));
     }
     let args = format_cell_options(cell, false);
     let config = if args.is_empty() {
@@ -562,7 +610,11 @@ fn format_cell(
     {
         let code = cell.code.trim();
         if code.ends_with('\\') {
-            return format_unparsable_cell(cell, defined_name);
+            return format_unparsable_cell(
+                &cell.code,
+                defined_name,
+                format_cell_options(cell, true),
+            );
         }
         return format!("@app.{kind}{config}\n{code}");
     }
@@ -685,7 +737,7 @@ fn format_option(value: &Value) -> Option<String> {
 /// # Errors
 ///
 /// Returns an [`EncodeReason`] for an invalid header, an unsupported app option,
-/// or a syntax error in the generated script.
+/// an ambiguous setup placeholder, or a syntax error in the generated script.
 pub(crate) fn encode(notebook: &Notebook) -> Result<String, EncodeReason> {
     let mut args = vec![];
     for key in APP_KEYS {
@@ -710,46 +762,39 @@ pub(crate) fn encode(notebook: &Notebook) -> Result<String, EncodeReason> {
         "{header}import marimo\n\n__generated_with = \"{MARIMO_VERSION}\"\n{}",
         format_arguments("app = marimo.App", &args, "")
     );
+    let setup_facts = notebook
+        .setup
+        .as_ref()
+        .map(|setup| analysis::analyze_cell(&setup.code, true));
     let cells: Vec<_> = notebook
         .cells
         .iter()
-        .map(|cell| {
-            (
-                cell,
-                analysis::analyze_cell(&cell.code, cell.name.as_deref() == Some("setup")),
-            )
-        })
+        .map(|cell| analysis::analyze_cell(&cell.code, false))
         .collect();
-    let module = ModuleBindings::resolve(cells.iter().map(|(_, facts)| facts));
-    let annotations = cells
-        .iter()
-        .flat_map(|(_, facts)| &facts.annotations)
+    let facts = setup_facts.iter().chain(&cells);
+    let module = ModuleBindings::resolve(facts.clone());
+    let annotations = facts
+        .flat_map(|facts| &facts.annotations)
         .map(|(n, annotation)| (n.as_str(), format_annotation(annotation, &module.globals)))
         .collect();
+
     source.push_str("\n\n");
+    if let Some((setup, facts)) = notebook.setup.as_ref().zip(setup_facts.as_ref()) {
+        source.push_str(&format_setup(setup, facts));
+        source.push_str("\n\n");
+    }
+
     let mut blocks = Vec::new();
-    for (cell, facts) in &cells {
-        if !facts.is_setup || facts.error.is_some() {
-            blocks.push(format_cell(cell, facts, &module, &annotations));
-        } else if !cell.code.trim().is_empty() {
-            if facts.is_async {
-                source.push_str("async ");
-            }
-            source.push_str("with app.setup");
-            if cell.config.as_ref().and_then(|c| c.hide_code) == Some(true) {
-                source.push_str("(hide_code=True)");
-            }
-            source.push_str(":\n");
-            source.push_str(&indent(&cell.code));
-            if cell
-                .code
-                .lines()
-                .all(|l| l.trim().is_empty() || l.trim_start().starts_with('#'))
-            {
-                source.push_str("\n    pass");
-            }
-            source.push_str("\n\n");
+    for (cell, facts) in notebook.cells.iter().zip(&cells) {
+        // marimo would reopen this placeholder as the setup block.
+        if notebook.setup.is_none()
+            && blocks.is_empty()
+            && cell.name.as_deref() == Some("setup")
+            && facts.error.is_some()
+        {
+            return Err(EncodeReason::AmbiguousSetup);
         }
+        blocks.push(format_cell(cell, facts, &module, &annotations));
     }
     source.push('\n');
     source.push_str(&blocks.join("\n\n\n"));
