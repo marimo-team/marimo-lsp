@@ -17,7 +17,11 @@ const worker = Layer.unwrap(
     const { extensionUri } = yield* ExtensionContext.Service;
     const path = NodePath.join(extensionUri.fsPath, "dist", "pyodideWorker.js");
 
-    return NodeWorker.layer(() => new WorkerThreads.Worker(path));
+    // VS Code launches the extension host with --inspect-brk under F5.
+    // Inheriting it leaves the worker waiting for a debugger before it can decode a notebook.
+    return NodeWorker.layer(
+      () => new WorkerThreads.Worker(path, { execArgv: [] }),
+    );
   }),
 );
 
