@@ -36,7 +36,7 @@ for (const [name, layer] of [
     Effect.runPromise(
       Effect.gen(function* () {
         const tools = yield* MarimoTools.Service;
-        const analyzer = yield* tools.makeAnalyzer();
+        const analyzer = yield* tools.makeAnalyzer;
         const { cells } = yield* tools.decode(source);
         // @ts-expect-error Analysis requires IDs, even for decoded cells.
         const missingIds = yield* Effect.exit(analyzer.update(cells));

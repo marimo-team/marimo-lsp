@@ -22,10 +22,27 @@ await Effect.runPromise(
 );
 ```
 
-The codec works without cell IDs. For incremental analysis, create one
-analyzer per open notebook with `tools.makeAnalyzer()`. Pass all cells to
-`analyzer.update(cells)` after each edit. Use `MarimoTools.CellId.make(id)`
-to supply a stable ID for each cell.
+The codec needs no cell IDs.
+
+For incremental analysis, yield one analyzer per open notebook and share it
+across readers. Pass all cells in order after each edit, keeping their IDs
+stable. Closing the scope releases that notebook's cache.
+
+```ts
+const analyze = Effect.gen(function* () {
+  const tools = yield* MarimoTools.Service;
+  const analyzer = yield* tools.makeAnalyzer;
+  const price = MarimoTools.CellId.make("price");
+  const total = MarimoTools.CellId.make("total");
+  const analysis = yield* analyzer.update([
+    { id: price, code: "price = 10" },
+    { id: total, code: "total = price * 2" },
+  ]);
+  return analysis[total].parents; // ["price"]
+});
+
+await Effect.runPromise(analyze.pipe(Effect.scoped, Effect.provide(MarimoTools.layer)));
+```
 
 The Rust core runs as WebAssembly on the calling thread. To move it to a
 worker, replace `MarimoTools.layer` with the layer for your platform.

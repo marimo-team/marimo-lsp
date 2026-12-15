@@ -17,15 +17,13 @@ export { type Analysis, type AnalysisCell, CellId, CodecError, Notebook } from "
 // Use the same RPC schemas on both paths, even when no worker is involved.
 const makeLocalProtocol = RpcClient.Protocol.make(
   Effect.fnUntraced(function* (write) {
-    const library = yield* Library.make;
+    const handleRequest = yield* Library.makeHandler;
     return {
       supportsAck: false,
       supportsTransferables: false,
       codecFor: RpcSerialization.json.codecFor,
       send: (id, message) =>
-        message._tag === "Request"
-          ? write(id, Library.handleRequest(library, message))
-          : Effect.void,
+        message._tag === "Request" ? write(id, handleRequest(message)) : Effect.void,
     };
   }),
 );

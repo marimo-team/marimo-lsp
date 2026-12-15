@@ -3,7 +3,6 @@
  * @module
  */
 import { Context, Effect, Layer, type Scope } from "effect";
-import { SecureRandom } from "effect/crypto";
 import { RpcClient, type RpcClientError } from "effect/rpc";
 
 import { type Analysis, type AnalysisCell, type CodecError, type Notebook, Rpcs } from "./Rpcs.ts";
@@ -45,27 +44,10 @@ export interface Interface {
   /**
    * Creates an analyzer for one open notebook.
    *
-   * Reuse it across edits. Closing the scope releases its cached analysis.
-   *
-   * @example
-   * ```ts
-   * import * as MarimoTools from "@marimo-team/tools";
-   * import { Effect } from "effect";
-   *
-   * const program = Effect.gen(function* () {
-   *   const tools = yield* MarimoTools.Service;
-   *   const analyzer = yield* tools.makeAnalyzer();
-   *   const id = MarimoTools.CellId.make("total");
-   *   const results = yield* analyzer.update([{ id, code: "total = 1" }]);
-   *   return results[id].defs;
-   * });
-   *
-   * await Effect.runPromise(
-   *   program.pipe(Effect.scoped, Effect.provide(MarimoTools.layer)),
-   * );
-   * ```
+   * Yield once per notebook and share the result across readers. The first
+   * update creates a cache. Closing the scope releases that cache.
    */
-  readonly makeAnalyzer: () => Effect.Effect<Analyzer, never, Scope.Scope>;
+  readonly makeAnalyzer: Effect.Effect<Analyzer, never, Scope.Scope>;
 }
 
 /** Yield `MarimoTools.Service` to read, write, or analyze a notebook. */
@@ -76,16 +58,18 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const client = yield* RpcClient.make(Rpcs, { spanPrefix: "MarimoTools" });
-    const makeAnalyzer = Effect.fn("MarimoTools.makeAnalyzer")(function* () {
-      // A notebook can reopen before its previous analyzer finishes closing.
-      const key = SecureRandom.uuidV4Unsafe();
+    // Each client has its own library. Reopening a notebook gets a fresh cache
+    // even if its previous scope is still closing.
+    let nextKey = 0;
+    const makeAnalyzer = Effect.gen(function* () {
+      const key = String(nextKey++);
       yield* Effect.addFinalizer(() =>
         client.ReleaseAnalysis(key).pipe(Effect.ignore({ log: true })),
       );
       return {
         update: (cells: readonly AnalysisCell[]) => client.Analyze({ key, cells }),
       };
-    });
+    }).pipe(Effect.withSpan("MarimoTools.makeAnalyzer"));
 
     return Service.of({
       decode: client.Decode,

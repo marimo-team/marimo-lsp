@@ -16,10 +16,10 @@ const run = Effect.gen(function* () {
     RpcMessage.FromServerEncoded,
     RpcMessage.FromClientEncoded
   >();
-  const library = yield* Library.make;
+  const handleRequest = yield* Library.makeHandler;
   yield* runner.run((port, message) => {
     if (message._tag === "Request") {
-      return runner.send(port, Library.handleRequest(library, message));
+      return runner.send(port, handleRequest(message));
     }
   });
 });
