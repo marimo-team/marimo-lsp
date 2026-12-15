@@ -10,7 +10,7 @@
   "sideEffects": false,
   "imports": {
     "#platform": {
-      "node": "./dist/node.cjs",
+      "node": "./dist/node.js",
       "default": "./dist/browser.js"
     },
     "#runner": {

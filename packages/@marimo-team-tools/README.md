@@ -67,9 +67,12 @@ import { Layer } from "effect";
 Layer.provide(MarimoTools.layerWorker, BrowserWorker.layerPlatform);
 ```
 
-The package includes both workers and the WASM binary. The experimental
-writer targets marimo 0.26.1. Test on copies as saving can change formatting
-or omit unsupported options.
+The package ships as ESM and includes both module workers and the WASM
+binary. If you bundle it, preserve `import.meta.url` and include the assets
+it references.
+
+The experimental writer targets marimo 0.26.1. Test on copies as saving can
+change formatting or omit unsupported options.
 
 ## Development
 

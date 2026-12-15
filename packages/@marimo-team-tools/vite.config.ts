@@ -11,18 +11,16 @@ export default defineConfig({
   lint: { options: { typeAware: true, typeCheck: true } },
   pack: [
     {
-      entry: ["src/index.ts", "src/browser.ts"],
-      platform: "browser",
-      deps: { neverBundle: ["#platform"] },
+      entry: ["src/index.ts", "src/node.ts", "src/browser.ts"],
+      platform: "neutral",
+      deps: { neverBundle: ["#platform", /^node:/] },
       copy: ["rust/target/bindings/marimo_wasm_bg.wasm"],
       dts: true,
     },
-    { entry: ["src/node.ts"], format: "cjs", dts: true },
     {
       ...worker,
       entry: { "worker-node": "src/worker.ts" },
       alias: { "#platform": import.meta.dirname + "/src/node.ts" },
-      format: "cjs",
     },
     {
       ...worker,

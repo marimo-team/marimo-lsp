@@ -3,10 +3,9 @@
  * @module
  */
 import * as NodeFs from "node:fs/promises";
-import * as NodePath from "node:path";
 import * as WorkerThreads from "node:worker_threads";
 
 export const spawnWorker = () =>
-  new WorkerThreads.Worker(NodePath.join(__dirname, "worker-node.cjs"));
+  new WorkerThreads.Worker(new URL("./worker-node.mjs", import.meta.url));
 
-export const wasmSource = () => NodeFs.readFile(NodePath.join(__dirname, "marimo_wasm_bg.wasm"));
+export const wasmSource = () => NodeFs.readFile(new URL("./marimo_wasm_bg.wasm", import.meta.url));
