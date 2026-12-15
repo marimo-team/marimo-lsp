@@ -38,11 +38,21 @@ const program = Effect.gen(function* () {
   });
 
   // Write the updated notebook to a new file.
-  yield* fs.writeFileString("./report.py", yield* mo.encode({ ...notebook, cells: updatedCells }));
+  yield* fs.writeFileString(
+    "./report.py",
+    yield* mo.encode({
+      ...notebook,
+      cells: updatedCells,
+    }),
+  );
 });
 
 await Effect.runPromise(
-  program.pipe(Effect.scoped, Effect.provide([NodeFileSystem.layer, MarimoTools.layer])),
+  program.pipe(
+    // Release the analyzer when the program finishes.
+    Effect.scoped,
+    Effect.provide([NodeFileSystem.layer, MarimoTools.layer]),
+  ),
 );
 ```
 
@@ -59,12 +69,13 @@ Keep `program` as written above and replace the `Effect.runPromise` call.
 
 ```ts
 import { NodeWorker } from "@effect/platform-node";
-import { Layer } from "effect";
-
-const workerLayer = Layer.provide(MarimoTools.layerWorker, NodeWorker.layerPlatform);
 
 await Effect.runPromise(
-  program.pipe(Effect.scoped, Effect.provide([NodeFileSystem.layer, workerLayer])),
+  program.pipe(
+    Effect.scoped,
+    Effect.provide([NodeFileSystem.layer, MarimoTools.layerWorker]),
+    Effect.provide(NodeWorker.layerPlatform),
+  ),
 );
 ```
 
@@ -73,14 +84,17 @@ await Effect.runPromise(
 ```ts
 import { BrowserWorker } from "@effect/platform-browser";
 import * as MarimoTools from "@marimo-team/tools";
-import { Effect, Layer } from "effect";
-
-const workerLayer = Layer.provide(MarimoTools.layerWorker, BrowserWorker.layerPlatform);
+import { Effect } from "effect";
 
 const source = "import marimo\napp = marimo.App()\n";
 const program = MarimoTools.Service.use((mo) => mo.decode(source));
 
-const notebook = await Effect.runPromise(program.pipe(Effect.provide(workerLayer)));
+const notebook = await Effect.runPromise(
+  program.pipe(
+    Effect.provide(MarimoTools.layerWorker),
+    Effect.provide(BrowserWorker.layerPlatform),
+  ),
+);
 ```
 
 ## Development
