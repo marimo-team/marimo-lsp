@@ -19,13 +19,22 @@ const program = Effect.gen(function* () {
 
   // Analyze the cells.
   const analyzer = yield* mo.makeAnalyzer;
-  const cells = notebook.cells.map((cell, i) => ({ ...cell, id: String(i) }));
+  const cells = notebook.cells.map((cell, index) => ({
+    ...cell,
+    id: String(index),
+  }));
   const analysis = yield* analyzer.update(cells);
 
-  const updated = cells.map(({ id, ...cell }) => {
-    // Hide the code for cells that define `chart`.
-    if (!analysis[id].defs.includes("chart")) return cell;
-    return { ...cell, config: { ...cell.config, hide_code: true } };
+  // Hide the code for cells that define `chart`.
+  const updatedCells = cells.map(({ id, ...cell }) => {
+    if (!analysis[id].defs.includes("chart")) {
+      return cell;
+    }
+
+    return {
+      ...cell,
+      config: { ...cell.config, hide_code: true },
+    };
   });
 
   // Write the updated notebook to a new file.
@@ -33,7 +42,7 @@ const program = Effect.gen(function* () {
     "./report.py",
     yield* mo.encode({
       ...notebook,
-      cells: updated,
+      cells: updatedCells,
     }),
   );
 });
