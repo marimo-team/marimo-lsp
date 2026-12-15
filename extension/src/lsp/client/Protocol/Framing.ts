@@ -6,6 +6,9 @@ import * as NodeBuffer from "node:buffer";
 
 import { Data, Effect, Schema, Stream } from "effect";
 
+const headerSeparator = "\r\n\r\n";
+const contentLengthHeader = /^Content-Length:[ \t]*(\d+)[ \t]*$/im;
+
 const RequestId = Schema.Union([Schema.String, Schema.Number]);
 
 /** Checks the parameters of a `$/cancelRequest` notification. */
@@ -31,15 +34,15 @@ const Response = Schema.Struct({
 /** A server reply whose ID is null if the server could not identify the request. */
 export type Response = typeof Response.Type;
 
-const IncomingMessage = Schema.Union([
-  Schema.Struct({
-    jsonrpc: Schema.Literal("2.0"),
-    method: Schema.String,
-    id: Schema.optionalKey(RequestId),
-    params: Schema.optionalKey(Schema.Unknown),
-  }),
-  Response,
-]);
+// Requests have an ID. Notifications omit it.
+const Call = Schema.Struct({
+  jsonrpc: Schema.Literal("2.0"),
+  method: Schema.String,
+  id: Schema.optionalKey(RequestId),
+  params: Schema.optionalKey(Schema.Unknown),
+});
+
+const IncomingMessage = Schema.Union([Call, Response]);
 /** A server request, notification, or response with its payload still untyped. */
 export type IncomingMessage = typeof IncomingMessage.Type;
 
@@ -58,9 +61,8 @@ type OutgoingMessage =
  */
 export function encodeSync(message: OutgoingMessage) {
   const json = JSON.stringify({ jsonrpc: "2.0", ...message });
-  return NodeBuffer.Buffer.from(
-    `Content-Length: ${NodeBuffer.Buffer.byteLength(json)}\r\n\r\n${json}`,
-  );
+  const header = `Content-Length: ${NodeBuffer.Buffer.byteLength(json)}`;
+  return NodeBuffer.Buffer.from(header + headerSeparator + json);
 }
 
 class InvalidHeaderError extends Data.TaggedError(
@@ -69,43 +71,50 @@ class InvalidHeaderError extends Data.TaggedError(
   override readonly message = "Expected a valid Content-Length header.";
 }
 
-// A read can end anywhere, even inside a UTF-8 character. Keep the raw bytes
-// until the whole body arrives to avoid copying it on every read.
+// A read can end inside a header or even in the middle of a UTF-8 character.
+// Keep the unfinished frame as bytes until we can read its entire body.
 const splitFrames = Stream.mapAccum(
-  () => ({ parts: new Array<Uint8Array>(), remaining: 0 }),
-  (pending, bytes: Uint8Array) => {
+  () => ({ parts: new Array<Uint8Array>(), bytesNeeded: 0 }),
+  (pending, chunk: Uint8Array) => {
+    // Once we know the length, avoid copying a large body on every read.
+    pending.parts.push(chunk);
+    if (chunk.length < pending.bytesNeeded) {
+      pending.bytesNeeded -= chunk.length;
+      return [pending, []] as const;
+    }
+
+    let buffer = NodeBuffer.Buffer.concat(pending.parts);
+    let bytesNeeded = 0;
     const messages: Effect.Effect<
       IncomingMessage,
       Schema.SchemaError | InvalidHeaderError
     >[] = [];
-    pending.parts.push(bytes);
-    pending.remaining -= bytes.length;
-    if (pending.remaining > 0) return [pending, messages] as const;
-    let buffer = NodeBuffer.Buffer.concat(pending.parts);
-    pending.parts.length = 0;
-    pending.remaining = 0;
+
     while (buffer.length > 0) {
-      const headerEnd = buffer.indexOf("\r\n\r\n");
+      const headerEnd = buffer.indexOf(headerSeparator);
       if (headerEnd === -1) break;
-      const match = /^Content-Length:[ \t]*(\d+)[ \t]*$/im.exec(
-        buffer.toString("ascii", 0, headerEnd),
-      );
-      const contentLength = Number(match?.[1]);
+
+      const header = buffer.toString("ascii", 0, headerEnd);
+      const contentLength = Number(contentLengthHeader.exec(header)?.[1]);
       if (!Number.isSafeInteger(contentLength)) {
         messages.push(Effect.fail(new InvalidHeaderError()));
         break;
       }
-      const bodyStart = headerEnd + 4;
+
+      const bodyStart = headerEnd + headerSeparator.length;
       const bodyEnd = bodyStart + contentLength;
       if (bodyEnd > buffer.length) {
-        pending.remaining = bodyEnd - buffer.length;
+        bytesNeeded = bodyEnd - buffer.length;
         break;
       }
-      messages.push(decodeMessage(buffer.toString("utf8", bodyStart, bodyEnd)));
+
+      const json = buffer.toString("utf8", bodyStart, bodyEnd);
+      messages.push(decodeMessage(json));
       buffer = buffer.subarray(bodyEnd);
     }
-    if (buffer.length) pending.parts.push(buffer);
-    return [pending, messages] as const;
+
+    const parts = buffer.length > 0 ? [buffer] : [];
+    return [{ parts, bytesNeeded }, messages] as const;
   },
 );
 

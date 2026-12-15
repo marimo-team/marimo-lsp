@@ -10,12 +10,15 @@ it.effect(
   Effect.fn(function* () {
     const first = Framing.encodeSync({ id: 1, result: "🐍" });
     const second = Framing.encodeSync({ id: 2, result: null });
-    const splitOffset = first.indexOf("🐍") + 1;
+    const bytes = NodeBuffer.Buffer.concat([first, second]);
+    const emojiStart = bytes.indexOf("🐍");
+    // Split the header, then split the emoji across three reads. The last
+    // read finishes the first message and contains the entire second one.
     const messages = yield* Stream.make(
-      first.subarray(0, 5),
-      first.subarray(5, splitOffset),
-      first.subarray(splitOffset, splitOffset + 1),
-      NodeBuffer.Buffer.concat([first.subarray(splitOffset + 1), second]),
+      bytes.subarray(0, 5),
+      bytes.subarray(5, emojiStart + 1),
+      bytes.subarray(emojiStart + 1, emojiStart + 2),
+      bytes.subarray(emojiStart + 2),
     ).pipe(Framing.decode, Stream.runCollect);
     expect(messages).toEqual([
       { jsonrpc: "2.0", id: 1, result: "🐍" },
