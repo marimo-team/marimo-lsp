@@ -84,7 +84,6 @@ export default vite.defineConfig({
       ],
       "marimo/vscode-type-only": "error",
       "marimo/no-at-imports": "error",
-      "marimo/no-marimo-command-id-literals": "error",
       "marimo/effect-architecture": "error",
       "typescript/no-non-null-assertion": "error",
       "typescript/no-misused-spread": "off",

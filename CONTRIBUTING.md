@@ -28,6 +28,20 @@ uvx pre-commit install
 
 This will run linting and formatting checks automatically before each commit.
 
+### VS Code commands
+
+Edit [the command RPCs](extension/src/commands/Protocol.ts) to change a command
+or its menus. Use the full VS Code command ID (e.g. `marimo.debugCell`) as
+both the RPC tag and the handler key in `extension/src/binding/Commands.ts`.
+Attach VS Code metadata with `rpc.pipe(Command.contribute(metadata))`.
+It checks that the payload schema accepts the argument each menu supplies
+and allows `undefined` for the Command Palette.
+
+Run `just codegen` and commit the resulting changes to
+`extension/package.json`. CI checks that `contributes.commands` and
+`contributes.menus` match the RPC annotations. All other manifest fields
+remain hand-written.
+
 ### Common Commands
 
 This project uses [just](https://just.systems/) for common development tasks.

@@ -4,7 +4,6 @@ import {
   HashSet,
   Layer,
   Option,
-  PubSub,
   Queue,
   Ref,
   Result,
@@ -13,7 +12,6 @@ import {
 } from "effect";
 import type * as vscode from "vscode";
 
-import { commandId } from "../../src/commands.ts";
 import * as Commands from "../../src/platform/Commands.ts";
 import * as Env from "../../src/platform/Env.ts";
 import * as Notebooks from "../../src/platform/Notebooks.ts";
@@ -109,7 +107,6 @@ export interface RegisteredSerializer {
 }
 
 export interface Snapshot {
-  readonly commands: ReadonlyArray<string>;
   readonly serializers: ReadonlyArray<string>;
   readonly controllers: ReadonlyArray<string>;
   readonly executions: ReadonlyArray<CommandExecution>;
@@ -202,7 +199,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
   const changes = new EventEmitter<vscode.NotebookDocumentChangeEvent>();
   const closes = new EventEmitter<vscode.NotebookDocument>();
 
-  const commands = yield* Ref.make(HashSet.empty<string>());
   const controllers = new Set<Controller>();
   const rendererMessages = new EventEmitter<Notebooks.RendererMessage>();
   const rendererReplies = yield* Queue.unbounded<Notebooks.RendererMessage>();
@@ -240,9 +236,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     );
   const files = new Map<string, Uint8Array | Error>(options.fileSystem);
   const watchers = new Map<vscode.FileSystemWatcher, string>();
-
-  const commandResultsPubSub =
-    yield* PubSub.unbounded<Result.Result<string, string>>();
 
   const extensions = yield* SubscriptionRef.make(
     options.extensionUris ?? new Map<string, vscode.Uri>(),
@@ -354,7 +347,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
       ...behavior.window,
     },
     commands: {
-      subscribeToCommands: PubSub.subscribe(commandResultsPubSub),
       executeVSCode(command, ...args) {
         return Ref.update(executions, (arr) => [
           ...arr,
@@ -373,15 +365,7 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
           ),
         );
       },
-      register(definition) {
-        const name = commandId(definition.command);
-        return Effect.gen(function* () {
-          yield* Ref.update(commands, HashSet.add<string>(name));
-          yield* Effect.addFinalizer(() =>
-            Ref.update(commands, HashSet.remove<string>(name)),
-          );
-        });
-      },
+      register: () => Effect.void,
       ...behavior.commands,
     },
     workspace: {
@@ -649,7 +633,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     );
 
   const snapshot = Effect.gen(function* () {
-    const currentCommands = yield* Ref.get(commands);
     const currentSerializers = yield* Ref.get(serializers);
     const currentExecutions = yield* Ref.get(executions);
     const currentInformationMessages = yield* Ref.get(informationMessages);
@@ -662,7 +645,6 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     } = yield* SubscriptionRef.get(notebooks);
 
     return {
-      commands: Array.from(currentCommands).toSorted(),
       serializers: Array.from(
         currentSerializers,
         (entry) => entry.notebookType,

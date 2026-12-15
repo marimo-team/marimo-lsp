@@ -12,7 +12,6 @@ const {
 } = require("node:timers/promises");
 const vscode = require("vscode");
 const { PythonEnvironments } = require("@vscode/python-environments");
-const { CommandIds } = require("../../src/commands/CommandIds.gen.ts");
 const { createTestContext } = require("./helpers.cjs");
 
 /**
@@ -168,7 +167,7 @@ async function coverSplit(doc) {
 async function debugCell(editor, index) {
   editor.selection = new vscode.NotebookRange(index, index + 1);
   await waitUntil(() => editor.selection.start === index);
-  await vscode.commands.executeCommand(CommandIds.debugCell);
+  await vscode.commands.executeCommand("marimo.debugCell");
   return waitForBreakpoint();
 }
 

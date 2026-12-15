@@ -155,7 +155,6 @@ suite("saved session output", function () {
       async () => undefined,
     );
     try {
-      // oxlint-disable-next-line marimo/no-marimo-command-id-literals -- external VS Code seam
       await vscode.commands.executeCommand("marimo.restartKernel");
       NodeAssert.strictEqual(
         information.calls.at(-1)?.[0],

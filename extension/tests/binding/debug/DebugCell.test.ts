@@ -8,7 +8,6 @@ import {
   Fiber,
   FileSystem,
   Layer,
-  Option,
   Queue,
   Stream,
 } from "effect";
@@ -110,9 +109,9 @@ it.live(
       'raise ImportError("unsupported Python version")',
     );
 
-    const command = yield* DebugCell.make;
+    const debugCell = yield* DebugCell.make;
     const notebook = yield* openNotebook();
-    yield* command.invoke(Option.some(notebook.cellAt(0)));
+    yield* debugCell(notebook.cellAt(0));
 
     const code = yield* VsCodeTest.Service;
     expect((yield* code.snapshot).errorMessages).toEqual([
@@ -125,11 +124,11 @@ it.live(
 // Pause at the external adapter boundary while the real kernel is running.
 const startDebugging = Effect.gen(function* () {
   const adapter = yield* Adapter;
-  const command = yield* DebugCell.make;
+  const debugCell = yield* DebugCell.make;
   return Effect.fnUntraced(function* (notebook: VsCodeTest.NotebookDocument) {
-    const pending = yield* command
-      .invoke(Option.some(notebook.cellAt(0)))
-      .pipe(Effect.forkScoped);
+    const pending = yield* debugCell(notebook.cellAt(0)).pipe(
+      Effect.forkScoped,
+    );
     const session = yield* adapter.next;
     return {
       ...session,
