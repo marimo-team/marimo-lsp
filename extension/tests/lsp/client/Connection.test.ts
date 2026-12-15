@@ -14,6 +14,10 @@ import * as VsCodeTest from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
 
 const it = EffectTest.make(Layer.merge(NodeServices.layer, VsCodeTest.layer));
+const serverPath = NodePath.resolve(
+  import.meta.dirname,
+  "../../fixtures/lsp-server.cjs",
+);
 
 it.live(
   "answers startup requests, propagates cancellation in both directions, and shuts down cleanly",
@@ -21,10 +25,6 @@ it.live(
     const fs = yield* FileSystem.FileSystem;
     const code = yield* VsCodeTest.Service;
     const eventsPath = yield* fs.makeTempFileScoped();
-    const serverPath = NodePath.resolve(
-      import.meta.dirname,
-      "../../fixtures/lsp-server.cjs",
-    );
 
     const connectionLayer = Connection.layer({
       initialize: { processId: process.pid, rootUri: null },
@@ -32,11 +32,14 @@ it.live(
     }).pipe(
       Layer.provide(WatchedFiles.layer),
       Layer.provide(
-        Configuration.layer((item) =>
-          Effect.succeed(
+        Configuration.layer((item) => {
+          if (item.section === "broken") {
+            return Effect.die(new Error("private details"));
+          }
+          return Effect.succeed(
             item.section === "ty" ? (item.scopeUri ?? "global") : undefined,
-          ),
-        ),
+          );
+        }),
       ),
       Layer.provide(
         Protocol.layer(
@@ -88,11 +91,36 @@ it.live(
         },
       },
       { settings: ["file:///project", null, "global"] },
+      expect.objectContaining({ code: Lsp.ErrorCodes.InvalidParams }),
+      { code: Lsp.ErrorCodes.InternalError, message: "Request handler failed" },
       "initialized",
       { cancel: Lsp.ErrorCodes.RequestCancelled },
       "shutdown",
       "exit",
     ]);
+  }),
+);
+
+it.live(
+  "rejects a null initialize result as a protocol error",
+  Effect.fn(function* () {
+    const connection = Connection.layer({
+      initialize: {
+        processId: process.pid,
+        rootUri: null,
+        initializationOptions: "invalidResult",
+      },
+    }).pipe(
+      Layer.provide(
+        Protocol.layer(ChildProcess.make(process.execPath, [serverPath])),
+      ),
+    );
+    const error = yield* Layer.build(connection).pipe(Effect.flip);
+    expect(error).toMatchObject({
+      _tag: "Protocol.MessageError",
+      method: "initialize",
+      code: Lsp.ErrorCodes.MessageReadError,
+    });
   }),
 );
 

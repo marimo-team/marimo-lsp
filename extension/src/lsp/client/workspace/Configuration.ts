@@ -2,10 +2,19 @@
  * Answers workspace configuration requests from a language server.
  * @module
  */
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Schema } from "effect";
 
-import type * as Lsp from "../../Lsp.ts";
+import * as Lsp from "../../Lsp.ts";
 import * as Protocol from "../Protocol.ts";
+
+const isConfigurationItems = Schema.is(
+  Schema.Array(
+    Schema.Struct({
+      section: Schema.optionalKey(Schema.String),
+      scopeUri: Schema.optionalKey(Schema.String),
+    }),
+  ),
+);
 
 /** Tells the server it can request settings for individual workspace folders. */
 export function onBuildClientCapabilities(draft: Lsp.ClientCapabilities) {
@@ -26,8 +35,14 @@ export const layer = <R>(
   Layer.effectDiscard(
     Effect.gen(function* () {
       const protocol = yield* Protocol.Service;
-      yield* protocol.onRequest("workspace/configuration", (params) =>
-        Effect.forEach(params.items, resolve),
-      );
+      yield* protocol.onRequest("workspace/configuration", (params) => {
+        if (!isConfigurationItems(params.items)) {
+          return Effect.fail({
+            code: Lsp.ErrorCodes.InvalidParams,
+            message: "Expected an array of configuration items",
+          });
+        }
+        return Effect.forEach(params.items, resolve);
+      });
     }),
   );

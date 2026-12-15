@@ -2,9 +2,9 @@
  * Initializes a language server and shares the negotiated capabilities.
  * @module
  */
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Predicate } from "effect";
 
-import type * as Lsp from "../Lsp.ts";
+import * as Lsp from "../Lsp.ts";
 import * as Protocol from "./Protocol.ts";
 
 /** Describes what a feature advertises during initialization. */
@@ -79,6 +79,15 @@ export const layer = (options: Options) =>
         ...options.initialize,
         capabilities: clientCapabilities,
       });
+      if (!Predicate.isObject(initializeResult?.capabilities)) {
+        return yield* new Protocol.MessageError({
+          method: "initialize",
+          cause: {
+            code: Lsp.ErrorCodes.MessageReadError,
+            message: "Expected a server capabilities object",
+          },
+        });
+      }
       yield* protocol.notify("initialized", {});
 
       yield* Effect.addFinalizer(() => protocol.shutdown);

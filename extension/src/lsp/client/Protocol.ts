@@ -142,7 +142,10 @@ function toResponseError(
       message: "Request cancelled",
     };
   }
-  return { code: Lsp.ErrorCodes.InternalError, message: Cause.pretty(cause) };
+  return {
+    code: Lsp.ErrorCodes.InternalError,
+    message: "Request handler failed",
+  };
 }
 
 /**
@@ -388,7 +391,14 @@ export const layer = (command: ChildProcess.Command) =>
         // server cancel one call by ID without interrupting the others.
         const runHandler = yield* FiberSet.makeRuntime<R>();
         requestHandlers.set(method, (id, params) => {
-          const call = Effect.suspend(() => handle(Function.cast(params)));
+          const call = Effect.suspend(() => handle(Function.cast(params))).pipe(
+            Effect.tapDefect((defect) =>
+              Effect.logError(
+                "Language server request handler failed",
+                defect,
+              ).pipe(Effect.annotateLogs({ method })),
+            ),
+          );
           const reply = Effect.onExit(call, (exit) => {
             if (Exit.isFailure(exit)) {
               return sendResponse({ id, error: toResponseError(exit.cause) });
