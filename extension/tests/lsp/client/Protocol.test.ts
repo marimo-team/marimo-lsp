@@ -2,7 +2,7 @@ import * as NodePath from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
 import { expect } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect } from "effect";
 import { ChildProcess } from "effect/process";
 
 import * as Protocol from "../../../src/lsp/client/Protocol.ts";
@@ -13,11 +13,21 @@ const server = NodePath.resolve(
   import.meta.dirname,
   "../../fixtures/lsp-burst.cjs",
 );
-const count = 128;
-const it = EffectTest.make(
-  Protocol.layer(
-    ChildProcess.make(process.execPath, [server, String(count)]),
-  ).pipe(Layer.provide(NodeServices.layer)),
+const count = 2000;
+const transport = Protocol.layer(
+  ChildProcess.make(process.execPath, [server, String(count)]),
+);
+const it = EffectTest.make(NodeServices.layer);
+
+it.live(
+  "signals disconnection even when the scope closes immediately",
+  Effect.fn(function* () {
+    const closed = yield* Protocol.Service.pipe(
+      Effect.map((protocol) => protocol.closed),
+      Effect.provide(transport),
+    );
+    yield* closed;
+  }),
 );
 
 it.live(
@@ -26,7 +36,7 @@ it.live(
     const protocol = yield* Protocol.Service;
     const uris = Array.from({ length: count }, (_, i) => `file:///${i}.py`);
     // Send one frame larger than the pipe buffer in both directions.
-    uris[0] = `file:///${"🐍".repeat(131072)}.py`;
+    uris[count - 2] = `file:///${"🐍".repeat(131072)}.py`;
     const results = yield* Effect.forEach(
       uris,
       (uri, line) =>
@@ -48,5 +58,5 @@ it.live(
         i % 2 === 0 ? uri : Lsp.ErrorCodes.PendingResponseRejected,
       ),
     );
-  }),
+  }, Effect.provide(transport)),
 );

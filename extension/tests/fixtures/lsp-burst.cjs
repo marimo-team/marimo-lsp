@@ -3,23 +3,23 @@ const Lsp = require("vscode-languageserver-protocol/node");
 
 const count = Number(process.argv[2]);
 const reader = new Lsp.StreamMessageReader(process.stdin);
-const writer = new Lsp.StreamMessageWriter(process.stdout);
 const requests = [];
 
-reader.listen(async (request) => {
+reader.listen((request) => {
   requests.push(request);
   if (requests.length !== count) return;
-  const replies = requests
-    .reverse()
-    .filter(({ params }) => params.position.line % 2 === 0);
-  await Promise.all(
-    replies.map(({ id, params }) =>
-      writer.write({
-        jsonrpc: "2.0",
-        id,
-        result: { contents: params.textDocument.uri },
-      }),
-    ),
-  );
-  process.exit(0);
+
+  // A single burst followed by immediate exit can close the client's stdin
+  // before it has dispatched every reply buffered on stdout.
+  const replies = [];
+  for (const { id, params } of requests.reverse()) {
+    if (params.position.line % 2 !== 0) continue;
+    const json = JSON.stringify({
+      jsonrpc: "2.0",
+      id,
+      result: { contents: params.textDocument.uri },
+    });
+    replies.push(`Content-Length: ${Buffer.byteLength(json)}\r\n\r\n${json}`);
+  }
+  process.stdout.end(replies.join(""), () => process.exit(0));
 });

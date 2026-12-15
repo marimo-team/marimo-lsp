@@ -14,6 +14,7 @@ import {
   Latch,
   Layer,
   Option,
+  Predicate,
   Queue,
   type Scope,
   Stream,
@@ -103,6 +104,20 @@ function payload<A>(value: unknown): A {
   return value as A;
 }
 
+function writeError(method: string, message: string) {
+  return new MessageError({
+    method,
+    cause: { code: Lsp.ErrorCodes.MessageWriteError, message },
+  });
+}
+
+function encodeCall(method: string, params: unknown, id?: number) {
+  return Effect.try({
+    try: () => Framing.encode({ method, params, id }),
+    catch: (cause) => writeError(method, String(cause)),
+  });
+}
+
 /** Starts the server and listens for messages until the layer closes. */
 export const layer = (command: ChildProcess.Command) =>
   Layer.effect(
@@ -136,25 +151,49 @@ export const layer = (command: ChildProcess.Command) =>
       const listeners = new Map<string, (params: unknown) => void>();
       let sequence = 0;
 
-      const send = (message: Framing.Outgoing) =>
-        Queue.offer(outgoing, Framing.encode(message));
+      // An unencodable handler result must still settle the server's request.
+      const respond = (message: Omit<Framing.Response, "jsonrpc">) => {
+        let bytes;
+        try {
+          bytes = Framing.encode(message);
+        } catch {
+          bytes = Framing.encode({
+            id: message.id,
+            error: {
+              code: Lsp.ErrorCodes.InternalError,
+              message: "Could not encode response",
+            },
+          });
+        }
+        return Queue.offer(outgoing, bytes);
+      };
 
       const receive = Effect.fnUntraced(function* (message: Framing.Message) {
-        if (!("method" in message)) {
+        if (message.method === undefined) {
           const response = pending.get(message.id);
           if (response) yield* Deferred.succeed(response, message);
         } else if (message.id !== undefined) {
           const { id, method, params } = message;
           const handler = handlers.get(method);
-          if (handler) handler(id, params);
-          else
-            yield* send({
+          if (!handler) {
+            yield* respond({
               id,
               error: { code: Lsp.ErrorCodes.MethodNotFound, message: method },
             });
+          } else if (!Predicate.isObject(params)) {
+            yield* respond({
+              id,
+              error: {
+                code: Lsp.ErrorCodes.InvalidParams,
+                message: `Expected named parameters for ${method}`,
+              },
+            });
+          } else {
+            handler(id, params);
+          }
         } else if (message.method === "$/cancelRequest") {
-          const { id } = payload<{ id: string | number }>(message.params);
-          yield* FiberMap.remove(running, id).pipe(
+          if (!Framing.isCancellation(message.params)) return;
+          yield* FiberMap.remove(running, message.params.id).pipe(
             Effect.forkChild({ startImmediately: true }),
           );
         } else {
@@ -173,16 +212,21 @@ export const layer = (command: ChildProcess.Command) =>
       });
       const write = Stream.fromEffectRepeat(nextFrame).pipe(
         Stream.run(child.stdin),
+        // On exit, stdin can close before we finish dispatching buffered replies.
+        // Let stdout reach EOF first, with a grace period for a broken pipe
+        // where the server keeps stdout open.
+        Effect.tapError(() => Effect.sleep("2 seconds")),
       );
-      yield* child.stdout.pipe(
+      const read = child.stdout.pipe(
         Framing.decode,
         Stream.runForEach(receive),
-        Effect.raceFirst(write),
+      );
+      yield* Effect.raceAllFirst([read, write, closed]).pipe(
         Effect.ensuring(Queue.shutdown(outgoing)),
         Effect.ensuring(disconnected.open),
         Effect.ensuring(FiberMap.clear(running)),
         Effect.ignore({ log: true }),
-        Effect.forkScoped,
+        Effect.forkScoped({ startImmediately: true }),
       );
 
       const disconnectedError = {
@@ -203,15 +247,28 @@ export const layer = (command: ChildProcess.Command) =>
       >(method: M | "shutdown", params?: unknown) {
         const id = ++sequence;
         const response = yield* Deferred.make<Framing.Response>();
-        const writeRequest = send({ method, id, params });
+        const frame = yield* encodeCall(method, params, id);
         pending.set(id, response);
-        const { error, result } = yield* writeRequest.pipe(
+        const { error, result } = yield* Queue.offer(outgoing, frame).pipe(
           Effect.andThen(wait(method, Deferred.await(response))),
           Effect.onInterrupt(() =>
-            send({ method: "$/cancelRequest", params: { id } }),
+            Queue.offer(
+              outgoing,
+              Framing.encode({ method: "$/cancelRequest", params: { id } }),
+            ),
           ),
           Effect.ensuring(Effect.sync(() => pending.delete(id))),
         );
+        // An identifiable but invalid reply only fails the matching request.
+        if ((result === undefined) === (error === undefined)) {
+          return yield* new MessageError({
+            method,
+            cause: {
+              code: Lsp.ErrorCodes.MessageReadError,
+              message: "Expected exactly one of result or error",
+            },
+          });
+        }
         if (error) {
           return yield* new MessageError({ method, cause: error });
         }
@@ -224,10 +281,21 @@ export const layer = (command: ChildProcess.Command) =>
       ) {
         const written = yield* Latch.make();
         yield* Queue.offerAll(outgoing, [
-          Framing.encode({ method, params }),
+          yield* encodeCall(method, params),
           written,
         ]);
-        yield* wait(method, written.await);
+        // Notebook finalizers wait for their writes. A server that stops
+        // reading stdin must not block teardown or leave the session out of sync.
+        yield* wait(method, written.await).pipe(
+          Effect.timeoutOrElse({
+            duration: "10 seconds",
+            orElse: () =>
+              Effect.andThen(
+                disconnected.open,
+                writeError(method, "Timed out writing to the language server"),
+              ),
+          }),
+        );
       });
 
       const subscribe = Effect.fn("Protocol.subscribe")(function* <
@@ -257,13 +325,13 @@ export const layer = (command: ChildProcess.Command) =>
           ).pipe(
             Effect.onExit((exit) => {
               if (Exit.isSuccess(exit))
-                return send({ id, result: exit.value ?? null });
+                return respond({ id, result: exit.value ?? null });
               const failure = Option.getOrUndefined(
                 Cause.findErrorOption(exit.cause),
               );
               if (failure) {
                 const { code, message, data } = failure;
-                return send({ id, error: { code, message, data } });
+                return respond({ id, error: { code, message, data } });
               }
               const error = Cause.hasInterruptsOnly(exit.cause)
                 ? {
@@ -274,7 +342,7 @@ export const layer = (command: ChildProcess.Command) =>
                     code: Lsp.ErrorCodes.InternalError,
                     message: Cause.pretty(exit.cause),
                   };
-              return send({ id, error });
+              return respond({ id, error });
             }),
           );
           FiberMap.setUnsafe(running, id, run(reply));

@@ -23,3 +23,20 @@ it.effect(
     ]);
   }),
 );
+
+it.effect(
+  "delivers a valid reply before rejecting a malformed reply in the same read",
+  Effect.fn(function* () {
+    const replies: Framing.Message[] = [];
+    const bytes = Buffer.concat([
+      Framing.encode({ id: 1, result: null }),
+      Buffer.from("Content-Length: 1\r\n\r\n{"),
+    ]);
+    yield* Stream.make(bytes).pipe(
+      Framing.decode,
+      Stream.runForEach((reply) => Effect.sync(() => replies.push(reply))),
+      Effect.flip,
+    );
+    expect(replies).toEqual([{ jsonrpc: "2.0", id: 1, result: null }]);
+  }),
+);

@@ -42,6 +42,9 @@ export type Notifications = {
 };
 
 export const ErrorCodes = {
+  MessageWriteError: -32099,
+  MessageReadError: -32098,
+  InvalidParams: -32602,
   PendingResponseRejected: -32097,
   MethodNotFound: -32601,
   InternalError: -32603,
