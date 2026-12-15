@@ -8,8 +8,11 @@
 
 Repository development requires [uv](https://docs.astral.sh/uv/),
 [pnpm](https://pnpm.io/), [just](https://just.systems/), and [rustup](https://rustup.rs/).
-The extension uses the local build of `@marimo-team/tools`. After changing
-the package, run `just build` in `packages/@marimo-team-tools`.
+The extension and `packages/tools` share a pnpm workspace and lockfile.
+Run `just setup` at the root to prepare the pinned marimo checkout, install
+workspace dependencies, and set up the Rust toolchain for WebAssembly.
+Turbo rebuilds the notebook tools as needed when you build or test the extension.
+The upstream checkout in `.cache/marimo` keeps its own workspace.
 
 **Quickstart**
 
@@ -52,9 +55,10 @@ Run `just --list` to see all recipes, grouped into `lint`, `fix`, `test`,
 
 | Command            | Action                                          |
 | ------------------ | ----------------------------------------------- |
-| `just lint`        | Lint + typecheck everything (py + ts)           |
-| `just fix`         | Autofix + format everything (py + ts)           |
-| `just test`        | Run all tests (`test-py` + `test-ts`)           |
+| `just lint`        | Lint and typecheck Python, Rust and TypeScript   |
+| `just fix`         | Autofix and format the workspace and Python      |
+| `just test`        | Run Python, tools and extension unit tests       |
+| `just test-tools`  | Run the Rust and notebook worker tests          |
 | `just test-vscode` | VS Code extension integration tests (slow)      |
 | `just coverage-ts` | Combine Vitest and VS Code extension coverage   |
 | `just build`       | Bundle the extension                            |
@@ -83,7 +87,7 @@ just test-vscode --label pyrefly
 ## Architecture
 
 The VS Code extension uses the Rust and TypeScript package in
-`packages/@marimo-team-tools/` to read, write, and analyze notebooks. Running
+`packages/tools/` to read, write, and analyze notebooks. Running
 cells uses the Python host in `extension/resources/host/` in the selected
 interpreter. Start from these entry points:
 

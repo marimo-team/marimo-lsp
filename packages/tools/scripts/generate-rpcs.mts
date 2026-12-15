@@ -2,8 +2,11 @@
  * Generates Rust request types and handlers from the notebook RPC schemas.
  * @module
  */
+import { execFileSync } from "node:child_process";
+
 import { type Schema, SchemaRepresentation } from "effect";
 
+import { writeGenerated } from "../../../scripts/generated.mts";
 import { Rpcs } from "../src/internal/Rpcs.ts";
 
 type WireType = SchemaRepresentation.Representation;
@@ -125,8 +128,7 @@ for (const rpc of Rpcs.requests.values()) {
   dispatchArms.push(`Request::${tag}(payload) => ${response},`);
 }
 
-process.stdout
-  .write(`// Generated from @marimo-team/tools RPC schemas by \`just codegen\`. Do not edit.
+const source = `// Generated from @marimo-team/tools RPC schemas by \`just codegen\`. Do not edit.
 //! Request and response types shared by the notebook reader, writer, and analyzer.
 //!
 //! Each RPC schema supplies the JSON field names. On write, Serde omits
@@ -154,4 +156,9 @@ fn dispatch(&mut self, request: &str) -> serde_json::Result<String> {
     }
 }
 }
-`);
+`;
+
+writeGenerated(
+  "rust/src/generated.rs",
+  execFileSync("rustfmt", ["--edition", "2024"], { input: source, encoding: "utf8" }),
+);

@@ -16,7 +16,7 @@ lint-py:
 
 [group('lint')]
 lint-ts:
-    pnpm -C extension check
+    pnpm exec turbo run check
 
 # fix ----------------------------------------------------------------
 
@@ -30,12 +30,16 @@ fix-py:
 
 [group('fix')]
 fix-ts:
-    pnpm -C extension fix
+    pnpm -r run fix
 
 # test ---------------------------------------------------------------
 
 [group('test')]
-test: test-py test-ts
+test: test-py test-tools test-ts
+
+[group('test')]
+test-tools:
+    pnpm exec turbo run test --filter=@marimo-team/tools
 
 [group('test')]
 test-py *args:
@@ -65,19 +69,20 @@ build:
 # Regenerate every checked-in source file
 [group('build')]
 codegen:
-    uv run python -m scripts.codegen
+    pnpm -r run codegen
 
 # Check generated sources without modifying them
 [group('build')]
 codegen-check:
-    uv run python -m scripts.codegen --check
+    pnpm -r run codegen --check
 
 # setup --------------------------------------------------------------
 
 [group('setup')]
 setup: setup-marimo
-    cd packages/@marimo-team-tools && just setup build
-    pnpm -C extension install --frozen-lockfile
+    pnpm install --frozen-lockfile
+    pnpm --filter @marimo-team/tools run setup
+    pnpm exec turbo run build --filter=@marimo-team/tools
 
 [group('setup')]
 setup-marimo:

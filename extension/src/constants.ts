@@ -1,6 +1,6 @@
 // AUTO-GENERATED FILE — DO NOT EDIT.
 //
-// Generated from `extension/package.json` and `pyproject.toml` by `scripts.codegen`.
+// Generated from `extension/package.json` and `pyproject.toml`.
 // Regenerate with `just codegen`.
 import { Version } from "./lib/Version.ts";
 

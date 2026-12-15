@@ -4,7 +4,7 @@
 
 This repository contains:
 
-- Notebook analysis and serialization under `packages/@marimo-team-tools/`.
+- Notebook analysis and serialization under `packages/tools/`.
 - The Python kernel host under `extension/resources/host/`.
 - A TypeScript VS Code extension under `extension/`.
 
@@ -61,7 +61,8 @@ Do not update or conflate them unless the task explicitly requires it.
 ## Testing
 
 - Python tests: `just test-py [args]`
-- TypeScript tests: `just test-ts [args]`
+- Rust and notebook tools tests: `just test-tools`
+- Extension TypeScript tests: `just test-ts [args]`
 - User-facing VS Code behavior: `just test-vscode [args]`
 - Full lint: `just lint`
 

@@ -1,0 +1,81 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "tasks": {
+    "@marimo-team/tools#build": {
+      "inputs": [
+        "scripts/build-wasm.mjs",
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/src/**",
+        "src/**",
+        "package.json",
+        "tsconfig.json",
+        "vite.config.ts"
+      ],
+      "outputs": [
+        "dist/**",
+        "rust/target/bindings/**"
+      ],
+      "outputLogs": "new-only"
+    },
+    "vscode-marimo#build:renderer": {
+      "outputs": [
+        "dist/renderer/**"
+      ],
+      "inputs": [
+        "src/renderer/**",
+        "src/widgets/Messages.ts",
+        "scripts/run-turbo.mjs",
+        "scripts/vite-plugin-virtual-stylesheet.mts",
+        "vite.config.mts",
+        "package.json"
+      ],
+      "env": [
+        "NODE_ENV",
+        "BUILD_NODE_VERSION",
+        "MARIMO_FRONTEND_SOURCE_HASH"
+      ],
+      "outputLogs": "new-only"
+    },
+    "vscode-marimo#build:extension": {
+      "dependsOn": [
+        "^build"
+      ],
+      "outputs": [
+        "dist/extension.js",
+        "dist/extension.js.map",
+        "dist/worker-node.mjs",
+        "dist/marimo_wasm_bg.wasm"
+      ],
+      "inputs": [
+        "src/**/*.ts",
+        "scripts/build-extension.mjs",
+        "package.json"
+      ],
+      "env": [
+        "BUILD_NODE_VERSION",
+        "MARIMO_FRONTEND_SOURCE_HASH",
+        "MARIMO_TOOLS_DIGEST"
+      ],
+      "outputLogs": "new-only"
+    },
+    "vscode-marimo#check": {
+      "dependsOn": [
+        "^build"
+      ],
+      "cache": false
+    },
+    "@marimo-team/tools#check": {
+      "dependsOn": [
+        "build"
+      ],
+      "cache": false
+    },
+    "@marimo-team/tools#test": {
+      "dependsOn": [
+        "build"
+      ],
+      "cache": false
+    }
+  }
+}

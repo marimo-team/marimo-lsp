@@ -1,9 +1,5 @@
 // @ts-check
-/**
- * Run Turbo with hashes for build inputs that live outside extension/.
- *
- * Turbo cannot glob the linked marimo checkout or notebook tools outside its root.
- */
+/** Run Turbo with the contents of the linked marimo checkout in the cache key. */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFs from "node:fs";
@@ -91,15 +87,6 @@ const frontendSourceHash = await gitSourceHash(marimoDir, [
   "pnpm-workspace.yaml",
 ]);
 
-const toolsHash = NodeCrypto.createHash("sha256");
-if (tasks.includes("build:extension")) {
-  const dist = NodePath.dirname(
-    NodeUrl.fileURLToPath(import.meta.resolve("@marimo-team/tools")),
-  );
-  for (const name of NodeFs.readdirSync(dist).sort()) {
-    hashFile(toolsHash, dist, NodePath.join(dist, name));
-  }
-}
 if (tasks.includes("build:renderer")) {
   NodeFs.rmSync(NodePath.join(extensionDir, "dist", "renderer"), {
     recursive: true,
@@ -107,12 +94,13 @@ if (tasks.includes("build:renderer")) {
   });
 }
 
+// CI already downloaded the tested tools build. Its artifact digest keys the bundle.
+if (process.env.MARIMO_TOOLS_DIGEST) tasks.push("--only");
 NodeChildProcess.execFileSync("pnpm", ["exec", "turbo", "run", ...tasks], {
   cwd: extensionDir,
   env: {
     ...process.env,
     BUILD_NODE_VERSION: process.version,
-    MARIMO_TOOLS_HASH: toolsHash.digest("hex"),
     MARIMO_FRONTEND_SOURCE_HASH: frontendSourceHash,
   },
   // Windows cannot execute .cmd shims directly. Resolve pnpm through cmd.exe.

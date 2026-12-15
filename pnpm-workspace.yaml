@@ -1,3 +1,12 @@
+packages:
+  - extension
+  - packages/*
+
+catalog:
+  "@effect/platform-node": 4.2.0
+  effect: 4.2.0
+  vite-plus: 1.4.0
+
 allowBuilds:
   "@parcel/watcher": true
   esbuild: true
