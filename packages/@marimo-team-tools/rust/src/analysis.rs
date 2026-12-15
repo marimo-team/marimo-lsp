@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Names, diagnostics, and formatting decisions derived from one cell.
 #[derive(Default)]
 pub(crate) struct CellFacts {
+    pub(crate) is_setup: bool,
     pub(crate) definitions: BTreeMap<String, Range>,
     /// Names to resolve against the notebook, including possible builtins.
     pub(crate) reads: BTreeSet<String>,
@@ -72,13 +73,16 @@ impl Range {
 }
 
 /// Parses one cell and resolves locations relative to its source.
-pub(crate) fn analyze_cell(code: &str) -> CellFacts {
+pub(crate) fn analyze_cell(code: &str, is_setup: bool) -> CellFacts {
     let parsed = parse_unchecked_source(code, PySourceType::Python);
     let body = &parsed.syntax().body;
     let lines = LineIndex::from_source_text(code);
     let range = |span| Range::from_span(code, &lines, span);
-    let cell = scope::collect_names(body);
-    let mut facts = CellFacts::default();
+    let cell = scope::collect_names(body, is_setup);
+    let mut facts = CellFacts {
+        is_setup,
+        ..Default::default()
+    };
     let syntax_error = |message, offset| {
         Some(error_diagnostic(
             "invalid-syntax",
@@ -125,18 +129,6 @@ pub(crate) fn analyze_cell(code: &str) -> CellFacts {
             _ => "invalid syntax".into(),
         };
         facts.error = syntax_error(message, offset);
-    }
-    // The bundled Python runtime predates lazy imports.
-    if let Some(stmt) = body.iter().find(|stmt| match stmt {
-        Stmt::Import(i) => i.is_lazy,
-        Stmt::ImportFrom(i) => i.is_lazy,
-        _ => false,
-    }) {
-        facts.error = syntax_error(
-            "invalid syntax".into(),
-            stmt.start() + ruff_text_size::TextSize::from(5),
-        );
-        return facts;
     }
     if let Some(star) = cell.star_import {
         facts.error = Some(error_diagnostic(
@@ -266,18 +258,18 @@ pub(crate) struct ModuleBindings<'a> {
 }
 
 impl<'a> ModuleBindings<'a> {
-    /// Resolves each `(is_setup, facts)` pair in notebook order.
+    /// Resolves bindings in notebook order.
     ///
     /// Setup bindings and unshadowed builtins are available to every cell.
     /// Other definitions must satisfy both signature and body dependencies.
-    pub(crate) fn resolve(cells: impl Iterator<Item = (bool, &'a CellFacts)>) -> Self {
+    pub(crate) fn resolve(cells: impl Iterator<Item = &'a CellFacts>) -> Self {
         let mut module = Self::default();
         let mut defined = BTreeSet::new();
         let mut candidates = IndexMap::new();
-        for (is_setup, facts) in cells {
+        for facts in cells {
             defined.extend(facts.definitions.keys().map(String::as_str));
             module.reads.extend(facts.reads.iter().map(String::as_str));
-            if is_setup {
+            if facts.is_setup {
                 module
                     .globals
                     .extend(facts.definitions.keys().map(String::as_str));
@@ -400,19 +392,16 @@ impl NotebookAnalyzer {
     /// Analyzes a complete, ordered list of cells and replaces the cache.
     ///
     /// Each cell needs a distinct ID. A cell can move without being
-    /// parsed again as long as its ID and source stay the same.
+    /// parsed again if its ID, source, and setup status stay the same.
     pub(crate) fn analyze(&mut self, cells: Vec<AnalysisCell>) -> BTreeMap<CellId, CellAnalysis> {
         let mut next_cache = IndexMap::with_capacity(cells.len());
-        let mut setup_id = None;
         for cell in cells {
+            let is_setup = cell.name.as_deref() == Some("setup");
             let facts = self
                 .cache
                 .swap_remove(&cell.id)
-                .filter(|(code, _)| code == &cell.code)
-                .map_or_else(|| analyze_cell(&cell.code), |(_, facts)| facts);
-            if cell.name.as_deref() == Some("setup") {
-                setup_id = Some(cell.id.clone());
-            }
+                .filter(|(code, facts)| code == &cell.code && facts.is_setup == is_setup)
+                .map_or_else(|| analyze_cell(&cell.code, is_setup), |(_, facts)| facts);
             next_cache.insert(cell.id, (cell.code, facts));
         }
         self.cache = next_cache;
@@ -422,11 +411,7 @@ impl NotebookAnalyzer {
                 defining_cells.entry(name).or_default().push(id);
             }
         }
-        let module = ModuleBindings::resolve(
-            self.cache
-                .iter()
-                .map(|(id, (_, facts))| (setup_id.as_ref() == Some(id), facts)),
-        );
+        let module = ModuleBindings::resolve(self.cache.values().map(|(_, facts)| facts));
         let mut edges = vec![];
         let mut analyses = BTreeMap::new();
         for (child_index, (id, (_, facts))) in self.cache.iter().enumerate() {
@@ -477,7 +462,7 @@ impl NotebookAnalyzer {
                 }
             }
             if diagnostics.is_empty()
-                && setup_id.as_ref() != Some(id)
+                && !facts.is_setup
                 && let Some(hint) = module.reuse_hint(facts)
             {
                 diagnostics.push(hint);

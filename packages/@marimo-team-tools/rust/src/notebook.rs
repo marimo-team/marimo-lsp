@@ -713,13 +713,14 @@ pub(crate) fn encode(notebook: &Notebook) -> Result<String, EncodeReason> {
     let cells: Vec<_> = notebook
         .cells
         .iter()
-        .map(|cell| (cell, analysis::analyze_cell(&cell.code)))
+        .map(|cell| {
+            (
+                cell,
+                analysis::analyze_cell(&cell.code, cell.name.as_deref() == Some("setup")),
+            )
+        })
         .collect();
-    let module = ModuleBindings::resolve(
-        cells
-            .iter()
-            .map(|(cell, facts)| (cell.name.as_deref() == Some("setup"), facts)),
-    );
+    let module = ModuleBindings::resolve(cells.iter().map(|(_, facts)| facts));
     let annotations = cells
         .iter()
         .flat_map(|(_, facts)| &facts.annotations)
@@ -728,7 +729,7 @@ pub(crate) fn encode(notebook: &Notebook) -> Result<String, EncodeReason> {
     source.push_str("\n\n");
     let mut blocks = Vec::new();
     for (cell, facts) in &cells {
-        if cell.name.as_deref() != Some("setup") || facts.error.is_some() {
+        if !facts.is_setup || facts.error.is_some() {
             blocks.push(format_cell(cell, facts, &module, &annotations));
         } else if !cell.code.trim().is_empty() {
             if facts.is_async {

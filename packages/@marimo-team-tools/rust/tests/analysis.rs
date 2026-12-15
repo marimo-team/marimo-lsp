@@ -76,3 +76,45 @@ fn only_the_first_iterable_can_see_class_attributes() {
     );
     assert_eq!(result["class"]["refs"], json!(["scale"]));
 }
+
+#[test]
+fn lazy_imports_depend_on_the_cell_role() {
+    let mut library = Library::new();
+    let mut imports = json!({
+        "id": "a", "name": "setup",
+        "code": "if True:\n    lazy from json import dumps as serialize"
+    });
+    let reader = json!({"id": "b", "code": "s = serialize(1)"});
+    let setup = analyze(&mut library, json!([imports, reader]));
+    assert_eq!(setup["a"]["defs"], json!(["serialize"]));
+    assert_eq!(setup["b"]["parents"], json!(["a"]));
+
+    imports["name"] = json!("_");
+    let regular = analyze(&mut library, json!([imports, reader]));
+    assert_eq!(regular["b"]["parents"], json!([]));
+    let error = &regular["a"]["diagnostics"][0];
+    assert_eq!(
+        error["message"],
+        "`lazy import` is only allowed in the setup cell."
+    );
+    assert_eq!(error["range"]["start"], json!({"line": 1, "character": 4}));
+}
+
+#[test]
+fn setup_preserves_python_restrictions_on_lazy_imports() {
+    for code in [
+        "def f():\n    lazy import json",
+        "class C:\n    lazy from json import dumps",
+        "try:\n    lazy import json\nexcept ImportError:\n    pass",
+        "lazy from __future__ import annotations",
+    ] {
+        let result = analyze(
+            &mut Library::new(),
+            json!([{"id": "a", "name": "setup", "code": code}]),
+        );
+        assert_eq!(
+            result["a"]["diagnostics"][0]["kind"], "invalid-syntax",
+            "{code}"
+        );
+    }
+}

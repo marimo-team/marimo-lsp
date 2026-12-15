@@ -159,3 +159,27 @@ fn only_eager_async_comprehensions_need_an_async_cell() {
         assert_eq!(source.contains("async def _"), is_async, "{source}");
     }
 }
+
+#[test]
+fn preserves_lazy_imports_in_setup_and_keeps_invalid_cells_editable() {
+    let setup = "lazy import json\nlazy from pathlib import Path";
+    let notebook = json!({
+        "cells": [
+            {"name": "setup", "code": setup},
+            {"code": "data = json.loads(Path('data.json').read_text())"},
+            {"code": "lazy import math"}
+        ],
+        "header": null,
+        "app_config": {}
+    });
+    let source = call_ok("Encode", notebook);
+    let source = source.as_str().unwrap();
+    assert!(
+        source.contains("with app.setup:\n    lazy import json\n    lazy from pathlib import Path"),
+        "{source}"
+    );
+    assert_eq!(source.matches("app._unparsable_cell(").count(), 1);
+    let reopened = call_ok("Decode", json!(source));
+    assert_eq!(reopened["cells"][0]["code"], setup);
+    assert_eq!(reopened["cells"][2]["code"], "lazy import math");
+}

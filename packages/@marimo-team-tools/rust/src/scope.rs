@@ -68,6 +68,8 @@ impl Scope {
 }
 
 struct ScopeVisitor {
+    is_setup: bool,
+    in_try: bool,
     cell: CellNames,
     scopes: Vec<Scope>,
     exception_aliases: Vec<String>,
@@ -77,8 +79,10 @@ struct ScopeVisitor {
 ///
 /// We keep uses of cell-local names even when we know where they are
 /// bound. The editor highlights every occurrence of those names.
-pub(crate) fn collect_names(body: &[Stmt]) -> CellNames {
+pub(crate) fn collect_names(body: &[Stmt], is_setup: bool) -> CellNames {
     let mut visitor = ScopeVisitor {
+        is_setup,
+        in_try: false,
         cell: CellNames::default(),
         scopes: vec![Scope::default()],
         exception_aliases: vec![],
@@ -296,6 +300,41 @@ impl<'a> Visitor<'a> for ScopeVisitor {
                             .nested_reads
                             .push((name.to_string(), name.range()));
                     }
+                }
+            }
+            Stmt::Try(_) => {
+                let in_try = self.in_try;
+                self.in_try = true;
+                visitor::walk_stmt(self, stmt);
+                self.in_try = in_try;
+            }
+            // Python 3.15 permits lazy imports at module scope. Only setup
+            // stays at module scope when marimo wraps cells in functions.
+            Stmt::Import(ast::StmtImport { is_lazy: true, .. })
+            | Stmt::ImportFrom(ast::StmtImportFrom { is_lazy: true, .. }) => {
+                if let Stmt::ImportFrom(import) = stmt
+                    && import.level == 0
+                    && import.module.as_deref() == Some("__future__")
+                {
+                    self.report_error("lazy from __future__ import is not allowed", stmt.range());
+                } else if !self.is_setup {
+                    self.report_error(
+                        "`lazy import` is only allowed in the setup cell.",
+                        stmt.range(),
+                    );
+                } else {
+                    let context = match self.scopes.last().unwrap().kind {
+                        ScopeKind::Function => "functions",
+                        ScopeKind::Class => "classes",
+                        _ if self.in_try => "try/except blocks",
+                        _ => return visitor::walk_stmt(self, stmt),
+                    };
+                    let kind = if matches!(stmt, Stmt::Import(_)) {
+                        "lazy import"
+                    } else {
+                        "lazy from ... import"
+                    };
+                    self.report_error(format!("{kind} not allowed inside {context}"), stmt.range());
                 }
             }
             Stmt::Return(ret) if self.current().kind != ScopeKind::Function => {
