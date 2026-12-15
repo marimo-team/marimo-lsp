@@ -66,12 +66,15 @@ Keep `program` as written above and replace the `Effect.runPromise` call.
 
 ```ts
 import { NodeWorker } from "@effect/platform-node";
+import { Layer } from "effect";
 
 await Effect.runPromise(
   program.pipe(
     Effect.scoped,
-    Effect.provide([NodeFileSystem.layer, MarimoTools.layerWorker]),
-    Effect.provide(NodeWorker.layerPlatform),
+    Effect.provide([
+      NodeFileSystem.layer,
+      Layer.provide(MarimoTools.layerWorker, NodeWorker.layerPlatform),
+    ]),
   ),
 );
 ```
