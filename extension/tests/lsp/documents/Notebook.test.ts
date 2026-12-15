@@ -3,7 +3,6 @@ import * as NodePath from "node:path";
 import { assert, expect } from "@effect/vitest";
 import { Effect, Fiber, FileSystem, Layer, Option, Stream } from "effect";
 import { ChildProcess } from "effect/process";
-import * as Lsp from "vscode-languageserver-protocol";
 
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
 import { LanguageId, NOTEBOOK_TYPE } from "../../../src/constants.ts";
@@ -12,6 +11,7 @@ import * as Documents from "../../../src/lsp/client/Documents.ts";
 import * as Edits from "../../../src/lsp/client/Edits.ts";
 import * as Protocol from "../../../src/lsp/client/Protocol.ts";
 import * as Notebook from "../../../src/lsp/documents/Notebook.ts";
+import * as Lsp from "../../../src/lsp/Lsp.ts";
 import * as VsCodeTest from "../../fake/VsCode.ts";
 import { Range } from "../../fake/VsCode/Text.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";

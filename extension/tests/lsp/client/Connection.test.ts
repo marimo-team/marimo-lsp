@@ -4,12 +4,12 @@ import { NodeServices } from "@effect/platform-node";
 import { expect } from "@effect/vitest";
 import { Deferred, Effect, Fiber, FileSystem, Layer } from "effect";
 import { ChildProcess } from "effect/process";
-import * as Lsp from "vscode-languageserver-protocol";
 
 import * as Connection from "../../../src/lsp/client/Connection.ts";
 import * as Protocol from "../../../src/lsp/client/Protocol.ts";
 import * as Configuration from "../../../src/lsp/client/workspace/Configuration.ts";
 import * as WatchedFiles from "../../../src/lsp/client/workspace/WatchedFiles.ts";
+import * as Lsp from "../../../src/lsp/Lsp.ts";
 import * as VsCodeTest from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
 
@@ -91,7 +91,7 @@ it.live(
       },
       { settings: ["file:///project", null, "global"] },
       "initialized",
-      { cancel: Lsp.LSPErrorCodes.RequestCancelled },
+      { cancel: Lsp.ErrorCodes.RequestCancelled },
       "shutdown",
       "exit",
     ]);
@@ -113,7 +113,7 @@ it.live(
     const error = yield* Layer.build(connectionLayer).pipe(Effect.flip);
     expect(error).toMatchObject({
       _tag: "Protocol.MessageError",
-      method: Lsp.InitializeRequest.method,
+      method: "initialize",
       code: Lsp.ErrorCodes.PendingResponseRejected,
     });
   }),

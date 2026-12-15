@@ -1,13 +1,13 @@
 // Reply to the even lines in reverse order, then exit with the rest pending.
 const Lsp = require("vscode-languageserver-protocol/node");
 
-const count = Number(process.argv[2]);
+const requestCount = Number(process.argv[2]);
 const reader = new Lsp.StreamMessageReader(process.stdin);
 const requests = [];
 
 reader.listen((request) => {
   requests.push(request);
-  if (requests.length !== count) return;
+  if (requests.length !== requestCount) return;
 
   // A single burst followed by immediate exit can close the client's stdin
   // before it has dispatched every reply buffered on stdout.

@@ -4,7 +4,7 @@
  */
 import { Effect, Layer } from "effect";
 
-import * as Lsp from "../../Lsp.ts";
+import type * as Lsp from "../../Lsp.ts";
 import * as Protocol from "../Protocol.ts";
 
 /** Tells the server it can request settings for individual workspace folders. */

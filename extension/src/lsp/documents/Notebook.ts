@@ -226,14 +226,16 @@ const make = (mode: "original" | "typeChecker") =>
             name: NodePath.basename(directory),
             uri: code.Uri.file(directory).toString(),
           };
-          const change = "workspace/didChangeWorkspaceFolders";
+          const workspaceFoldersMethod = "workspace/didChangeWorkspaceFolders";
           return Effect.acquireRelease(
-            connection.notify(change, {
+            connection.notify(workspaceFoldersMethod, {
               event: { added: [folder], removed: [] },
             }),
             () =>
               connection
-                .notify(change, { event: { added: [], removed: [folder] } })
+                .notify(workspaceFoldersMethod, {
+                  event: { added: [], removed: [folder] },
+                })
                 .pipe(Effect.ignore({ log: true })),
           );
         },

@@ -26,7 +26,7 @@ export const layer = Layer.effectDiscard(
       capacity: Infinity,
       lookup: (_id: string) => Effect.scope,
     });
-    const method = "workspace/didChangeWatchedFiles";
+    const watchedFilesMethod = "workspace/didChangeWatchedFiles";
 
     const watch = Effect.fnUntraced(function* (
       options: Lsp.DidChangeWatchedFilesRegistrationOptions,
@@ -51,7 +51,7 @@ export const layer = Layer.effectDiscard(
           const changes = yield* Scoped.subscribeEvent(event);
           yield* changes.pipe(
             Stream.runForEach((uri) =>
-              protocol.notify(method, {
+              protocol.notify(watchedFilesMethod, {
                 changes: [{ uri: uri.toString(), type }],
               }),
             ),
@@ -66,7 +66,7 @@ export const layer = Layer.effectDiscard(
       Effect.forEach(
         params.registrations,
         (registration) => {
-          if (registration.method !== method) {
+          if (registration.method !== watchedFilesMethod) {
             return Effect.void;
           }
           return Effect.flatMap(

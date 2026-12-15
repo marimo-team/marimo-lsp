@@ -11,9 +11,9 @@ import {
   Schedule,
 } from "effect";
 import type { ChildProcess } from "effect/process";
-import type * as Lsp from "vscode-languageserver-protocol";
 
 import * as VsCode from "../../platform/VsCode.ts";
+import type * as Lsp from "../Lsp.ts";
 import * as Connection from "./Connection.ts";
 import * as Documents from "./Documents.ts";
 import * as CodeActions from "./features/CodeActions.ts";

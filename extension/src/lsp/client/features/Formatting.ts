@@ -6,7 +6,7 @@ import { Effect, Option } from "effect";
 import type * as vscode from "vscode";
 
 import * as VsCode from "../../../platform/VsCode.ts";
-import * as Lsp from "../../Lsp.ts";
+import type * as Lsp from "../../Lsp.ts";
 import type * as Connection from "../Connection.ts";
 import type * as Documents from "../Documents.ts";
 import * as Edits from "../Edits.ts";
