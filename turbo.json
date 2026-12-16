@@ -15,23 +15,29 @@
       "outputs": ["dist/**", "rust/target/bindings/**"],
       "outputLogs": "new-only"
     },
+    "vscode-marimo#build:frontend": {
+      "inputs": [
+        "bundle/src/**",
+        "bundle/*.*",
+        "scripts/run-turbo.mjs",
+        "package.json",
+        "tsconfig.json"
+      ],
+      "outputs": ["bundle/dist/**"],
+      "env": ["NODE_ENV", "BUILD_NODE_VERSION", "MARIMO_FRONTEND_SOURCE_HASH"],
+      "outputLogs": "new-only"
+    },
     "vscode-marimo#bundle": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["^build", "build:frontend"],
       "outputs": ["dist/**"],
       "inputs": [
         "src/**",
         "scripts/run-turbo.mjs",
-        "scripts/vite-plugin-virtual-stylesheet.mts",
         "tsconfig.json",
         "vite.config.ts",
         "package.json"
       ],
-      "env": [
-        "NODE_ENV",
-        "BUILD_NODE_VERSION",
-        "MARIMO_FRONTEND_SOURCE_HASH",
-        "MARIMO_TOOLS_DIGEST"
-      ],
+      "env": ["NODE_ENV", "BUILD_NODE_VERSION", "MARIMO_TOOLS_DIGEST"],
       "outputLogs": "new-only"
     }
   }

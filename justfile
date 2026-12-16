@@ -40,6 +40,7 @@ fix-rust:
 [group('fix')]
 fix-ts: _check-marimo-source
     pnpm build:tools
+    node extension/bundle/build.mts --types-only
     pnpm exec effect-tsgo vp check --fix
 
 # test ---------------------------------------------------------------
