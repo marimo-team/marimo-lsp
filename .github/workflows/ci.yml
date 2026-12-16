@@ -56,7 +56,7 @@ jobs:
       - &setup-pnpm
         uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
         with:
-          package_json_file: marimo-lsp/extension/package.json
+          package_json_file: marimo-lsp/package.json
 
       - &setup-node
         uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
@@ -66,8 +66,8 @@ jobs:
           cache-dependency-path: |
             ${{ env.MARIMO_SOURCE_PATH }}/pnpm-lock.yaml
             ${{ env.MARIMO_SOURCE_PATH }}/pnpm-workspace.yaml
-            marimo-lsp/extension/pnpm-lock.yaml
-            marimo-lsp/extension/pnpm-workspace.yaml
+            marimo-lsp/pnpm-lock.yaml
+            marimo-lsp/pnpm-workspace.yaml
 
       # setup-node caches the store. pnpm keeps its policy checks separately.
       - &cache-marimo-verification
@@ -92,21 +92,17 @@ jobs:
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: marimo-tools
-          path: marimo-lsp/packages/@marimo-team-tools/dist
-      - &install-tools
+          path: marimo-lsp/packages/tools/dist
+
+      - &install-workspace
         run: pnpm install --frozen-lockfile
-        working-directory: marimo-lsp/packages/@marimo-team-tools
+        working-directory: marimo-lsp
 
-      - name: Check (lint + format)
+      - name: Check extension and generated sources
+        working-directory: marimo-lsp
         run: |
-          cd marimo-lsp/extension
-          pnpm install --frozen-lockfile
-          pnpm check
-
-      - name: Check generated sources are up to date
-        run: |
-          cd marimo-lsp
-          uv run python -m scripts.codegen --check
+          pnpm -C extension check
+          pnpm -C extension run codegen --check
 
   typescript-test:
     needs: marimo-tools
@@ -149,16 +145,14 @@ jobs:
       - *install-marimo
 
       - *download-tools
-      - *install-tools
-
-      - run: pnpm install --frozen-lockfile
-        working-directory: marimo-lsp/extension
+      - *install-workspace
 
       - name: Build the extension
         if: matrix.os == 'windows-latest' || matrix.suite == 'vscode'
         working-directory: marimo-lsp/extension
         env:
           TURBO_TOKEN: ${{ steps.secrets.outputs.TURBO_TOKEN }}
+          MARIMO_TOOLS_DIGEST: ${{ needs.marimo-tools.outputs.digest }}
         run: pnpm build
 
       # The host disables bytecode writes. Compile once for all the test kernels.
@@ -268,10 +262,10 @@ jobs:
 
       - name: Merge TypeScript coverage
         if: needs.typescript-test.result == 'success'
-        working-directory: marimo-lsp/extension
+        working-directory: marimo-lsp
         run: |
           pnpm install --frozen-lockfile --ignore-scripts
-          pnpm exec node scripts/coverage-report.mjs
+          pnpm -C extension exec node scripts/coverage-report.mjs
 
       - name: Upload combined TypeScript coverage
         if: needs.typescript-test.result == 'success'

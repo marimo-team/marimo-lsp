@@ -17,24 +17,25 @@
     "check:marimo-source": "cd .. && uv run --no-project python -m scripts.marimo_source --check",
     "precheck": "pnpm check:marimo-source",
     "typecheck-ci": "tsc",
-    "build": "node scripts/run-turbo.mjs build:renderer build:extension",
+    "build": "pnpm check:marimo-source && node scripts/run-turbo.mjs",
     "build:extension": "node scripts/build-extension.mjs",
     "build:renderer": "vp build",
     "check": "vp check && node ./scripts/check-css-variables.mjs",
     "fix": "vp fmt && vp check --fix",
-    "pretest": "pnpm check:marimo-source",
+    "pretest": "pnpm check:marimo-source && turbo run build --filter=@marimo-team/tools",
     "test": "vp test",
-    "pretest:extension": "pnpm check:marimo-source && pnpm build",
-    "test:extension": "vscode-test"
+    "pretest:extension": "pnpm build",
+    "test:extension": "vscode-test",
+    "codegen": "node scripts/codegen.mts"
   },
   "devDependencies": {
-    "@effect/platform-node": "4.2.0",
+    "@effect/platform-node": "catalog:",
     "@effect/tsgo": "0.63.0",
     "@effect/vitest": "4.2.0",
     "@marimo-team/frontend": "link:../.cache/marimo/frontend",
     "@marimo-team/host-protocol": "file:../.cache/marimo/packages/host-protocol",
     "@marimo-team/openapi": "link:../.cache/marimo/packages/openapi",
-    "@marimo-team/tools": "link:../packages/@marimo-team-tools",
+    "@marimo-team/tools": "workspace:*",
     "@oxlint/plugins": "^1.77.0",
     "@sentry/node": "^11.10.0",
     "@std/semver": "jsr:^1.0.8",
@@ -53,7 +54,7 @@
     "@vscode/python-environments": "^1.4.0",
     "@vscode/test-cli": "^0.0.12",
     "@vscode/test-electron": "^3.1.0",
-    "effect": "4.2.0",
+    "effect": "catalog:",
     "esbuild": "^0.28.1",
     "happy-dom": "^20.11.1",
     "jotai": "2.20.3",
@@ -64,9 +65,9 @@
     "posthog-node": "^5.47.9",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "turbo": "^2.10.8",
+    "smol-toml": "^1.4.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@1.4.0",
-    "vite-plus": "1.4.0",
+    "vite-plus": "catalog:",
     "vitest": "5.0.5",
     "vscode-languageserver-protocol": "3.18.7",
     "vscode-languageserver-types": "3.18.6"
@@ -200,7 +201,6 @@
   "engines": {
     "vscode": "^1.110.0"
   },
-  "packageManager": "pnpm@11.18.0",
   "capabilities": {
     "agentsWindow": {
       "supported": true

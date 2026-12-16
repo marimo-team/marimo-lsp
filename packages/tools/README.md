@@ -105,5 +105,5 @@ Call `await runtime.dispose()` when the app shuts down.
 
 ## Development
 
-Run `just setup` once, then `just lint test`. Run `just codegen` after editing
-the RPC schemas.
+From the repository root, run `just setup` once, then `just test-tools` to build
+and test this package. Run `just codegen` after editing the RPC schemas.

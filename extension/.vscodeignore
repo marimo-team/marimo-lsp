@@ -7,11 +7,8 @@ scripts/**
 coverage/**
 lint/**
 *.vsix
-pnpm-lock.yaml
-pnpm-workspace.yaml
 tsconfig.json
 .turbo/**
-turbo.json
 vite.config.mjs
 vite.config.mts
 .tsbuildinfo

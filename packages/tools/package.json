@@ -25,19 +25,22 @@
     }
   },
   "scripts": {
-    "build": "just build",
-    "prepack": "just build",
-    "test": "just test"
+    "setup": "rustup target add wasm32-unknown-unknown && cargo install wasm-bindgen-cli --version 0.2.129 --locked --root .cache/wasm-tools --bin wasm-bindgen",
+    "codegen": "node scripts/generate-rpcs.mts",
+    "build": "node scripts/build-wasm.mjs && vp pack",
+    "prepack": "pnpm run build",
+    "check": "cargo fmt --manifest-path rust/Cargo.toml --check && cargo clippy --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings && vp check",
+    "fix": "cargo fmt --manifest-path rust/Cargo.toml && vp fmt && vp check --fix",
+    "test": "cargo test --locked --manifest-path rust/Cargo.toml && vp test run"
   },
   "devDependencies": {
     "@effect/platform-browser": "4.2.0",
-    "@effect/platform-node": "4.2.0",
+    "@effect/platform-node": "catalog:",
     "@types/node": "24.19.2",
-    "effect": "4.2.0",
-    "vite-plus": "1.10.0"
+    "effect": "catalog:",
+    "vite-plus": "catalog:"
   },
   "peerDependencies": {
     "effect": "^4.2.0"
-  },
-  "packageManager": "pnpm@11.18.0"
+  }
 }

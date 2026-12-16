@@ -4,7 +4,7 @@
 
 This repository contains:
 
-- Notebook analysis and serialization under `packages/@marimo-team-tools/`.
+- Notebook analysis and serialization under `packages/tools/`.
 - The Python kernel host under `extension/resources/host/`.
 - A TypeScript VS Code extension under `extension/`.
 
@@ -16,9 +16,13 @@ Start architectural investigation from the current entry points:
 Use `rg` and the source tree to discover current modules. Do not rely on
 documentation inventories of filenames; this codebase changes frequently.
 
+Use namespace imports for Node built-ins, e.g. `import * as NodeFs from "node:fs"`.
+Effect already exports namespaces, so keep imports like `import { Schema } from "effect"`.
+
 Begin JSDoc with a one-sentence summary. For a module comment, put `@module`
 on its own line after the summary. Add a separate paragraph only when callers
-need more detail.
+need more detail. Explain constraints and surprising behavior. Skip comments
+that just repeat the code.
 
 ## Tooling
 
@@ -61,7 +65,8 @@ Do not update or conflate them unless the task explicitly requires it.
 ## Testing
 
 - Python tests: `just test-py [args]`
-- TypeScript tests: `just test-ts [args]`
+- Rust and notebook tools tests: `just test-tools`
+- Extension TypeScript tests: `just test-ts [args]`
 - User-facing VS Code behavior: `just test-vscode [args]`
 - Full lint: `just lint`
 
