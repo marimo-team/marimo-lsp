@@ -51,14 +51,17 @@ export interface HostRevision {
 }
 
 type Cells = readonly Cell[];
+type CellsById = ReadonlyMap<CellId, Cell>;
 type CellField = "code" | "name" | keyof CellConfig;
 
 /** Describes the first change the planner could not merge safely. */
 export type Conflict = Data.TaggedEnum<{
   /** The two orders cannot be combined or a snapshot contains duplicate IDs. */
   Order: {};
+
   /** A deletion overlaps an edit, or two different cells were created with the same ID. */
   Presence: { cellId: CellId };
+
   /** Both sides chose different values for the same field. */
   Field: { cellId: CellId; field: CellField };
 }>;
@@ -76,16 +79,19 @@ export const Conflict = Data.taggedEnum<Conflict>();
 export type Decision = Data.TaggedEnum<{
   /** Both sides agree. Keep `base` for the next edit. */
   Ready: { base: Cells };
+
   /**
    * Apply the merged cells to the draft if it is still current.
    * The next base contains the host values so local edits remain pending.
    */
   ApplyToEditor: { cells: Cells; baseOnSuccess: Cells };
+
   /**
    * Submit all changes in one `Edit` request. After acceptance, wait until
    * the host stream reaches at least the version in the reply.
    */
   SubmitToHost: { changes: readonly Change[]; baseOnSuccess: Cells };
+
   /** Leave both sides and the base unchanged until the conflict is resolved. */
   Conflict: { reason: Conflict };
 }>;
@@ -93,9 +99,17 @@ export type Decision = Data.TaggedEnum<{
 /** Use `Decision.$match` to handle every outcome of `plan`. */
 export const Decision = Data.taggedEnum<Decision>();
 
-// Compare only editable content. Host etags and editor handles can differ.
-function normalizeCell({ id, code, name, config }: Cell): Cell {
-  return { id, code: code.replace(/\r\n?/g, "\n"), name, config };
+function indexCells(cells: Cells): CellsById | undefined {
+  const byId = new Map<CellId, Cell>();
+
+  for (const { id, code, name, config } of cells) {
+    if (byId.has(id)) return undefined;
+
+    // Compare only editable content. Host etags and editor handles can differ.
+    byId.set(id, { id, code: code.replace(/\r\n?/g, "\n"), name, config });
+  }
+
+  return byId;
 }
 
 // Source is one field. Each configuration setting can change independently.
@@ -105,13 +119,17 @@ function cellFields({ code, name, config }: Cell) {
 
 function mergeFields<A extends object>(base: A, editor: A, host: A) {
   const merged = { ...host };
+
   for (const key of Struct.keys(base)) {
     if (editor[key] === base[key]) continue;
+
     if (host[key] !== base[key] && host[key] !== editor[key]) {
       return Result.fail(key);
     }
+
     merged[key] = editor[key];
   }
+
   return Result.succeed(merged);
 }
 
@@ -124,7 +142,9 @@ function mergeCell(
   if (Equal.equals(editor, host) || Equal.equals(host, base)) {
     return Result.succeed(editor);
   }
+
   if (Equal.equals(editor, base)) return Result.succeed(host);
+
   if (!base || !editor || !host) {
     return Result.fail(Conflict.Presence({ cellId }));
   }
@@ -134,9 +154,11 @@ function mergeCell(
     cellFields(editor),
     cellFields(host),
   );
+
   if (Result.isFailure(result)) {
     return Result.fail(Conflict.Field({ cellId, field: result.failure }));
   }
+
   const { code, name, ...config } = result.success;
   return Result.succeed({ id: cellId, code, name, config });
 }
@@ -151,19 +173,52 @@ function mergeOrder(
 
   // We can preserve editor moves and deletions if the host only inserted cells.
   const baseIds = new Set(base);
-  const editorIds = new Set(editor);
-  const existing = host.filter((id) => baseIds.has(id));
-  if (!Equal.equals(existing, base)) return undefined;
+  const existingOrder = host.filter((id) => baseIds.has(id));
+  if (!Equal.equals(existingOrder, base)) return undefined;
 
   // If both sides inserted the same ID, they may disagree on its position.
-  if (host.some((id) => !baseIds.has(id) && editorIds.has(id)))
+  const editorIds = new Set(editor);
+  if (host.some((id) => !baseIds.has(id) && editorIds.has(id))) {
     return undefined;
+  }
+
   const remaining = host.filter((id) => !baseIds.has(id) || editorIds.has(id));
   return insertHostCells(editor, remaining);
 }
 
-function indexCells(cells: Cells) {
-  return new Map(cells.map((cell) => [cell.id, normalizeCell(cell)]));
+function mergeCells(
+  base: CellsById,
+  editor: CellsById,
+  host: CellsById,
+): Result.Result<Cells, Conflict> {
+  const baseOrder = [...base.keys()];
+  const editorOrder = [...editor.keys()];
+  const hostOrder = [...host.keys()];
+
+  // Check deleted cells too. A deletion can conflict with an edit to the same cell.
+  const ids = new Set([...baseOrder, ...editorOrder, ...hostOrder]);
+  const merged = new Map<CellId, Cell>();
+
+  for (const id of ids) {
+    const result = mergeCell(id, base.get(id), editor.get(id), host.get(id));
+    if (Result.isFailure(result)) return Result.fail(result.failure);
+
+    if (result.success) merged.set(id, result.success);
+  }
+
+  const order = mergeOrder(baseOrder, editorOrder, hostOrder);
+  if (!order) return Result.fail(Conflict.Order());
+
+  const cells: Cell[] = [];
+
+  for (const id of order) {
+    const cell = merged.get(id);
+    if (!cell) return Result.fail(Conflict.Presence({ cellId: id }));
+
+    cells.push(cell);
+  }
+
+  return Result.succeed(cells);
 }
 
 /**
@@ -180,55 +235,33 @@ export function plan(base: Cells, editor: Cells, host: HostRevision): Decision {
   const baseById = indexCells(base);
   const editorById = indexCells(editor);
   const hostById = indexCells(host.cells);
-  if (
-    baseById.size !== base.length ||
-    editorById.size !== editor.length ||
-    hostById.size !== host.cells.length
-  ) {
+
+  if (!baseById || !editorById || !hostById) {
     return Decision.Conflict({ reason: Conflict.Order() });
   }
-  const baseOrder = [...baseById.keys()];
-  const editorOrder = [...editorById.keys()];
-  const hostOrder = [...hostById.keys()];
-  const ids = new Set([...baseOrder, ...editorOrder, ...hostOrder]);
-  const mergedById = new Map<CellId, Cell>();
-  for (const id of ids) {
-    const result = mergeCell(
-      id,
-      baseById.get(id),
-      editorById.get(id),
-      hostById.get(id),
-    );
-    if (Result.isFailure(result)) {
-      return Decision.Conflict({ reason: result.failure });
-    }
-    if (result.success) mergedById.set(id, result.success);
+
+  const result = mergeCells(baseById, editorById, hostById);
+  if (Result.isFailure(result)) {
+    return Decision.Conflict({ reason: result.failure });
   }
 
-  const order = mergeOrder(baseOrder, editorOrder, hostOrder);
-  if (!order) return Decision.Conflict({ reason: Conflict.Order() });
-  const cells: Cell[] = [];
-  for (const id of order) {
-    const cell = mergedById.get(id);
-    if (!cell) {
-      return Decision.Conflict({ reason: Conflict.Presence({ cellId: id }) });
-    }
-    cells.push(cell);
-  }
+  const cells = result.success;
   if (!Equal.equals(cells, [...editorById.values()])) {
     return Decision.ApplyToEditor({
       cells,
       baseOnSuccess: [...hostById.values()],
     });
   }
+
   // We considered every host cell above, so any omission is a deletion.
   const changes = planCellEdit(
     host.cells,
     cells,
     host.document.order_etag,
-    new Set(hostOrder),
+    new Set(hostById.keys()),
   );
-  return changes.length
-    ? Decision.SubmitToHost({ changes, baseOnSuccess: cells })
-    : Decision.Ready({ base: cells });
+
+  if (changes.length === 0) return Decision.Ready({ base: cells });
+
+  return Decision.SubmitToHost({ changes, baseOnSuccess: cells });
 }

@@ -48,7 +48,10 @@ export function planCellEdit(
   const changes: Change[] = [];
   const createdIds: CellId[] = [];
   const editorOrder: CellId[] = [];
+
   for (const { id, code, name, config } of editor) {
+    editorOrder.push(id);
+
     const cell = {
       id,
       code,
@@ -61,25 +64,32 @@ export function planCellEdit(
         ...config,
       },
     };
+
     const previous = hostById.get(id);
     if (!previous) {
       changes.push({ kind: "create_cell", cell });
       createdIds.push(id);
-    } else if (
+      continue;
+    }
+
+    if (
       previous.code !== cell.code ||
       previous.name !== cell.name ||
       !Equal.equals(previous.config, cell.config)
     ) {
       changes.push({ kind: "replace_cell", cell, base_etag: previous.etag });
     }
-    editorOrder.push(id);
   }
 
   const editorIds = new Set(editorOrder);
   const remaining: CellId[] = [];
+
   for (const { id, etag } of host) {
-    if (editorIds.has(id) || !knownIds.has(id)) remaining.push(id);
-    else changes.push({ kind: "delete_cell", id, base_etag: etag });
+    if (knownIds.has(id) && !editorIds.has(id)) {
+      changes.push({ kind: "delete_cell", id, base_etag: etag });
+    } else {
+      remaining.push(id);
+    }
   }
 
   // The host appends new cells. Only send set_order if a move is still needed.
@@ -87,6 +97,7 @@ export function planCellEdit(
   if (!Equal.equals([...remaining, ...createdIds], order)) {
     changes.push({ kind: "set_order", order, base_etag: orderEtag });
   }
+
   return changes;
 }
 
@@ -107,14 +118,16 @@ export function insertHostCells(
   const editorIds = new Set(editorOrder);
   const before = new Map<CellId, CellId[]>();
   let pending: CellId[] = [];
+
   for (const id of hostOrder) {
     if (!editorIds.has(id)) {
       pending.push(id);
-    } else if (pending.length) {
+    } else if (pending.length > 0) {
       before.set(id, pending);
       pending = [];
     }
   }
+
   return [
     ...editorOrder.flatMap((id) => [...(before.get(id) ?? []), id]),
     ...pending,

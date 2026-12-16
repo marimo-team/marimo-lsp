@@ -36,12 +36,14 @@ function applyIncomingAndPlanEdit(
 ) {
   const incoming = Reconcile.plan(base, editor, latest);
   assert(incoming._tag === "ApplyToEditor");
+
   const outgoing = Reconcile.plan(
     incoming.baseOnSuccess,
     incoming.cells,
     latest,
   );
   assert(outgoing._tag === "SubmitToHost");
+
   return { cells: incoming.cells, changes: outgoing.changes };
 }
 
@@ -54,26 +56,26 @@ const editedB = cell("b", "y = 2");
 describe("Reconcile.plan", () => {
   it("picks up an unseen edit to B after the host accepts the edit to A", () => {
     const editor = [editedA, b];
-    const first = Reconcile.plan([a, b], editor, host(a, b));
-    assert(first._tag === "SubmitToHost");
+    const submitted = Reconcile.plan([a, b], editor, host(a, b));
+    assert(submitted._tag === "SubmitToHost");
 
     // B changed before the host accepted A. The editor still shows the old B.
     const latest = host(editedA, editedB);
-    const next = Reconcile.plan(first.baseOnSuccess, editor, latest);
-    assert(next._tag === "ApplyToEditor");
-    expect(next.cells).toEqual([editedA, editedB]);
-    expect(Reconcile.plan(next.baseOnSuccess, next.cells, latest)._tag).toBe(
-      "Ready",
-    );
+    const incoming = Reconcile.plan(submitted.baseOnSuccess, editor, latest);
+    assert(incoming._tag === "ApplyToEditor");
+    expect(incoming.cells).toEqual([editedA, editedB]);
+
+    const next = Reconcile.plan(incoming.baseOnSuccess, incoming.cells, latest);
+    expect(next._tag).toBe("Ready");
   });
 
   it("submits only the edit to A after another client edits B and deletes C", () => {
+    const base = [a, b, c];
+    const editor = [editedA, b, c];
     const latest = host(a, editedB);
-    const { cells, changes } = applyIncomingAndPlanEdit(
-      [a, b, c],
-      [editedA, b, c],
-      latest,
-    );
+
+    const { cells, changes } = applyIncomingAndPlanEdit(base, editor, latest);
+
     expect(cells).toEqual([editedA, editedB]);
     expect(changes).toEqual([
       { kind: "replace_cell", cell: editedA, base_etag: latest.cells[0].etag },
@@ -83,10 +85,12 @@ describe("Reconcile.plan", () => {
   it("preserves typing and undo while waiting for the host to accept an edit", () => {
     const sent = Reconcile.plan([a], [editedA], host(a));
     assert(sent._tag === "SubmitToHost");
+
     const accepted = host(editedA);
     for (const current of [cell("a", "x = 3"), a]) {
       const next = Reconcile.plan(sent.baseOnSuccess, [current], accepted);
       assert(next._tag === "SubmitToHost");
+
       expect(next.changes).toEqual([
         {
           kind: "replace_cell",
@@ -103,12 +107,15 @@ describe("Reconcile.plan", () => {
       name: "init",
       config: { ...a.config, disabled: true },
     };
+
     const remote = {
       ...editedA,
       config: { ...a.config, hide_code: true },
     };
+
     const latest = host(remote);
     const { cells, changes } = applyIncomingAndPlanEdit([a], [local], latest);
+
     expect(cells).toEqual([
       {
         ...editedA,
@@ -125,6 +132,7 @@ describe("Reconcile.plan", () => {
     const base = [a, b];
     const editor = [editedA, editedB];
     const remote = cell("a", "x = 3");
+
     expect(Reconcile.plan(base, editor, host(remote, b))).toEqual({
       _tag: "Conflict",
       reason: Reconcile.Conflict.Field({ cellId: a.id, field: "code" }),
@@ -134,6 +142,7 @@ describe("Reconcile.plan", () => {
   it("identifies the configuration field both clients changed", () => {
     const local = { ...a, config: { ...a.config, column: 1 } };
     const remote = { ...a, config: { ...a.config, column: 2 } };
+
     expect(Reconcile.plan([a], [local], host(remote))).toEqual({
       _tag: "Conflict",
       reason: Reconcile.Conflict.Field({ cellId: a.id, field: "column" }),
@@ -141,18 +150,19 @@ describe("Reconcile.plan", () => {
   });
 
   it("recognizes the same change on both sides after normalizing line endings", () => {
-    const current = cell("a", "x = 2\nx");
-    expect(
-      Reconcile.plan([a], [cell("a", "x = 2\r\nx")], host(current)),
-    ).toEqual({
-      _tag: "Ready",
-      base: [current],
-    });
+    const editor = cell("a", "x = 2\r\nx");
+    const accepted = cell("a", "x = 2\nx");
+
+    const decision = Reconcile.plan([a], [editor], host(accepted));
+
+    expect(decision).toEqual({ _tag: "Ready", base: [accepted] });
   });
 
   it("combines an editor move with a host edit without replacing the moved cell", () => {
     const latest = host(editedA, b);
+
     const { cells, changes } = applyIncomingAndPlanEdit([a, b], [b, a], latest);
+
     expect(cells).toEqual([b, editedA]);
     expect(changes).toEqual([
       {
@@ -167,12 +177,12 @@ describe("Reconcile.plan", () => {
     const x = cell("x");
     const y = cell("y");
     const z = cell("z");
+    const base = [a, b, c];
+    const editor = [c, a];
     const latest = host(a, x, b, y, c, z);
-    const { cells, changes } = applyIncomingAndPlanEdit(
-      [a, b, c],
-      [c, a],
-      latest,
-    );
+
+    const { cells, changes } = applyIncomingAndPlanEdit(base, editor, latest);
+
     expect(cells).toEqual([x, y, c, a, z]);
     expect(changes).toEqual([
       { kind: "delete_cell", id: b.id, base_etag: latest.cells[2].etag },
@@ -187,7 +197,9 @@ describe("Reconcile.plan", () => {
   it("keeps a pasted copy independent when another client edits the original", () => {
     const copy = cell("copy", a.code);
     const latest = host(editedA);
+
     const { cells, changes } = applyIncomingAndPlanEdit([a], [a, copy], latest);
+
     expect(cells).toEqual([editedA, copy]);
     expect(changes).toEqual([{ kind: "create_cell", cell: copy }]);
   });
@@ -197,6 +209,7 @@ describe("Reconcile.plan", () => {
       _tag: "Conflict",
       reason: Reconcile.Conflict.Presence({ cellId: a.id }),
     };
+
     expect(Reconcile.plan([a], [], host(editedA))).toEqual(conflict);
     expect(Reconcile.plan([a], [editedA], host())).toEqual(conflict);
   });
