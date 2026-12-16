@@ -195,7 +195,10 @@ export const Rpcs = RpcGroup.make(
     error: DecodeError,
   }),
   Rpc.make("Encode", {
-    payload: Notebook,
+    payload: Schema.Struct({
+      notebook: Notebook,
+      generated_with: Schema.String,
+    }).annotate({ identifier: "EncodeRequest" }),
     success: Schema.String,
     error: EncodeError,
   }),

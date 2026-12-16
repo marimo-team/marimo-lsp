@@ -9,4 +9,5 @@ export const NOTEBOOK_TYPE = "marimo-notebook";
 // A distinct ID keeps other Python language servers from reporting duplicate diagnostics.
 export const LanguageId = { Python: "mo-python" } as const;
 
+export const BUNDLED_MARIMO_VERSION = "0.26.1";
 export const MINIMUM_MARIMO_KERNEL_VERSION = Version.make("0.26.0");

@@ -72,6 +72,12 @@ pub(crate) struct DecodeError {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct EncodeRequest {
+    pub notebook: Notebook,
+    pub generated_with: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "_tag")]
 pub(crate) enum EncodeReason {
     InvalidHeader { range: Range, detail: String },
@@ -138,7 +144,7 @@ pub(crate) struct DuplicateCellId {
 #[serde(tag = "tag", content = "payload")]
 enum Request {
     Decode(String),
-    Encode(Notebook),
+    Encode(EncodeRequest),
     Analyze(AnalysisRequest),
     ReleaseAnalysis(String),
 }
@@ -146,7 +152,7 @@ enum Request {
 /// Handles the notebook operations exposed by the library.
 pub(crate) trait RpcHandler {
     fn decode(&mut self, payload: String) -> Result<Notebook, DecodeError>;
-    fn encode(&mut self, payload: Notebook) -> Result<String, EncodeError>;
+    fn encode(&mut self, payload: EncodeRequest) -> Result<String, EncodeError>;
     fn analyze(
         &mut self,
         payload: AnalysisRequest,

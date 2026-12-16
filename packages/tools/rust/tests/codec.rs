@@ -4,6 +4,10 @@ use marimo_wasm::Library;
 use serde_json::{Value, json};
 
 fn call(tag: &str, payload: Value) -> Value {
+    let payload = match tag {
+        "Encode" => json!({"notebook": payload, "generated_with": "1.2.3"}),
+        _ => payload,
+    };
     let request = json!({"tag": tag, "payload": payload});
     serde_json::from_str(&Library::new().call(&request.to_string()).unwrap()).unwrap()
 }

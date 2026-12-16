@@ -41,7 +41,7 @@ const program = Effect.gen(function* () {
   // Write the updated notebook to a new file.
   yield* fs.writeFileString(
     "./report.py",
-    yield* mo.encode({ ...notebook, cells: cellsForReport }),
+    yield* mo.encode({ ...notebook, cells: cellsForReport }, { generatedWith: "0.26.1" }),
   );
 });
 

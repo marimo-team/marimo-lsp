@@ -21,9 +21,6 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Notebook format targeted by the writer and its compatibility tests.
-const MARIMO_VERSION: &str = "0.26.1";
-
 // Successful reads need no line index for the entire file.
 fn source_range(source: &str, span: TextRange) -> Range {
     Range::from_span(source, &LineIndex::from_source_text(source), span)
@@ -727,7 +724,7 @@ fn format_option(value: &Value) -> Option<String> {
 ///
 /// Returns an [`EncodeReason`] for an invalid header, an unsupported app option,
 /// an ambiguous setup placeholder, or a syntax error in the generated script.
-pub(crate) fn encode(notebook: &Notebook) -> Result<String, EncodeReason> {
+pub(crate) fn encode(notebook: &Notebook, generated_with: &str) -> Result<String, EncodeReason> {
     let mut args = vec![];
     for key in APP_KEYS {
         if let Some(value) = notebook
@@ -748,7 +745,8 @@ pub(crate) fn encode(notebook: &Notebook) -> Result<String, EncodeReason> {
         String::new()
     };
     let mut source = format!(
-        "{header}import marimo\n\n__generated_with = \"{MARIMO_VERSION}\"\n{}",
+        "{header}import marimo\n\n__generated_with = {}\n{}",
+        Value::from(generated_with),
         format_arguments("app = marimo.App", &args, "")
     );
     let setup_facts = notebook
