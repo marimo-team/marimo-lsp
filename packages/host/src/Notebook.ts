@@ -111,6 +111,8 @@ const handlers = Rpcs.toLayer(
         Effect.logError("Could not update the notebook catalog", cause),
       );
 
+    // The caller can supply a different SQL client. Records must join the
+    // transaction that stores the notebook's retry receipt.
     const makeRecords = (id: NotebookId) =>
       Records.make(streamName(id), {
         events: Experimental.Notebook.StreamEvent,
@@ -128,7 +130,7 @@ const handlers = Rpcs.toLayer(
             yield* notifyCatalog(catalog.RemoveNotebook({ id, request }));
           }
         }),
-      });
+      }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
 
     const isDeleted = Effect.fnUntraced(function* (id: NotebookId) {
       const rows = yield* Effect.orDie(sql`SELECT 1 FROM host_deleted_notebooks WHERE id = ${id}`);
