@@ -867,7 +867,8 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
   it.effect("concurrent readers load a listed notebook once and save its retained results", () => {
     const cell = Schemas.CellId.make("a");
     const execution = Schemas.ExecutionId.make("ex");
-    const source = {
+    const contents = {
+      saved: true,
       cells: [{ id: cell, code: "42" }],
       appConfig: { width: "full" },
       executions: [
@@ -895,37 +896,36 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
           media: { mimetype: "text/plain", data: "42" },
         },
       ],
-    } satisfies Notebook.Source;
-    const load = Vitest.vi.fn(() => Effect.succeed(source));
+    } satisfies Notebook.Contents;
+    const load = Vitest.vi.fn(() => Effect.succeed(contents));
     const save = Vitest.vi.fn<typeof Notebook.Storage.Service.save>(() => Effect.void);
     return Effect.gen(function* () {
       const id = yield* Notebook.idOf("analysis");
       const catalog = yield* Catalog.Client;
       const notebook = yield* Notebook.Client;
-      yield* catalog.PutNotebook({
-        notebook: {
-          id,
-          project_id: yield* projectId,
-          name: "Analysis",
-          path: "analysis.py",
-          operations: ["notebook.edit", "notebook.save"],
-          modified_at: null,
-        },
-      });
+      const listing = {
+        id,
+        project_id: yield* projectId,
+        name: "Analysis",
+        path: "analysis.py",
+        operations: ["notebook.edit", "notebook.save"],
+        modified_at: null,
+      } satisfies typeof Schemas.Notebook.Type;
+      yield* catalog.PutNotebook({ notebook: listing });
       const duplicate = yield* Effect.flip(create(notebook, "analysis"));
       Vitest.expect(duplicate._tag).toBe("ConflictProblem");
       Vitest.expect(load).not.toHaveBeenCalled();
       const read = readInitialEvents(notebook, { id });
       const snapshots = yield* Effect.all({ first: read, second: read }, { concurrency: 2 });
-      Vitest.expect(load).toHaveBeenCalledExactlyOnceWith(id);
+      Vitest.expect(load).toHaveBeenCalledExactlyOnceWith(listing);
       Vitest.expect(snapshots.second).toEqual(snapshots.first);
       Vitest.expect(snapshots.first).toContainEqual({
         event: "output",
-        data: { output: source.outputs[0] },
+        data: { output: contents.outputs[0] },
       });
       const initial = snapshots.first.find((event) => event.event === "document")?.data.document;
       Vitest.assert.isDefined(initial);
-      Vitest.expect(initial.app_config).toEqual(source.appConfig);
+      Vitest.expect(initial.app_config).toEqual(contents.appConfig);
       const edited = yield* notebook.Edit(add(id, "b", "edit"));
       Vitest.expect(edited.document.saved_etag).toBe(initial.etag);
       const snapshot = yield* readInitialEvents(notebook, { id });
@@ -944,6 +944,34 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
         decisions: undefined,
       });
     }).pipe(withStorage({ load, save }));
+  });
+
+  it.effect("an edit can retry a failed first read and extend an unsaved draft", () => {
+    const load = Vitest.vi
+      .fn<typeof Notebook.Storage.Service.load>(() =>
+        Effect.succeed({ saved: false, cells: [{ id: Schemas.CellId.make("a"), code: "42" }] }),
+      )
+      .mockReturnValueOnce(Effect.fail(new Problems.InternalProblem({ detail: "Read failed" })));
+    return Effect.gen(function* () {
+      const catalog = yield* Catalog.Client;
+      const notebook = yield* Notebook.Client;
+      const id = yield* Notebook.idOf("draft");
+      yield* catalog.PutNotebook({
+        notebook: {
+          id,
+          project_id: yield* projectId,
+          name: "Draft",
+          path: null,
+          operations: ["notebook.edit"],
+          modified_at: null,
+        },
+      });
+      const request = add(id, "b", "edit");
+      Vitest.expect((yield* Effect.flip(notebook.Edit(request)))._tag).toBe("InternalProblem");
+      const edited = yield* notebook.Edit(request);
+      Vitest.expect(edited.document.order).toEqual(["a", "b"]);
+      Vitest.expect(edited.document.saved_etag).toBeNull();
+    }).pipe(withStorage({ load }));
   });
 
   it.effect("a deleted notebook ID stays reserved after the retry window", () =>
