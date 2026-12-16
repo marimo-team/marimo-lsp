@@ -30,7 +30,10 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
         const catalog = yield* Catalog.Client;
         const events = yield* readInitialEvents(catalog);
         Vitest.expect(events).toMatchObject([
-          { event: "host" },
+          {
+            event: "host",
+            data: { host: { operations: Vitest.expect.arrayContaining(["notebook.save"]) } },
+          },
           {
             event: "project",
             data: { project: { name: "Notebooks", root: null, operations: ["notebook.create"] } },

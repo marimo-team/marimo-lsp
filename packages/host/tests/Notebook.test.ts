@@ -1,8 +1,9 @@
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import * as EffectVitest from "@effect/vitest";
 import type * as Experimental from "@marimo-team/host-protocol/experimental";
+import * as Problems from "@marimo-team/host-protocol/Problems";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
-import { Effect, Fiber, Layer, Queue, Result, Schema, Stream } from "effect";
+import { Effect, Fiber, Latch, Layer, Queue, Result, Schema, Stream } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
@@ -162,7 +163,7 @@ it.layer(layerClients.pipe(Layer.provideMerge(layerDatabase)), {
         name: "Untitled",
         path: null,
         modified_at: null,
-        operations: ["notebook.update", "notebook.delete", "notebook.edit"],
+        operations: ["notebook.update", "notebook.delete", "notebook.edit", "notebook.save"],
       });
       const snapshot = yield* readInitialEvents(notebook, { id });
       Vitest.expect(lines(snapshot)).toMatchInlineSnapshot(`
@@ -174,6 +175,23 @@ it.layer(layerClients.pipe(Layer.provideMerge(layerDatabase)), {
         event: "notebook",
         data: { notebook: created },
       });
+    }),
+  );
+
+  it.effect("save marks the current revision until the next save", () =>
+    Effect.gen(function* () {
+      const notebook = yield* Notebook.Client;
+      const id = (yield* create(notebook, "create")).id;
+      const edited = yield* notebook.Edit(add(id, "a", "edit"));
+      Vitest.expect(edited.document.saved_etag).toBeNull();
+      const saved = yield* notebook.Save({ id, key: "save" });
+      Vitest.expect(saved.document).toEqual({
+        ...edited.document,
+        saved_etag: edited.document.etag,
+      });
+      const next = yield* notebook.Edit(add(id, "b", "next"));
+      Vitest.expect(next.document.saved_etag).toBe(edited.document.etag);
+      Vitest.expect(next.document.etag).not.toBe(edited.document.etag);
     }),
   );
 
@@ -814,6 +832,156 @@ it.layer(layerClients.pipe(Layer.provideMerge(layerDatabase)), {
 });
 
 it.layer(layerDatabase, { buildPerTest: true })((it) => {
+  const withStorage = (storage: Partial<typeof Notebook.Storage.Service> = {}) => {
+    const layer = Layer.succeed(Notebook.Storage, {
+      load: () => Effect.die("Unexpected load"),
+      save: () => Effect.die("Unexpected save"),
+      ...storage,
+    });
+    return Effect.provide(layerClients.pipe(Layer.provide(layer)));
+  };
+
+  it.effect("concurrent readers load a listed notebook once and save its retained results", () => {
+    const cell = Schemas.CellId.make("a");
+    const execution = Schemas.ExecutionId.make("ex");
+    const source = {
+      cells: [{ id: cell, code: "42" }],
+      appConfig: { width: "full" },
+      executions: [
+        {
+          id: execution,
+          cell_id: cell,
+          code_fingerprint: Schemas.CodeFingerprint.make("saved"),
+          run_id: null,
+          runtime_id: null,
+          caused_by_id: null,
+          created_at: null,
+          state: {
+            status: "completed",
+            started_at: null,
+            completed_at: null,
+            outcome: { kind: "succeeded" },
+            depends_on: {},
+          },
+        },
+      ],
+      outputs: [
+        {
+          id: Schemas.ItemId.make("out"),
+          execution_id: execution,
+          media: { mimetype: "text/plain", data: "42" },
+        },
+      ],
+    } satisfies Notebook.Source;
+    const load = Vitest.vi.fn(() => Effect.succeed(source));
+    const save = Vitest.vi.fn<typeof Notebook.Storage.Service.save>(() => Effect.void);
+    return Effect.gen(function* () {
+      const id = yield* Notebook.idOf("analysis");
+      const catalog = yield* Catalog.Client;
+      const notebook = yield* Notebook.Client;
+      yield* catalog.PutNotebook({
+        notebook: {
+          id,
+          project_id: yield* projectId,
+          name: "Analysis",
+          path: "analysis.py",
+          operations: ["notebook.edit", "notebook.save"],
+          modified_at: null,
+        },
+      });
+      const duplicate = yield* Effect.flip(create(notebook, "analysis"));
+      Vitest.expect(duplicate._tag).toBe("ConflictProblem");
+      Vitest.expect(load).not.toHaveBeenCalled();
+      const read = readInitialEvents(notebook, { id });
+      const snapshots = yield* Effect.all({ first: read, second: read }, { concurrency: 2 });
+      Vitest.expect(load).toHaveBeenCalledExactlyOnceWith(id);
+      Vitest.expect(snapshots.second).toEqual(snapshots.first);
+      Vitest.expect(snapshots.first).toContainEqual({
+        event: "output",
+        data: { output: source.outputs[0] },
+      });
+      const initial = snapshots.first.find((event) => event.event === "document")?.data.document;
+      Vitest.assert.isDefined(initial);
+      Vitest.expect(initial.app_config).toEqual(source.appConfig);
+      const edited = yield* notebook.Edit(add(id, "b", "edit"));
+      Vitest.expect(edited.document.saved_etag).toBe(initial.etag);
+      const snapshot = yield* readInitialEvents(notebook, { id });
+      const before = snapshot.at(-1)?.id;
+      Vitest.assert.isDefined(before);
+      const request = { id, expectedEtag: edited.document.etag, key: "save" };
+      const result = yield* notebook.Save(request);
+      Vitest.expect(result).toEqual({
+        document: { ...edited.document, saved_etag: edited.document.etag },
+        cells: {},
+      });
+      Vitest.expect(yield* since(notebook, id, before)).toBe("document v2 [a, b] (save)");
+      Vitest.expect(yield* notebook.Save(request)).toEqual(result);
+      Vitest.expect(save).toHaveBeenCalledExactlyOnceWith(id, snapshot, {
+        key: "save",
+        decisions: undefined,
+      });
+    }).pipe(withStorage({ load, save }));
+  });
+
+  it.effect("a deleted notebook ID stays reserved after the retry window", () =>
+    Effect.gen(function* () {
+      const notebook = yield* Notebook.Client;
+      const catalog = yield* Catalog.Client;
+      const created = yield* create(notebook, "create");
+      const id = created.id;
+      yield* notebook.Delete({ id, key: "delete" });
+      yield* TestClock.adjust("5 minutes");
+      const duplicate = yield* Effect.flip(create(notebook, "create"));
+      Vitest.expect(duplicate._tag).toBe("ConflictProblem");
+      yield* catalog.PutNotebook({ notebook: created });
+      const problem = yield* Effect.flip(readInitialEvents(notebook, { id }));
+      Vitest.expect(problem._tag).toBe("NotFoundProblem");
+    }).pipe(withStorage()),
+  );
+
+  it.effect("a failed save leaves the revision unsaved and its key available for retry", () => {
+    const save = Vitest.vi
+      .fn<typeof Notebook.Storage.Service.save>(() => Effect.void)
+      .mockReturnValueOnce(Effect.fail(new Problems.InternalProblem({ detail: "Disk full" })));
+    return Effect.gen(function* () {
+      const notebook = yield* Notebook.Client;
+      const id = (yield* create(notebook, "create")).id;
+      const edited = yield* notebook.Edit(add(id, "a", "edit"));
+      const before = yield* cursor(notebook, id);
+      const stale = yield* Effect.flip(
+        notebook.Save({ id, key: "stale", expectedEtag: Schemas.Etag.make("old") }),
+      );
+      Vitest.expect(stale).toMatchObject({
+        _tag: "PreconditionFailedProblem",
+        document: edited.document,
+      });
+      const request = { id, key: "retry" };
+      Vitest.expect((yield* Effect.flip(notebook.Save(request)))._tag).toBe("InternalProblem");
+      Vitest.expect(yield* since(notebook, id, before)).toBe("");
+      Vitest.expect((yield* notebook.Save(request)).document.saved_etag).toBe(edited.document.etag);
+      Vitest.expect(save).toHaveBeenCalledTimes(2);
+    }).pipe(withStorage({ save }));
+  });
+
+  it.effect("an edit submitted during a save remains unsaved", () => {
+    const writing = Latch.makeUnsafe();
+    const finish = Latch.makeUnsafe();
+    return Effect.gen(function* () {
+      const notebook = yield* Notebook.Client;
+      const id = (yield* create(notebook, "create")).id;
+      const save = yield* Effect.forkChild(notebook.Save({ id, key: "save" }));
+      yield* writing.await;
+      const edit = yield* Effect.forkChild(notebook.Edit(add(id, "a", "edit")), {
+        startImmediately: true,
+      });
+      yield* finish.open;
+      const saved = yield* Fiber.join(save);
+      const edited = yield* Fiber.join(edit);
+      Vitest.expect(edited.document.saved_etag).toBe(saved.document.etag);
+      Vitest.expect(edited.document.etag).not.toBe(saved.document.etag);
+    }).pipe(withStorage({ save: () => Effect.andThen(writing.open, finish.await) }));
+  });
+
   it.effect("reloading the handlers preserves edits, cursors and retry replies", () =>
     Effect.gen(function* () {
       // Rebuild the handlers on the same database for each session.
@@ -828,11 +996,9 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
 
       yield* Effect.gen(function* () {
         const notebook = yield* Notebook.Client;
+        const catalog = yield* Catalog.Client;
         const id = first.created.id;
-        Vitest.expect(yield* catalogSnapshot).toContainEqual({
-          event: "notebook",
-          data: { notebook: first.created },
-        });
+        Vitest.expect(yield* catalog.Notebook({ id })).toEqual(first.created);
         Vitest.expect(yield* create(notebook, "k1")).toEqual(first.created);
         Vitest.expect(yield* notebook.Edit(add(id, "a", "k2"))).toEqual(first.edited);
         const next = yield* notebook.Edit(add(id, "c", "k4"));

@@ -5,14 +5,15 @@
  * The document record holds the cell IDs in display order. Each cell has
  * its own record, so replacing one cell leaves the others untouched.
  *
- * Use `make` for a new document or `fromRecords` to load a saved revision.
- * Pass that revision to `apply` to compute the next revision and the writes
- * needed to save it.
+ * Use `make` for a new document or `fromRecords` to read a stored revision.
+ * `apply` computes the next revision and the records changed by the edit.
  */
 import * as Problems from "@marimo-team/host-protocol/Problems";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Data, Effect, HashMap, Option } from "effect";
 import { Digest } from "effect/crypto";
+
+import * as Json from "./Json.ts";
 
 type Cell = typeof Schemas.Cell.Type;
 type CellId = typeof Schemas.CellId.Type;
@@ -121,7 +122,7 @@ export const fromRecords = (record: DocumentRecord, cells: Iterable<Cell>): Docu
 });
 
 /**
- * Creates version 1 of a document, using the input order as its display order.
+ * Creates an unsaved document at version 1, using the input order as its display order.
  *
  * Omit `cells` for an empty document. Duplicate cell IDs fail with
  * `InvalidRequestProblem`.
@@ -129,6 +130,7 @@ export const fromRecords = (record: DocumentRecord, cells: Iterable<Cell>): Docu
 export const make = Effect.fn("Document.make")(function* (
   notebookId: NotebookId,
   cells: ReadonlyArray<CellInput> = [],
+  appConfig: DocumentRecord["app_config"] = {},
 ) {
   const order = cells.map((cell) => cell.id);
   if (new Set(order).size !== cells.length) {
@@ -138,7 +140,7 @@ export const make = Effect.fn("Document.make")(function* (
   }
   const initialCells = yield* Effect.forEach(cells, (cell) => makeCell(notebookId, cell, 1));
   const orderEtag = yield* computeOrderEtag(order);
-  const appConfigEtag = yield* etag("{}");
+  const appConfigEtag = yield* etag(JSON.stringify(appConfig, Json.sortKeys));
   const documentEtag = yield* computeDocumentEtag(
     orderEtag,
     appConfigEtag,
@@ -148,9 +150,9 @@ export const make = Effect.fn("Document.make")(function* (
     {
       notebook_id: notebookId,
       order,
-      app_config: {},
+      app_config: appConfig,
       etag: documentEtag,
-      saved_etag: documentEtag,
+      saved_etag: null,
       order_etag: orderEtag,
       app_config_etag: appConfigEtag,
       version: 1,
@@ -191,10 +193,11 @@ export const apply = Effect.fn("Document.apply")(function* (
       detail,
     });
 
-  for (const [index, change] of changes.entries()) {
+  for (let index = 0; index < changes.length; index++) {
+    const change = changes[index];
     switch (change.kind) {
       case "create_cell": {
-        const { id } = change.cell;
+        const id = change.cell.id;
         const previous = Option.getOrNull(HashMap.get(document.cells, id));
         // Deleting a cell earlier in this edit does not free its original ID.
         if (previous !== null || HashMap.has(nextCells, id)) {
@@ -294,7 +297,6 @@ export const apply = Effect.fn("Document.apply")(function* (
     ...base,
     order,
     etag: documentEtag,
-    saved_etag: documentEtag,
     order_etag: orderEtag,
     version,
   };
