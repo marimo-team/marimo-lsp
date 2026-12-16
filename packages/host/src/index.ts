@@ -5,6 +5,9 @@
  * Use `Catalog.Client` to find notebooks and `Notebook.Client` to edit them.
  * The notebook handlers use the catalog client to publish listing changes.
  *
+ * `Document.apply` computes the next revision in memory. To commit an edit
+ * and notify other clients, call `Edit` on the notebook client.
+ *
  * To keep notebooks across host restarts, supply a file path in place of `:memory:`.
  *
  * A host can list files with `Catalog.PutNotebook` before reading them.
@@ -29,4 +32,5 @@
  * ```
  */
 export * as Catalog from "./Catalog.ts";
+export * as Document from "./Notebook/Document.ts";
 export * as Notebook from "./Notebook.ts";

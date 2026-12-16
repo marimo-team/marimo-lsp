@@ -56,6 +56,9 @@ importers:
       '@marimo-team/frontend':
         specifier: link:../.cache/marimo/frontend
         version: link:../.cache/marimo/frontend
+      '@marimo-team/host':
+        specifier: workspace:*
+        version: link:../packages/host
       '@marimo-team/host-protocol':
         specifier: file:../.cache/marimo/packages/host-protocol
         version: file:.cache/marimo/packages/host-protocol

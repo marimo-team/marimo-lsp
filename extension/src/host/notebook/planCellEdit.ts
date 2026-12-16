@@ -1,18 +1,8 @@
+import type { Document } from "@marimo-team/host";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Equal, HashMap, Option } from "effect";
 
 type CellId = typeof Schemas.CellId.Type;
-
-/**
- * The document and its cells at one host version.
- *
- * Read cells in `document.order`. Unchanged cells can have an earlier
- * version than the document.
- */
-export interface Revision {
-  readonly document: typeof Schemas.Document.Type;
-  readonly cells: HashMap.HashMap<CellId, typeof Schemas.Cell.Type>;
-}
 
 /** A cell supplied by the editor with an optional name and configuration. */
 export const LocalCell = Schemas.CellInput;
@@ -26,7 +16,7 @@ export type LocalCell = typeof LocalCell.Type;
  * has already considered every host cell, so it passes all host IDs.
  */
 export function planCellEdit(
-  host: Revision,
+  host: Document.Document,
   incoming: readonly LocalCell[],
   declared: ReadonlySet<CellId>,
 ) {
@@ -66,7 +56,7 @@ export function planCellEdit(
   const retained = new Set(order);
   const remaining: CellId[] = [];
 
-  for (const id of host.document.order) {
+  for (const id of host.record.order) {
     if (declared.has(id) && !retained.has(id)) {
       const { etag } = HashMap.getUnsafe(host.cells, id);
       changes.push({ kind: "delete_cell", id, base_etag: etag });
@@ -77,7 +67,7 @@ export function planCellEdit(
 
   // Creates append and deletes close the gap. Request only the remaining moves.
   const merged = insertHostCells(order, remaining);
-  const orderEtag = host.document.order_etag;
+  const orderEtag = host.record.order_etag;
   if (!Equal.equals([...remaining, ...created], merged)) {
     changes.push({ kind: "set_order", order: merged, base_etag: orderEtag });
   }

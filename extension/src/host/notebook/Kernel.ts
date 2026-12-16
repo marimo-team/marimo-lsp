@@ -7,6 +7,7 @@
  * to confirm the editor's cell contents and order. Cells created in Python
  * flow back to the editor through `codeModeChanges`.
  */
+import type { Document } from "@marimo-team/host";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import {
   Context,
@@ -32,7 +33,7 @@ import type * as Environments from "../../python/Environments.ts";
 import type * as WidgetHost from "../../widgets/Host.ts";
 import type { WidgetEvent } from "../../widgets/Messages.ts";
 import * as Launcher from "../Launcher.ts";
-import { planCellEdit, LocalCell, type Revision } from "./planCellEdit.ts";
+import { planCellEdit, LocalCell } from "./planCellEdit.ts";
 
 type CellId = typeof Schemas.CellId.Type;
 type Run = typeof Schemas.Run.Type;
@@ -122,24 +123,24 @@ interface KernelDocument {
   readonly live: boolean;
   readonly runtime: Option.Option<typeof Schemas.Runtime.Type>;
   readonly staged: {
-    readonly document: Option.Option<typeof Schemas.Document.Type>;
-    readonly cells: Revision["cells"];
+    readonly record: Option.Option<Document.Document["record"]>;
+    readonly cells: Document.Document["cells"];
   };
-  readonly confirmed: Option.Option<Revision>;
+  readonly confirmed: Option.Option<Document.Document>;
 }
 
 const emptyDocument: KernelDocument = {
   live: false,
   runtime: Option.none(),
-  staged: { document: Option.none(), cells: HashMap.empty() },
+  staged: { record: Option.none(), cells: HashMap.empty() },
   confirmed: Option.none(),
 };
 
 function confirmRevision(model: KernelDocument): KernelDocument {
-  const { document, cells } = model.staged;
+  const { record, cells } = model.staged;
   return {
     ...model,
-    confirmed: Option.map(document, (document) => ({ document, cells })),
+    confirmed: Option.map(record, (record) => ({ record, cells })),
   };
 }
 
@@ -180,7 +181,7 @@ function updateKernelDocument(
     case "document": {
       const next = {
         ...model,
-        staged: { ...staged, document: Option.some(event.data.document) },
+        staged: { ...staged, record: Option.some(event.data.document) },
       };
       return model.live ? confirmRevision(next) : next;
     }
@@ -238,7 +239,7 @@ const connect = Effect.fnUntraced(function* (options: Options) {
   });
   let kernelDocument = emptyDocument;
   let cursor: string | undefined;
-  let observed: Revision | undefined;
+  let observed: Document.Document | undefined;
   const declared = new Set<CellId>();
 
   const edits = yield* Queue.unbounded<CodeModeChange>();
@@ -286,7 +287,7 @@ const connect = Effect.fnUntraced(function* (options: Options) {
           // Python created the cells that neither side has seen before.
           if (observed) {
             const created = new Map<CellId, LocalCell>();
-            for (const id of revision.document.order) {
+            for (const id of revision.record.order) {
               if (HashMap.has(observed.cells, id) || declared.has(id)) {
                 continue;
               }
@@ -300,7 +301,7 @@ const connect = Effect.fnUntraced(function* (options: Options) {
 
             if (created.size) {
               yield* Queue.offer(edits, {
-                order: revision.document.order,
+                order: revision.record.order,
                 created,
               });
             }
@@ -365,14 +366,11 @@ const connect = Effect.fnUntraced(function* (options: Options) {
     );
   const waitForRevision = (version = 0) =>
     waitFor((model) =>
-      Option.filter(
-        model.confirmed,
-        ({ document }) => document.version >= version,
-      ),
+      Option.filter(model.confirmed, ({ record }) => record.version >= version),
     );
   const initial = yield* waitForRevision();
   // The editor owns the blank placeholder supplied by marimo at startup.
-  for (const id of initial.document.order) {
+  for (const id of initial.record.order) {
     declared.add(id);
   }
 
@@ -459,7 +457,7 @@ const connect = Effect.fnUntraced(function* (options: Options) {
 
     let confirmed = yield* waitForRevision(version);
     for (let writes = 0; ; writes++) {
-      for (const id of confirmed.document.order) {
+      for (const id of confirmed.record.order) {
         const cell = Option.getOrUndefined(HashMap.get(confirmed.cells, id));
         if (cell?.id !== id) {
           return yield* new Error({

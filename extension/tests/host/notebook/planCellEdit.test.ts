@@ -1,46 +1,45 @@
-import { describe, expect, it } from "@effect/vitest";
+import { expect } from "@effect/vitest";
+import { Document } from "@marimo-team/host";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import { Effect } from "effect";
+import { Digest } from "effect/crypto";
 
 import { planCellEdit } from "../../../src/host/notebook/planCellEdit.ts";
-import { makeRevision } from "../../lib/makeRevision.ts";
+import * as EffectTest from "../../lib/EffectTest.ts";
 
-const blank = {
-  id: Schemas.CellId.make("blank"),
-  code: "",
-  name: "_",
-  config: {
-    column: null,
-    disabled: false,
-    hide_code: false,
-    expand_output: false,
-  },
-};
+const it = EffectTest.make(Digest.layerWebCrypto);
+const notebookId = Schemas.NotebookId.make("test");
 
-describe("planCellEdit", () => {
-  it("replaces the starting cell even when the source matches", () => {
-    const id = Schemas.CellId.make("editor");
-    const revision = makeRevision(blank);
+it.effect(
+  "replaces the starting cell even when the source matches",
+  Effect.fn(function* () {
+    const blank = { id: Schemas.CellId.make("blank"), code: "" };
+    const editor = { id: Schemas.CellId.make("editor"), code: "" };
+    const revision = yield* Document.make(notebookId, [blank]);
 
-    expect(
-      planCellEdit(revision, [{ id, code: "" }], new Set([blank.id])),
-    ).toMatchObject([
-      { kind: "create_cell", cell: { id } },
-      { kind: "delete_cell", id: blank.id },
-    ]);
-  });
+    expect(planCellEdit(revision, [editor], new Set([blank.id]))).toMatchObject(
+      [
+        { kind: "create_cell", cell: editor },
+        { kind: "delete_cell", id: blank.id },
+      ],
+    );
+  }),
+);
 
-  it("keeps an undeclared runtime insertion when the editor reorders cells", () => {
-    const a = { ...blank, id: Schemas.CellId.make("a"), code: "a" };
-    const runtime = { ...blank, id: Schemas.CellId.make("runtime"), code: "x" };
-    const b = { ...blank, id: Schemas.CellId.make("b"), code: "b" };
-    const revision = makeRevision(a, runtime, b);
+it.effect(
+  "keeps an undeclared runtime insertion when the editor reorders cells",
+  Effect.fn(function* () {
+    const a = { id: Schemas.CellId.make("a"), code: "a" };
+    const runtime = { id: Schemas.CellId.make("runtime"), code: "x" };
+    const b = { id: Schemas.CellId.make("b"), code: "b" };
+    const revision = yield* Document.make(notebookId, [a, runtime, b]);
 
     expect(planCellEdit(revision, [b, a], new Set([a.id, b.id]))).toEqual([
       {
         kind: "set_order",
         order: [runtime.id, b.id, a.id],
-        base_etag: revision.document.order_etag,
+        base_etag: revision.record.order_etag,
       },
     ]);
-  });
-});
+  }),
+);

@@ -28,7 +28,7 @@
       "outputLogs": "new-only"
     },
     "vscode-marimo#bundle": {
-      "dependsOn": ["^build", "build:frontend"],
+      "dependsOn": ["@marimo-team/tools#build", "build:frontend"],
       "outputs": ["dist/**"],
       "inputs": [
         "src/**",

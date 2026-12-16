@@ -27,6 +27,7 @@
   "devDependencies": {
     "@effect/platform-node": "catalog:",
     "@marimo-team/frontend": "link:../.cache/marimo/frontend",
+    "@marimo-team/host": "workspace:*",
     "@marimo-team/host-protocol": "file:../.cache/marimo/packages/host-protocol",
     "@marimo-team/openapi": "link:../.cache/marimo/packages/openapi",
     "@marimo-team/tools": "workspace:*",

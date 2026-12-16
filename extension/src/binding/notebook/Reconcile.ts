@@ -6,13 +6,13 @@
  * If another client edits B while the host accepts our edit to A, advance
  * the base for A alone. The next pass can then pick up the change to B.
  */
+import type { Document } from "@marimo-team/host";
 import type * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Data, Equal, HashMap, Option, Result, Struct } from "effect";
 
 import {
   insertHostCells,
   planCellEdit,
-  type Revision,
 } from "../../host/notebook/planCellEdit.ts";
 
 type CellId = typeof Schemas.CellId.Type;
@@ -152,11 +152,11 @@ function mergeOrder(
 function mergeCells(
   base: CellsById,
   editor: CellsById,
-  host: Revision,
+  host: Document.Document,
 ): Result.Result<{ cells: Cells; hostCells: Cells }, Conflict> {
-  const hostIds = new Set(host.document.order);
+  const hostIds = new Set(host.record.order);
   if (
-    hostIds.size !== host.document.order.length ||
+    hostIds.size !== host.record.order.length ||
     hostIds.size !== HashMap.size(host.cells)
   ) {
     return Result.fail(Conflict.Order());
@@ -189,7 +189,7 @@ function mergeCells(
     if (result.success) merged.set(id, result.success);
   }
 
-  const order = mergeOrder(base, editor, host.document.order);
+  const order = mergeOrder(base, editor, host.record.order);
   if (!order) return Result.fail(Conflict.Order());
 
   const cells: Cell[] = [];
@@ -208,7 +208,11 @@ function mergeCells(
  * Apply incoming changes first so a later cell replacement preserves the
  * fields edited by another client. A conflict stops the entire edit.
  */
-export function plan(base: Cells, editor: Cells, host: Revision): Decision {
+export function plan(
+  base: Cells,
+  editor: Cells,
+  host: Document.Document,
+): Decision {
   const baseById = indexCells(base);
   const editorById = indexCells(editor);
 
@@ -228,7 +232,7 @@ export function plan(base: Cells, editor: Cells, host: Revision): Decision {
   }
 
   // We considered every host cell above, so any omission is a deletion.
-  const changes = planCellEdit(host, cells, new Set(host.document.order));
+  const changes = planCellEdit(host, cells, new Set(host.record.order));
 
   if (changes.length === 0) return Decision.Ready({ base: cells });
 
