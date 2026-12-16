@@ -1,0 +1,1170 @@
+{
+  "initial": [
+    {
+      "id": "a",
+      "code": "x = 1"
+    },
+    {
+      "id": "b",
+      "code": "y = 2",
+      "name": "named"
+    },
+    {
+      "id": "c",
+      "code": "z = 3"
+    }
+  ],
+  "cases": [
+    {
+      "case": "cell IDs that look like integers preserve display order",
+      "body": {
+        "changes": [
+          { "kind": "create_cell", "cell": { "id": "10", "code": "x" } },
+          { "kind": "create_cell", "cell": { "id": "2", "code": "y" } }
+        ]
+      }
+    },
+    {
+      "case": "create, absent",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "create, present",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "a",
+              "code": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "replace etag matches",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "83e4174a5a3c815d",
+            "cell": {
+              "id": "a",
+              "code": "x = 9"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "replace etag stale",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "0000",
+            "cell": {
+              "id": "a",
+              "code": "x = 9"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "replace etag given, absent",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "0000",
+            "cell": {
+              "id": "n",
+              "code": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "replace *, present",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "*",
+            "cell": {
+              "id": "a",
+              "code": "x = 9"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "replace *, absent",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "*",
+            "cell": {
+              "id": "n",
+              "code": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "put twice existing, both with read etag",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "83e4174a5a3c815d",
+            "cell": {
+              "id": "a",
+              "code": "1"
+            }
+          },
+          {
+            "kind": "replace_cell",
+            "base_etag": "83e4174a5a3c815d",
+            "cell": {
+              "id": "a",
+              "code": "2"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "put twice existing, second with the etag the first produced",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "83e4174a5a3c815d",
+            "cell": {
+              "id": "a",
+              "code": "x = 9"
+            }
+          },
+          {
+            "kind": "replace_cell",
+            "base_etag": "f5e0b9ca2ea6c4b7",
+            "cell": {
+              "id": "a",
+              "code": "2"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "put twice new: null then null",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "1"
+            }
+          },
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "2"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "put twice new: null then *",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "1"
+            }
+          },
+          {
+            "kind": "replace_cell",
+            "base_etag": "*",
+            "cell": {
+              "id": "n",
+              "code": "2"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "put twice new: null then etag",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "1"
+            }
+          },
+          {
+            "kind": "replace_cell",
+            "base_etag": "0000",
+            "cell": {
+              "id": "n",
+              "code": "2"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "delete then create (same id)",
+      "body": {
+        "changes": [
+          {
+            "kind": "delete_cell",
+            "id": "a",
+            "base_etag": "83e4174a5a3c815d"
+          },
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "a",
+              "code": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "delete then replace * (same id)",
+      "body": {
+        "changes": [
+          {
+            "kind": "delete_cell",
+            "id": "a",
+            "base_etag": "83e4174a5a3c815d"
+          },
+          {
+            "kind": "replace_cell",
+            "base_etag": "*",
+            "cell": {
+              "id": "a",
+              "code": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "delete then replace etag (same id)",
+      "body": {
+        "changes": [
+          {
+            "kind": "delete_cell",
+            "id": "a",
+            "base_etag": "83e4174a5a3c815d"
+          },
+          {
+            "kind": "replace_cell",
+            "base_etag": "83e4174a5a3c815d",
+            "cell": {
+              "id": "a",
+              "code": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "reorder two cells created in the same edit",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "1"
+            }
+          },
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "m",
+              "code": "2"
+            }
+          },
+          {
+            "kind": "set_order",
+            "base_etag": "*",
+            "order": ["a", "n", "m", "b", "c"]
+          }
+        ]
+      }
+    },
+    {
+      "case": "cell id 'setup'",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "setup",
+              "code": "import os"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "empty code",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": ""
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "CRLF code create",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "p = 1\r\nq = 2\rr = 3"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "name omitted on existing named cell",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "b0abd20a4c6253cb",
+            "cell": {
+              "id": "b",
+              "code": "y = 2"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "name '_'",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "1",
+              "name": "_"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "duplicate non-anonymous name",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "1",
+              "name": "named"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "name not an identifier",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "1",
+              "name": "not an identifier!"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "name empty string",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "1",
+              "name": ""
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "config omitted on existing hidden cell",
+      "prepare": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "*",
+            "cell": {
+              "id": "a",
+              "code": "x = 1",
+              "config": {
+                "hide_code": true
+              }
+            }
+          }
+        ]
+      },
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "*",
+            "cell": {
+              "id": "a",
+              "code": "x = 1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "config partial",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "1",
+              "config": {
+                "hide_code": true
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "put that changes nothing",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "83e4174a5a3c815d",
+            "cell": {
+              "id": "a",
+              "code": "x = 1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "put that changes nothing with *",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "*",
+            "cell": {
+              "id": "a",
+              "code": "x = 1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "base_etag empty string on put",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "",
+            "cell": {
+              "id": "a",
+              "code": "x = 9"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "put changes only name",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "83e4174a5a3c815d",
+            "cell": {
+              "id": "a",
+              "code": "x = 1",
+              "name": "alpha"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "put changes only config",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "83e4174a5a3c815d",
+            "cell": {
+              "id": "a",
+              "code": "x = 1",
+              "config": {
+                "disabled": true
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "swap names of two cells",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "83e4174a5a3c815d",
+            "cell": {
+              "id": "a",
+              "code": "x = 1",
+              "name": "named"
+            }
+          },
+          {
+            "kind": "replace_cell",
+            "base_etag": "b0abd20a4c6253cb",
+            "cell": {
+              "id": "b",
+              "code": "y = 2",
+              "name": "_"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "create then replace * then delete * (touch map order)",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "1"
+            }
+          },
+          {
+            "kind": "replace_cell",
+            "base_etag": "*",
+            "cell": {
+              "id": "a",
+              "code": "x = 9"
+            }
+          },
+          {
+            "kind": "delete_cell",
+            "id": "n",
+            "base_etag": "*"
+          }
+        ]
+      }
+    },
+    {
+      "case": "delete matching etag",
+      "body": {
+        "changes": [
+          {
+            "kind": "delete_cell",
+            "id": "a",
+            "base_etag": "83e4174a5a3c815d"
+          }
+        ]
+      }
+    },
+    {
+      "case": "delete stale",
+      "body": {
+        "changes": [
+          {
+            "kind": "delete_cell",
+            "id": "a",
+            "base_etag": "0000"
+          }
+        ]
+      }
+    },
+    {
+      "case": "delete *",
+      "body": {
+        "changes": [
+          {
+            "kind": "delete_cell",
+            "id": "a",
+            "base_etag": "*"
+          }
+        ]
+      }
+    },
+    {
+      "case": "delete absent with etag",
+      "body": {
+        "changes": [
+          {
+            "kind": "delete_cell",
+            "id": "zzz",
+            "base_etag": "0000"
+          }
+        ]
+      }
+    },
+    {
+      "case": "delete absent with *",
+      "body": {
+        "changes": [
+          {
+            "kind": "delete_cell",
+            "id": "zzz",
+            "base_etag": "*"
+          }
+        ]
+      }
+    },
+    {
+      "case": "delete twice (etag, etag)",
+      "body": {
+        "changes": [
+          {
+            "kind": "delete_cell",
+            "id": "a",
+            "base_etag": "83e4174a5a3c815d"
+          },
+          {
+            "kind": "delete_cell",
+            "id": "a",
+            "base_etag": "83e4174a5a3c815d"
+          }
+        ]
+      }
+    },
+    {
+      "case": "delete twice (*, *)",
+      "body": {
+        "changes": [
+          {
+            "kind": "delete_cell",
+            "id": "a",
+            "base_etag": "*"
+          },
+          {
+            "kind": "delete_cell",
+            "id": "a",
+            "base_etag": "*"
+          }
+        ]
+      }
+    },
+    {
+      "case": "create then delete * (same request)",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "1"
+            }
+          },
+          {
+            "kind": "delete_cell",
+            "id": "n",
+            "base_etag": "*"
+          }
+        ]
+      }
+    },
+    {
+      "case": "create then delete etag (same request)",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "1"
+            }
+          },
+          {
+            "kind": "delete_cell",
+            "id": "n",
+            "base_etag": "0000"
+          }
+        ]
+      }
+    },
+    {
+      "case": "put existing then delete with read etag",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "83e4174a5a3c815d",
+            "cell": {
+              "id": "a",
+              "code": "x = 9"
+            }
+          },
+          {
+            "kind": "delete_cell",
+            "id": "a",
+            "base_etag": "83e4174a5a3c815d"
+          }
+        ]
+      }
+    },
+    {
+      "case": "order matching etag",
+      "body": {
+        "changes": [
+          {
+            "kind": "set_order",
+            "base_etag": "fa1844c2988ad15a",
+            "order": ["c", "b", "a"]
+          }
+        ]
+      }
+    },
+    {
+      "case": "order stale",
+      "body": {
+        "changes": [
+          {
+            "kind": "set_order",
+            "base_etag": "0000",
+            "order": ["c", "b", "a"]
+          }
+        ]
+      }
+    },
+    {
+      "case": "order *",
+      "body": {
+        "changes": [
+          {
+            "kind": "set_order",
+            "base_etag": "*",
+            "order": ["c", "b", "a"]
+          }
+        ]
+      }
+    },
+    {
+      "case": "order missing a cell",
+      "body": {
+        "changes": [
+          {
+            "kind": "set_order",
+            "base_etag": "*",
+            "order": ["a", "b"]
+          }
+        ]
+      }
+    },
+    {
+      "case": "order names a cell twice",
+      "body": {
+        "changes": [
+          {
+            "kind": "set_order",
+            "base_etag": "*",
+            "order": ["a", "b", "c", "c"]
+          }
+        ]
+      }
+    },
+    {
+      "case": "order names unknown id",
+      "body": {
+        "changes": [
+          {
+            "kind": "set_order",
+            "base_etag": "*",
+            "order": ["a", "b", "zzz"]
+          }
+        ]
+      }
+    },
+    {
+      "case": "order includes cell created LATER in request",
+      "body": {
+        "changes": [
+          {
+            "kind": "set_order",
+            "base_etag": "*",
+            "order": ["a", "b", "c", "n"]
+          },
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "order includes cell created EARLIER in request (read order etag)",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "1"
+            }
+          },
+          {
+            "kind": "set_order",
+            "base_etag": "fa1844c2988ad15a",
+            "order": ["n", "a", "b", "c"]
+          }
+        ]
+      }
+    },
+    {
+      "case": "order excludes cell deleted LATER in request",
+      "body": {
+        "changes": [
+          {
+            "kind": "set_order",
+            "base_etag": "*",
+            "order": ["b", "c"]
+          },
+          {
+            "kind": "delete_cell",
+            "id": "a",
+            "base_etag": "*"
+          }
+        ]
+      }
+    },
+    {
+      "case": "order excludes cell deleted EARLIER in request",
+      "body": {
+        "changes": [
+          {
+            "kind": "delete_cell",
+            "id": "a",
+            "base_etag": "83e4174a5a3c815d"
+          },
+          {
+            "kind": "set_order",
+            "base_etag": "fa1844c2988ad15a",
+            "order": ["c", "b"]
+          }
+        ]
+      }
+    },
+    {
+      "case": "order identical to current",
+      "body": {
+        "changes": [
+          {
+            "kind": "set_order",
+            "base_etag": "fa1844c2988ad15a",
+            "order": ["a", "b", "c"]
+          }
+        ]
+      }
+    },
+    {
+      "case": "order stale AND invalid",
+      "body": {
+        "changes": [
+          {
+            "kind": "set_order",
+            "base_etag": "0000",
+            "order": ["a"]
+          }
+        ]
+      }
+    },
+    {
+      "case": "two set_orders",
+      "body": {
+        "changes": [
+          {
+            "kind": "set_order",
+            "base_etag": "fa1844c2988ad15a",
+            "order": ["c", "b", "a"]
+          },
+          {
+            "kind": "set_order",
+            "base_etag": "fa1844c2988ad15a",
+            "order": ["b", "a", "c"]
+          }
+        ]
+      }
+    },
+    {
+      "case": "empty changes",
+      "body": {
+        "changes": []
+      }
+    },
+    {
+      "case": "mixed: valid then stale",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "1"
+            }
+          },
+          {
+            "kind": "replace_cell",
+            "base_etag": "0000",
+            "cell": {
+              "id": "a",
+              "code": "9"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "several stale: index of first",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "0000",
+            "cell": {
+              "id": "a",
+              "code": "9"
+            }
+          },
+          {
+            "kind": "delete_cell",
+            "id": "b",
+            "base_etag": "0000"
+          },
+          {
+            "kind": "set_order",
+            "base_etag": "0000",
+            "order": ["a", "b", "c"]
+          }
+        ]
+      }
+    },
+    {
+      "case": "stale then invalid",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "0000",
+            "cell": {
+              "id": "a",
+              "code": "9"
+            }
+          },
+          {
+            "kind": "set_order",
+            "base_etag": "*",
+            "order": ["a"]
+          }
+        ]
+      }
+    },
+    {
+      "case": "invalid then stale",
+      "body": {
+        "changes": [
+          {
+            "kind": "set_order",
+            "base_etag": "*",
+            "order": ["a"]
+          },
+          {
+            "kind": "replace_cell",
+            "base_etag": "0000",
+            "cell": {
+              "id": "a",
+              "code": "9"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "net effect nothing: reorder then back",
+      "body": {
+        "changes": [
+          {
+            "kind": "set_order",
+            "base_etag": "*",
+            "order": ["c", "b", "a"]
+          },
+          {
+            "kind": "set_order",
+            "base_etag": "*",
+            "order": ["a", "b", "c"]
+          }
+        ]
+      }
+    },
+    {
+      "case": "net effect nothing: put changed then put original",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "83e4174a5a3c815d",
+            "cell": {
+              "id": "a",
+              "code": "x = 9"
+            }
+          },
+          {
+            "kind": "replace_cell",
+            "base_etag": "83e4174a5a3c815d",
+            "cell": {
+              "id": "a",
+              "code": "x = 1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": "fixture-shaped: create, put, delete",
+      "body": {
+        "changes": [
+          {
+            "kind": "create_cell",
+            "cell": {
+              "id": "n",
+              "code": "print('hi')"
+            }
+          },
+          {
+            "kind": "replace_cell",
+            "base_etag": "b0abd20a4c6253cb",
+            "cell": {
+              "id": "b",
+              "code": "y = 22",
+              "name": "named"
+            }
+          },
+          {
+            "kind": "delete_cell",
+            "id": "c",
+            "base_etag": "b0e79e99c3614140"
+          },
+          {
+            "kind": "set_order",
+            "base_etag": "*",
+            "order": ["a", "n", "b"]
+          }
+        ]
+      }
+    },
+    {
+      "case": "events order: puts in reverse of document order",
+      "body": {
+        "changes": [
+          {
+            "kind": "replace_cell",
+            "base_etag": "b0e79e99c3614140",
+            "cell": {
+              "id": "c",
+              "code": "z = 9"
+            }
+          },
+          {
+            "kind": "replace_cell",
+            "base_etag": "83e4174a5a3c815d",
+            "cell": {
+              "id": "a",
+              "code": "x = 9"
+            }
+          },
+          {
+            "kind": "delete_cell",
+            "id": "b",
+            "base_etag": "b0abd20a4c6253cb"
+          }
+        ]
+      }
+    },
+    {
+      "case": "two deletes: removal order",
+      "body": {
+        "changes": [
+          {
+            "kind": "delete_cell",
+            "id": "c",
+            "base_etag": "b0e79e99c3614140"
+          },
+          {
+            "kind": "delete_cell",
+            "id": "a",
+            "base_etag": "83e4174a5a3c815d"
+          }
+        ]
+      }
+    }
+  ]
+}
