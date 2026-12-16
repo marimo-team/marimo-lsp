@@ -12,10 +12,6 @@ const extension = {
   format: "esm",
   platform: "node",
   define: { "import.meta.env.DEV": "false" },
-  // Bundled vscode-jsonrpc uses require() for Node built-ins.
-  banner: {
-    js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
-  },
   external: ["vscode"],
   bundle: true,
 };

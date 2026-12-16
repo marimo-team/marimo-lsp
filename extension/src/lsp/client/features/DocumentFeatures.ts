@@ -4,9 +4,9 @@
  */
 import { Effect, Option } from "effect";
 import type * as vscode from "vscode";
-import * as Lsp from "vscode-languageserver-protocol";
 
 import * as VsCode from "../../../platform/VsCode.ts";
+import * as Lsp from "../../Lsp.ts";
 import type * as Connection from "../Connection.ts";
 import type * as Documents from "../Documents.ts";
 import * as Edits from "../Edits.ts";
@@ -29,7 +29,7 @@ export function onBuildClientCapabilities(draft: Lsp.ClientCapabilities) {
     requests: { full: true },
     tokenTypes: Object.values(Lsp.SemanticTokenTypes),
     tokenModifiers: Object.values(Lsp.SemanticTokenModifiers),
-    formats: [Lsp.TokenFormat.Relative],
+    formats: ["relative"],
   };
   draft.textDocument.documentHighlight = {};
   draft.textDocument.references = {};
@@ -247,6 +247,18 @@ function toPositionParams({
   return { textDocument: { uri }, position: range.start };
 }
 
+// Pyrefly can cancel these requests while processing notebook edits.
+const retryableMethods = new Set<keyof Lsp.Requests>([
+  "textDocument/rename",
+  "textDocument/implementation",
+]);
+
+type NavigationMethod =
+  | "textDocument/definition"
+  | "textDocument/declaration"
+  | "textDocument/typeDefinition"
+  | "textDocument/implementation";
+
 /**
  * Registers the document features advertised by the server for this session.
  *
@@ -261,18 +273,16 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
   const { capabilities } = connection;
 
   const request = Effect.fn("DocumentFeatures.request")(function* <
-    P,
-    Response,
-    E,
+    M extends keyof Lsp.Requests,
     A,
   >(
     document: vscode.TextDocument,
     selection: vscode.Position | vscode.Range | undefined,
-    type: Lsp.RequestType<P, Response, E>,
-    toParams: (location: Lsp.Location) => Lsp.RequestParam<P>,
+    method: M,
+    toParams: (location: Lsp.Location) => Lsp.Requests[M]["params"],
     translate: (
       sourceMap: Documents.SourceMap,
-      result: Response,
+      result: Lsp.Requests[M]["result"],
       uri: string,
     ) => A,
   ) {
@@ -280,36 +290,35 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
       yield* session.waitForSync(document),
     );
     if (!sourceMap) return undefined;
-    const range =
-      selection &&
-      ("start" in selection ? selection : new code.Range(selection, selection));
+    let range: vscode.Range | undefined;
+    if (selection) {
+      range =
+        "start" in selection ? selection : new code.Range(selection, selection);
+    }
     const location = sourceMap.toServer(document, range);
-    const result = yield* connection.request(type, toParams(location)).pipe(
-      // Pyrefly can cancel a request while processing notebook edits.
+    const result = yield* connection.request(method, toParams(location)).pipe(
       // A retry only computes the result. VS Code applies any edits once
       // and interrupts this effect if the user cancels the request.
       Effect.retry({
         times: 1,
         while: (error) =>
-          error.code === Lsp.LSPErrorCodes.RequestCancelled &&
-          (error.method === Lsp.RenameRequest.method ||
-            error.method === Lsp.ImplementationRequest.method) &&
+          error.code === Lsp.ErrorCodes.RequestCancelled &&
+          retryableMethods.has(method) &&
           sourceMap.isCurrent(),
       }),
       Effect.catchIf(
-        (error) => error.code === Lsp.LSPErrorCodes.RequestCancelled,
+        (error) => error.code === Lsp.ErrorCodes.RequestCancelled,
         () => Effect.succeed(undefined),
       ),
     );
-    return result !== undefined && sourceMap.isCurrent()
-      ? translate(sourceMap, result, location.uri)
-      : undefined;
+    if (result === undefined || !sourceMap.isCurrent()) return undefined;
+    return translate(sourceMap, result, location.uri);
   });
 
   const navigationProvider =
-    (type: typeof Lsp.DefinitionRequest.type) =>
+    (method: NavigationMethod) =>
     (document: vscode.TextDocument, position: vscode.Position) =>
-      request(document, position, type, toPositionParams, toLocations);
+      request(document, position, method, toPositionParams, toLocations);
 
   yield* code.languages.registerDocumentProviders(session.selector, {
     hover: capabilities.hoverProvider
@@ -317,7 +326,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
           request(
             document,
             position,
-            Lsp.HoverRequest.type,
+            "textDocument/hover",
             toPositionParams,
             toHover,
           )
@@ -332,7 +341,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
             request(
               document,
               position,
-              Lsp.SignatureHelpRequest.type,
+              "textDocument/signatureHelp",
               toPositionParams,
               toSignatureHelp,
             ),
@@ -345,22 +354,22 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
           request(
             document,
             position,
-            Lsp.CompletionRequest.type,
+            "textDocument/completion",
             toPositionParams,
             toCompletionList,
           )
       : undefined,
     definition: capabilities.definitionProvider
-      ? navigationProvider(Lsp.DefinitionRequest.type)
+      ? navigationProvider("textDocument/definition")
       : undefined,
     declaration: capabilities.declarationProvider
-      ? navigationProvider(Lsp.DeclarationRequest.type)
+      ? navigationProvider("textDocument/declaration")
       : undefined,
     typeDefinition: capabilities.typeDefinitionProvider
-      ? navigationProvider(Lsp.TypeDefinitionRequest.type)
+      ? navigationProvider("textDocument/typeDefinition")
       : undefined,
     implementation: capabilities.implementationProvider
-      ? navigationProvider(Lsp.ImplementationRequest.type)
+      ? navigationProvider("textDocument/implementation")
       : undefined,
     semanticTokens: capabilities.semanticTokensProvider?.full
       ? {
@@ -370,7 +379,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
             request(
               document,
               undefined,
-              Lsp.SemanticTokensRequest.type,
+              "textDocument/semanticTokens/full",
               ({ uri }) => ({ textDocument: { uri } }),
               toSemanticTokenData,
             ),
@@ -381,7 +390,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
           request(
             document,
             position,
-            Lsp.DocumentHighlightRequest.type,
+            "textDocument/documentHighlight",
             toPositionParams,
             (sourceMap, highlights, uri) => {
               // Pyrefly can include a definition from another cell. Highlights
@@ -404,7 +413,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
           request(
             document,
             position,
-            Lsp.ReferencesRequest.type,
+            "textDocument/references",
             (location) => ({
               ...toPositionParams(location),
               context,
@@ -419,7 +428,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
             request(
               document,
               position,
-              Lsp.PrepareRenameRequest.type,
+              "textDocument/prepareRename",
               toPositionParams,
               (sourceMap, result, uri) => {
                 if (!result || "defaultBehavior" in result) return undefined;
@@ -434,7 +443,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
           request(
             document,
             position,
-            Lsp.RenameRequest.type,
+            "textDocument/rename",
             (location) => ({
               ...toPositionParams(location),
               newName,
@@ -450,7 +459,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
           request(
             document,
             undefined,
-            Lsp.DocumentSymbolRequest.type,
+            "textDocument/documentSymbol",
             ({ uri }) => ({ textDocument: { uri } }),
             toDocumentSymbols,
           )
@@ -460,7 +469,7 @@ export const register = Effect.fn("DocumentFeatures.register")(function* (
           request(
             document,
             range,
-            Lsp.InlayHintRequest.type,
+            "textDocument/inlayHint",
             ({ uri, range }) => ({ textDocument: { uri }, range }),
             toInlayHints,
           )

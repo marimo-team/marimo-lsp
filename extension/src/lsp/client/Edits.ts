@@ -3,9 +3,9 @@
  * @module
  */
 import { Option } from "effect";
-import type * as Lsp from "vscode-languageserver-protocol";
 
 import type * as Languages from "../../platform/Languages.ts";
+import type * as Lsp from "../Lsp.ts";
 import type * as Documents from "./Documents.ts";
 
 /** Maps edits for the cell that requested formatting, completions, or inlay hints. */

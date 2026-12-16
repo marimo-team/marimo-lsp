@@ -3,6 +3,7 @@
  * @module
  */
 import {
+  type Cause,
   Context,
   Data,
   Effect,
@@ -11,9 +12,9 @@ import {
   Schedule,
 } from "effect";
 import type { ChildProcess } from "effect/process";
-import type * as Lsp from "vscode-languageserver-protocol";
 
 import * as VsCode from "../../platform/VsCode.ts";
+import type * as Lsp from "../Lsp.ts";
 import * as Connection from "./Connection.ts";
 import * as Documents from "./Documents.ts";
 import * as CodeActions from "./features/CodeActions.ts";
@@ -45,7 +46,10 @@ export interface Options {
 
 /** The process could not start or the server failed to initialize. */
 export class StartError extends Data.TaggedError("LanguageServer.StartError")<{
-  readonly cause: PlatformError.PlatformError | Protocol.MessageError;
+  readonly cause:
+    | PlatformError.PlatformError
+    | Protocol.MessageError
+    | Cause.TimeoutError;
 }> {
   override get message() {
     return `Could not start the language server. ${this.cause.message}`;
