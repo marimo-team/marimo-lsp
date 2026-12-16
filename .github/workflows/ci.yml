@@ -106,21 +106,15 @@ jobs:
 
   typescript-test:
     needs: marimo-tools
-    name: TypeScript / ${{ matrix.suite == 'vscode' && 'VS Code' || 'Test' }} / ${{ matrix.os }}
+    name: TypeScript / Test / ${{ matrix.os }}
     permissions:
       contents: read
       id-token: write # required for Doppler OIDC
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            suite: vitest
-          - os: windows-latest
-            suite: vitest
-          - os: ubuntu-latest
-            suite: vscode
-    runs-on: "${{ matrix.os == 'ubuntu-latest' && (vars.CI_RUNNER_SMALL || 'ubuntu-latest') || matrix.os == 'windows-latest' && (vars.CI_RUNNER_WINDOWS || 'windows-latest') || matrix.os }}"
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && vars.CI_RUNNER_SMALL || matrix.os == 'windows-latest' && vars.CI_RUNNER_WINDOWS || matrix.os }}
     steps:
       - *checkout-lsp
       - *setup-uv
@@ -148,7 +142,6 @@ jobs:
       - *install-workspace
 
       - name: Build the extension
-        if: matrix.os == 'windows-latest' || matrix.suite == 'vscode'
         working-directory: marimo-lsp/extension
         env:
           TURBO_TOKEN: ${{ steps.secrets.outputs.TURBO_TOKEN }}
@@ -157,32 +150,40 @@ jobs:
 
       # The host disables bytecode writes. Compile once for all the test kernels.
       - name: Sync the marimo-lsp environment
+        id: sync
         run: uv sync --frozen --compile-bytecode
         working-directory: marimo-lsp
 
       # Run the binaries directly so the pretest hooks don't rebuild the extension.
-      - name: vitest
-        if: matrix.suite == 'vitest'
-        run: pnpm exec vp test ${{ matrix.os == 'ubuntu-latest' && '--coverage --maxWorkers=2' || '' }}
+      - name: Vitest
         working-directory: marimo-lsp/extension
+        run: >-
+          pnpm exec vp test
+          ${{ runner.os == 'Linux' && '--coverage --coverage.reportsDirectory=coverage/typescript-vitest --maxWorkers=2' || '' }}
 
-      - name: vscode-test (Linux)
-        if: matrix.suite == 'vscode'
+      - name: VS Code integration tests
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.sync.outcome == 'success' }}
+        working-directory: marimo-lsp/extension
         # Electron can hang after the extension host has reported its exit code.
         timeout-minutes: 10
         env:
-          MARIMO_TEST_COVERAGE: coverage/coverage-final.json
+          MARIMO_TEST_COVERAGE: coverage/typescript-vscode/coverage-final.json
         run: xvfb-run -a pnpm exec vscode-test
-        working-directory: marimo-lsp/extension
 
-      - name: Upload TypeScript coverage
-        if: matrix.os == 'ubuntu-latest'
+      - name: Merge TypeScript coverage
+        if: runner.os == 'Linux'
+        working-directory: marimo-lsp/extension
+        run: pnpm exec node scripts/coverage-report.mjs
+
+      - name: Upload combined TypeScript coverage
+        if: runner.os == 'Linux'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: typescript-${{ matrix.suite }}
-          path: marimo-lsp/extension/coverage/coverage-final.json
+          name: typescript-coverage
+          path: marimo-lsp/extension/coverage/typescript
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
 
   marimo-tools:
     uses: ./.github/workflows/tools.yml
@@ -235,17 +236,13 @@ jobs:
     name: Coverage / Report
     runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
     needs: [python-test, typescript-test]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     permissions:
       contents: read
       pull-requests: write
     steps:
       - *checkout-lsp
       - *setup-uv
-      - *marimo-version
-      - *checkout-marimo
-      - *setup-pnpm
-      - *setup-node
 
       - name: Download Python coverage
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -257,34 +254,16 @@ jobs:
       - name: Download TypeScript coverage
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: typescript-{vitest,vscode}
-          path: marimo-lsp/extension/coverage
-
-      - name: Merge TypeScript coverage
-        if: needs.typescript-test.result == 'success'
-        working-directory: marimo-lsp
-        run: |
-          pnpm install --frozen-lockfile --ignore-scripts
-          pnpm -C extension exec node scripts/coverage-report.mjs
-
-      - name: Upload combined TypeScript coverage
-        if: needs.typescript-test.result == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
           name: typescript-coverage
           path: marimo-lsp/extension/coverage/typescript
-          overwrite: true
-          retention-days: 14
+        continue-on-error: true
 
       - name: Build coverage comment
-        if: github.event_name == 'pull_request'
         working-directory: marimo-lsp
         run: uv run --no-project python scripts/coverage_comment.py extension/coverage > comment.md
 
       - name: Post sticky PR comment
-        # Fork PRs run with a read-only GITHUB_TOKEN, so posting a comment
-        # fails with 403. Don't fail the check for external contributors.
-        if: github.event_name == 'pull_request'
+        # Fork PRs have a read-only token.
         continue-on-error: true
         uses: marocchino/sticky-pull-request-comment@52423e01640425a022ef5fd42c6fb5f633a02728 # v2.9.1
         with:
