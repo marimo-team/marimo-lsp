@@ -14,9 +14,9 @@ import * as Json from "./Json.ts";
  * Returns the original reply when a client retries a successful write.
  *
  * Each key identifies one request across all notebooks on the host.
- * During the five-minute retry window, reusing a key for a different
- * operation or payload fails with `ConflictProblem`. Once the window
- * expires, the host treats the request as new.
+ * The five-minute retry window starts when the host records the reply.
+ * During that window, reusing a key for a different operation or payload
+ * fails with `ConflictProblem`. Afterward the host treats the request as new.
  *
  * A failed write reserves no key. An empty key or a key longer than
  * 256 characters fails with `InvalidRequestProblem`.
@@ -103,10 +103,11 @@ export const layer = Layer.effect(
               }
               const reply = yield* handleRequest;
               const encodedReply = yield* Effect.orDie(codec.encode(reply));
-              yield* sql`DELETE FROM host_receipts WHERE expires <= ${now}`;
+              const created = yield* Clock.currentTimeMillis;
+              yield* sql`DELETE FROM host_receipts WHERE expires <= ${created}`;
               yield* sql`
                 INSERT INTO host_receipts (key, request, reply, created, expires)
-                VALUES (${key}, ${requestHash}, ${encodedReply}, ${now}, ${now + retryWindowMs})`;
+                VALUES (${key}, ${requestHash}, ${encodedReply}, ${created}, ${created + retryWindowMs})`;
               return reply;
             }),
           )
