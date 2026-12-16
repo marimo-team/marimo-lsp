@@ -7,6 +7,6 @@ export default {
   test: {
     watch: false,
     projects: ["./vite.config.mts", "../packages/tools/vite.config.ts"],
-    coverage: extension.test.coverage,
+    coverage: extension.test?.coverage,
   },
 };
