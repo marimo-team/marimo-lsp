@@ -135,7 +135,9 @@ export const Rpcs = RpcGroup.make(
      * versions of a record. A `reset` precedes a replacement snapshot when
      * the host can no longer resume. Both paths reach `ready` before live events.
      *
-     * Use `Notebook.revisions` for complete revisions in display order.
+     * A session publishes runs, executions, output and console entries here.
+     * Use the `run` filter to follow a submission by receipt. For complete
+     * revisions in display order, use `Notebook.revisions`.
      */
     Rpc.make("Events", {
       payload: {

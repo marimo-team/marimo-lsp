@@ -4,7 +4,8 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./Widgets": "./src/Widgets.ts"
   },
   "dependencies": {
     "@marimo-team/host-protocol": "file:../../.cache/marimo/packages/host-protocol",

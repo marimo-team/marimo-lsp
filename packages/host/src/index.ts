@@ -1,5 +1,5 @@
 /**
- * Shares notebook revisions across clients in one process.
+ * Shares notebook revisions and execution results across clients in one process.
  * @module
  *
  * Use `Catalog.Client` to find a notebook and `Notebook.revisions` to read it.
@@ -10,10 +10,14 @@
  * Provide `Notebook.Storage` to load the file on first access and write snapshots
  * on save. Later reads use SQLite, including when an editor reopens the file.
  *
+ * For execution, provide a `Kernel.Service` backend to `Session.layer`.
+ * Closing an editor leaves its session available to other clients. Stopping
+ * the kernel preserves the notebook. Closing the host releases all sessions.
+ *
  * @example
  * ```ts
  * import { SqliteClient } from "@effect/sql-sqlite-node";
- * import { Catalog, Notebook } from "@marimo-team/host";
+ * import { Catalog, Kernel, Notebook, Session } from "@marimo-team/host";
  * import { Layer } from "effect";
  * import { Digest, SecureRandom } from "effect/crypto";
  *
@@ -25,7 +29,15 @@
  *     SecureRandom.layerWebCrypto,
  *   ]),
  * );
+ *
+ * const withExecution = (backend: Kernel.Interface) =>
+ *   Session.layer.pipe(
+ *     Layer.provide(Layer.succeed(Kernel.Service, backend)),
+ *     Layer.provideMerge(host),
+ *   );
  * ```
  */
 export * as Catalog from "./Catalog.ts";
 export * as Notebook from "./Notebook.ts";
+export * as Kernel from "./Kernel.ts";
+export * as Session from "./Session.ts";

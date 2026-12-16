@@ -20,11 +20,11 @@ import { SqlClient } from "effect/sql";
 import * as Catalog from "./Catalog.ts";
 import * as Id from "./Id.ts";
 import * as Document from "./Notebook/Document.ts";
+import * as Journal from "./Notebook/Journal.ts";
 import { layer as layerOnce, Once } from "./Notebook/Once.ts";
 import { defaultOperations } from "./Notebook/Operations.ts";
 import { Rpcs } from "./Notebook/Rpcs.ts";
 import { type Contents, Storage } from "./Notebook/Storage.ts";
-import * as Readers from "./Readers.ts";
 import * as Records from "./Records.ts";
 
 export { type Contents, Once, Rpcs, Storage };
@@ -73,23 +73,7 @@ const Documents = Records.kind("document", Schemas.Document, {
   id: (document) => document.notebook_id,
 });
 const Cells = Records.kind("cell", Schemas.Cell, { id: (cell) => cell.id });
-const Executions = Records.kind("execution", Schemas.Execution, {
-  id: (execution) => execution.id,
-  run: (execution) => execution.run_id ?? undefined,
-});
-const Outputs = Records.kind("output", Schemas.Output, {
-  id: (output) => output.id,
-  owner: (output) => ({ kind: "execution", id: output.execution_id }),
-});
-const Console = Records.kind("console", Schemas.Console, {
-  id: (entry) => entry.id,
-  owner: (entry) => ({ kind: "execution", id: entry.execution_id }),
-});
-
 type NotebookId = typeof Schemas.NotebookId.Type;
-type StreamEvent = typeof Experimental.Notebook.StreamEvent.Type;
-
-const streamName = (id: NotebookId) => `notebook/${id}`;
 
 const handlers = Rpcs.toLayer(
   Effect.gen(function* () {
@@ -102,7 +86,7 @@ const handlers = Rpcs.toLayer(
     yield* Effect.orDie(
       sql`CREATE TABLE IF NOT EXISTS host_deleted_notebooks (id TEXT PRIMARY KEY)`,
     );
-    const readers = Readers.make<StreamEvent>();
+    const { readers } = yield* Journal.Service;
 
     // The notebook has already committed when Records publishes its events.
     // Report a failed catalog update without failing the original request.
@@ -114,7 +98,7 @@ const handlers = Rpcs.toLayer(
     // The caller can supply a different SQL client. Records must join the
     // transaction that stores the notebook's retry receipt.
     const makeRecords = (id: NotebookId) =>
-      Records.make(streamName(id), {
+      Records.make(Journal.streamName(id), {
         events: Experimental.Notebook.StreamEvent,
         publish: Effect.fnUntraced(function* (written) {
           const event = written.event;
@@ -165,9 +149,10 @@ const handlers = Rpcs.toLayer(
           saved_etag: contents.saved ? document.record.etag : null,
         });
         for (const execution of contents.executions ?? [])
-          yield* records.put(Executions, execution);
-        for (const output of contents.outputs ?? []) yield* records.put(Outputs, output);
-        for (const entry of contents.console ?? []) yield* records.put(Console, entry);
+          yield* records.put(Journal.Executions, execution);
+        for (const output of contents.outputs ?? []) yield* records.put(Journal.Outputs, output);
+        for (const entry of contents.console ?? [])
+          yield* records.put(Journal.ConsoleEntries, entry);
       }
       if (operation && !notebook.operations.includes(operation)) {
         return yield* new Problems.ForbiddenProblem({
@@ -208,7 +193,7 @@ const handlers = Rpcs.toLayer(
           sql.withTransaction,
           Effect.catchTag("SqlError", Effect.die),
         );
-        return readers.follow(streamName(payload.id), filters, open);
+        return readers.follow(Journal.streamName(payload.id), filters, open);
       },
       Create: Effect.fnUntraced(function* (payload) {
         const project = yield* catalog.Project({ id: payload.project });
@@ -288,6 +273,8 @@ const handlers = Rpcs.toLayer(
   }),
 );
 
+const rpc = Layer.merge(handlers, layerOnce);
+
 /**
  * Provides the notebook handlers and {@link Once} middleware to an RPC server.
  *
@@ -302,22 +289,23 @@ const handlers = Rpcs.toLayer(
  * buffer is full, the stream ends after delivering the buffered events.
  * Reconnect with the last cursor you processed to catch up.
  */
-export const layerRpcHandlers = Layer.merge(handlers, layerOnce);
+export const layerRpcHandlers = rpc.pipe(Layer.provide(Journal.layer));
 
 /**
  * Provides a {@link Client} that calls the notebook handlers in this process.
  *
  * Supply `Catalog.Client`, a SQLite client, `Digest` and `SecureRandom`.
- * The catalog and notebooks can use separate databases.
+ * The catalog and notebooks can use separate databases. Provide this same
+ * layer to `Session.layer` to publish kernel activity on the notebook stream.
  */
 export const layer = Layer.effect(
   Client,
   RpcTest.makeClient(Rpcs, { spanPrefix: "Notebook", disableFatalDefects: true }),
-).pipe(Layer.provide(layerRpcHandlers));
+).pipe(Layer.provide(rpc), Layer.provideMerge(Journal.layer));
 
 /** Pairs the accepted document with the source of every cell in display order. */
 export interface Revision {
-  /** Pass `etag` to `Edit` as `expectedEtag` to guard against concurrent edits. */
+  /** Pass `etag` to `Edit` or `Session.Runtime.submit` to guard against concurrent edits. */
   readonly document: typeof Schemas.Document.Type;
   /** The cell at each index has the ID at the same index in `document.order`. */
   readonly cells: ReadonlyArray<typeof Schemas.Cell.Type & { readonly code: string }>;

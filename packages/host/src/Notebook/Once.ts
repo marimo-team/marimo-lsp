@@ -3,11 +3,12 @@
  * @module
  */
 import * as Problems from "@marimo-team/host-protocol/Problems";
-import { Clock, Duration, Effect, Function, Layer, PrimaryKey, Schema, Semaphore } from "effect";
+import { Clock, Duration, Effect, Function, Layer, PrimaryKey, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { type Rpc, RpcMiddleware } from "effect/rpc";
 import { SqlClient } from "effect/sql";
 
+import * as Journal from "./Journal.ts";
 import * as Json from "./Json.ts";
 
 /**
@@ -52,9 +53,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const sql = (yield* SqlClient.SqlClient).withoutTransforms();
     const digest = yield* Digest.Digest;
-    // The SQL client releases the connection before afterCommit finishes.
-    // Hold the lock through publication so readers see writes in commit order.
-    const writeLock = yield* Semaphore.make(1);
+    const { writeLock } = yield* Journal.Service;
     yield* Effect.orDie(sql`
       CREATE TABLE IF NOT EXISTS host_receipts (
         key TEXT PRIMARY KEY,
