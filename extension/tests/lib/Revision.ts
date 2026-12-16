@@ -2,7 +2,7 @@ import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { HashMap } from "effect";
 
 import type { Cell } from "../../src/binding/notebook/Reconcile.ts";
-import type { Revision } from "../../src/host/notebook/Revision.ts";
+import type { Revision } from "../../src/host/notebook/planCellEdit.ts";
 
 export function cell(id: string, code = id): Cell {
   return {

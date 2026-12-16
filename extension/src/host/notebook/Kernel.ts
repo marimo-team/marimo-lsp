@@ -32,8 +32,7 @@ import type * as Environments from "../../python/Environments.ts";
 import type * as WidgetHost from "../../widgets/Host.ts";
 import type { WidgetEvent } from "../../widgets/Messages.ts";
 import * as Launcher from "../Launcher.ts";
-import { planCellEdit, LocalCell } from "./planCellEdit.ts";
-import { readCell, type Revision } from "./Revision.ts";
+import { planCellEdit, LocalCell, type Revision } from "./planCellEdit.ts";
 
 type CellId = typeof Schemas.CellId.Type;
 type Run = typeof Schemas.Run.Type;
@@ -292,8 +291,11 @@ const connect = Effect.fnUntraced(function* (options: Options) {
                 continue;
               }
 
-              const cell = readCell(revision, id);
-              if (cell) created.set(id, cell);
+              const cell = HashMap.get(revision.cells, id);
+              if (Option.isNone(cell) || cell.value.id !== id) continue;
+
+              const { code, name, config } = cell.value;
+              if (code !== null) created.set(id, { id, code, name, config });
             }
 
             if (created.size) {
@@ -457,13 +459,18 @@ const connect = Effect.fnUntraced(function* (options: Options) {
 
     let confirmed = yield* waitForRevision(version);
     for (let writes = 0; ; writes++) {
-      const missing = confirmed.document.order.find(
-        (id) => !readCell(confirmed, id),
-      );
-      if (missing !== undefined) {
-        return yield* new Error({
-          message: `The kernel did not provide the source for cell ${missing}.`,
-        });
+      for (const id of confirmed.document.order) {
+        const cell = Option.getOrUndefined(HashMap.get(confirmed.cells, id));
+        if (cell?.id !== id) {
+          return yield* new Error({
+            message: `The kernel did not provide a record for cell ${id}.`,
+          });
+        }
+        if (cell.code === null) {
+          return yield* new Error({
+            message: `The kernel did not provide the source for cell ${id}.`,
+          });
+        }
       }
 
       const changes = planCellEdit(confirmed, cells, declared);

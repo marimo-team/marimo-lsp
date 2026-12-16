@@ -1,81 +1,73 @@
-/**
- * Translates changes to cell content and order into a single host edit.
- * @module
- */
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
-import { Equal, HashMap, Option, Schema } from "effect";
-
-import type { Revision } from "./Revision.ts";
+import { Equal, HashMap, Option } from "effect";
 
 type CellId = typeof Schemas.CellId.Type;
-type Change = typeof Schemas.Change.Type;
+
+/**
+ * The document and its cells at one host version.
+ *
+ * Read cells in `document.order`. Unchanged cells can have an earlier
+ * version than the document.
+ */
+export interface Revision {
+  readonly document: typeof Schemas.Document.Type;
+  readonly cells: HashMap.HashMap<CellId, typeof Schemas.Cell.Type>;
+}
 
 /** A cell supplied by the editor with an optional name and configuration. */
-export const LocalCell = Schema.Struct({
-  ...Schemas.CellInput.fields,
-  id: Schemas.CellId,
-});
+export const LocalCell = Schemas.CellInput;
 export type LocalCell = typeof LocalCell.Type;
 
 /**
- * Returns the changes to submit together in one `Edit` request.
+ * Builds one host edit from cells in editor order.
  *
- * A missing cell means deletion only if its ID is in `knownIds`. During
- * kernel sync, Python may have inserted cells the editor has yet to see.
- * After reconciliation, the caller has considered every host cell and
- * can pass all host IDs.
- *
- * @param host A complete host revision with visible cell source.
- * @param editor Proposed cells in display order.
- * @param knownIds Cell IDs the caller can safely delete by omission.
- * @returns The ordered changes, or an empty array if no edit is needed.
+ * Only a missing ID in `declared` counts as a deletion. The kernel can
+ * receive a run before the editor sees a Python insertion. Reconciliation
+ * has already considered every host cell, so it passes all host IDs.
  */
 export function planCellEdit(
   host: Revision,
-  editor: readonly LocalCell[],
-  knownIds: ReadonlySet<CellId>,
-): readonly Change[] {
-  const changes: Change[] = [];
-  const createdIds: CellId[] = [];
-  const editorOrder: CellId[] = [];
+  incoming: readonly LocalCell[],
+  declared: ReadonlySet<CellId>,
+) {
+  const changes: Array<typeof Schemas.Change.Type> = [];
+  const created: CellId[] = [];
+  const order: CellId[] = [];
 
-  for (const { id, code, name, config } of editor) {
-    editorOrder.push(id);
-
+  for (const local of incoming) {
+    const { id } = local;
     const cell = {
       id,
-      code,
-      name: name ?? "_",
+      code: local.code,
+      name: local.name ?? "_",
       config: {
         column: null,
         disabled: false,
         hide_code: false,
         expand_output: false,
-        ...config,
+        ...local.config,
       },
     };
 
-    const previous = Option.getOrUndefined(HashMap.get(host.cells, id));
-    if (!previous) {
+    const old = Option.getOrUndefined(HashMap.get(host.cells, id));
+    if (!old) {
       changes.push({ kind: "create_cell", cell });
-      createdIds.push(id);
-      continue;
-    }
-
-    if (
-      previous.code !== cell.code ||
-      previous.name !== cell.name ||
-      !Equal.equals(previous.config, cell.config)
+      created.push(id);
+    } else if (
+      old.code !== cell.code ||
+      old.name !== cell.name ||
+      !Equal.equals(old.config, cell.config)
     ) {
-      changes.push({ kind: "replace_cell", cell, base_etag: previous.etag });
+      changes.push({ kind: "replace_cell", cell, base_etag: old.etag });
     }
+    order.push(id);
   }
 
-  const editorIds = new Set(editorOrder);
+  const retained = new Set(order);
   const remaining: CellId[] = [];
 
   for (const id of host.document.order) {
-    if (knownIds.has(id) && !editorIds.has(id)) {
+    if (declared.has(id) && !retained.has(id)) {
       const { etag } = HashMap.getUnsafe(host.cells, id);
       changes.push({ kind: "delete_cell", id, base_etag: etag });
     } else {
@@ -83,28 +75,20 @@ export function planCellEdit(
     }
   }
 
-  // The host appends new cells. Only send set_order if a move is still needed.
-  const order = insertHostCells(editorOrder, remaining);
-  if (!Equal.equals([...remaining, ...createdIds], order)) {
-    changes.push({
-      kind: "set_order",
-      order,
-      base_etag: host.document.order_etag,
-    });
+  // Creates append and deletes close the gap. Request only the remaining moves.
+  const merged = insertHostCells(order, remaining);
+  const orderEtag = host.document.order_etag;
+  if (!Equal.equals([...remaining, ...created], merged)) {
+    changes.push({ kind: "set_order", order: merged, base_etag: orderEtag });
   }
-
   return changes;
 }
 
 /**
- * Inserts cells known only to the host into the editor's order.
+ * Keeps each insertion before the next surviving cell, or at the end.
  *
- * Omit deleted cells from `hostOrder`. Each insertion stays with the next
- * surviving cell in that order, even if the editor moved it. Trailing
- * insertions stay at the end.
- *
- * For example, host order `[A, X, B]` and editor order `[B, A]` give
- * `[X, B, A]`.
+ * Exclude deletions from `hostOrder`. For example, if the host inserts X
+ * between A and B while the editor moves B first, the order is X, B, A.
  */
 export function insertHostCells(
   editorOrder: readonly CellId[],

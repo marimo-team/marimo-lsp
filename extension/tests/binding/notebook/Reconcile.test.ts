@@ -2,7 +2,7 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { HashMap } from "effect";
 
 import * as Reconcile from "../../../src/binding/notebook/Reconcile.ts";
-import type { Revision } from "../../../src/host/notebook/Revision.ts";
+import type { Revision } from "../../../src/host/notebook/planCellEdit.ts";
 import { cell, host } from "../../lib/Revision.ts";
 
 function applyIncomingAndPlanEdit(
@@ -21,6 +21,10 @@ function applyIncomingAndPlanEdit(
   assert(outgoing._tag === "SubmitToHost");
 
   return { cells: incoming.cells, changes: outgoing.changes };
+}
+
+function etag(revision: Revision, cell: Reconcile.Cell) {
+  return HashMap.getUnsafe(revision.cells, cell.id).etag;
 }
 
 const a = cell("a", "x = 1");
@@ -43,11 +47,19 @@ describe("Reconcile.plan", () => {
     });
   });
 
-  it("never treats a missing cell record as a deletion", () => {
-    const latest = host(a, b);
-    const cells = HashMap.remove(latest.cells, a.id);
+  it("applies an edit that clears a cell without deleting it", () => {
+    const empty = cell("a", "");
+    const next = Reconcile.plan([a], [a], host(empty));
 
-    expect(Reconcile.plan([a, b], [a, b], { ...latest, cells })).toEqual({
+    assert(next._tag === "ApplyToEditor");
+    expect(next.cells).toEqual([empty]);
+  });
+
+  it("rejects a missing record even when the cell count matches the order", () => {
+    const { document } = host(a, b);
+    const { cells } = host(b, c);
+
+    expect(Reconcile.plan([a, b], [a, b], { document, cells })).toEqual({
       _tag: "Conflict",
       reason: Reconcile.Conflict.Order(),
     });
@@ -77,11 +89,7 @@ describe("Reconcile.plan", () => {
 
     expect(cells).toEqual([editedA, editedB]);
     expect(changes).toEqual([
-      {
-        kind: "replace_cell",
-        cell: editedA,
-        base_etag: HashMap.getUnsafe(latest.cells, a.id).etag,
-      },
+      { kind: "replace_cell", cell: editedA, base_etag: etag(latest, a) },
     ]);
   });
 
@@ -95,11 +103,7 @@ describe("Reconcile.plan", () => {
       assert(next._tag === "SubmitToHost");
 
       expect(next.changes).toEqual([
-        {
-          kind: "replace_cell",
-          cell: current,
-          base_etag: HashMap.getUnsafe(accepted.cells, a.id).etag,
-        },
+        { kind: "replace_cell", cell: current, base_etag: etag(accepted, a) },
       ]);
     }
   });
@@ -110,13 +114,11 @@ describe("Reconcile.plan", () => {
       name: "init",
       config: { ...a.config, disabled: true },
     };
-
-    const remote = {
+    const latest = host({
       ...editedA,
       config: { ...a.config, hide_code: true },
-    };
+    });
 
-    const latest = host(remote);
     const { cells, changes } = applyIncomingAndPlanEdit([a], [local], latest);
 
     expect(cells).toEqual([
@@ -127,20 +129,14 @@ describe("Reconcile.plan", () => {
       },
     ]);
     expect(changes).toEqual([
-      {
-        kind: "replace_cell",
-        cell: cells[0],
-        base_etag: HashMap.getUnsafe(latest.cells, a.id).etag,
-      },
+      { kind: "replace_cell", cell: cells[0], base_etag: etag(latest, a) },
     ]);
   });
 
   it("stops the entire batch when two clients change the same source", () => {
-    const base = [a, b];
-    const editor = [editedA, editedB];
-    const remote = cell("a", "x = 3");
+    const latest = host(cell("a", "x = 3"), b);
 
-    expect(Reconcile.plan(base, editor, host(remote, b))).toEqual({
+    expect(Reconcile.plan([a, b], [editedA, editedB], latest)).toEqual({
       _tag: "Conflict",
       reason: Reconcile.Conflict.Field({ cellId: a.id, field: "code" }),
     });
@@ -160,9 +156,10 @@ describe("Reconcile.plan", () => {
     const editor = cell("a", "x = 2\r\nx");
     const accepted = cell("a", "x = 2\nx");
 
-    const decision = Reconcile.plan([a], [editor], host(accepted));
-
-    expect(decision).toEqual({ _tag: "Ready", base: [accepted] });
+    expect(Reconcile.plan([a], [editor], host(accepted))).toEqual({
+      _tag: "Ready",
+      base: [accepted],
+    });
   });
 
   it("combines an editor move with a host edit without replacing the moved cell", () => {
@@ -192,11 +189,7 @@ describe("Reconcile.plan", () => {
 
     expect(cells).toEqual([x, y, c, a, z]);
     expect(changes).toEqual([
-      {
-        kind: "delete_cell",
-        id: b.id,
-        base_etag: HashMap.getUnsafe(latest.cells, b.id).etag,
-      },
+      { kind: "delete_cell", id: b.id, base_etag: etag(latest, b) },
       {
         kind: "set_order",
         order: [x.id, y.id, c.id, a.id, z.id],
@@ -225,22 +218,12 @@ describe("Reconcile.plan", () => {
     expect(Reconcile.plan([a], [editedA], host())).toEqual(conflict);
   });
 
-  it("reports incompatible moves", () => {
-    expect(Reconcile.plan([a, b, c], [b, a, c], host(a, c, b))).toEqual({
-      _tag: "Conflict",
-      reason: Reconcile.Conflict.Order(),
-    });
-  });
-
-  it("reports a conflict when both sides insert the same cell at different positions", () => {
-    expect(Reconcile.plan([a], [a, b], host(b, a))).toEqual({
-      _tag: "Conflict",
-      reason: Reconcile.Conflict.Order(),
-    });
-  });
-
-  it("refuses to collapse two editor cells with the same ID", () => {
-    expect(Reconcile.plan([a], [a, editedA], host(a))).toEqual({
+  it.each([
+    ["incompatible moves", [a, b, c], [b, a, c], [a, c, b]],
+    ["a shared insertion at different positions", [a], [a, b], [b, a]],
+    ["duplicate editor IDs", [a], [a, editedA], [a]],
+  ])("reports an order conflict for %s", (_, base, editor, remote) => {
+    expect(Reconcile.plan(base, editor, host(...remote))).toEqual({
       _tag: "Conflict",
       reason: Reconcile.Conflict.Order(),
     });
