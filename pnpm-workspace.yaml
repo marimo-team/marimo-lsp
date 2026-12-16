@@ -7,8 +7,6 @@ catalog:
   effect: 4.2.0
   vite-plus: 1.10.0
 
-allowBuilds:
-  esbuild: true
 overrides:
   # platform-node's shared implementation must support the pinned Effect runtime.
   "@effect/platform-node>@effect/platform-node-shared": 4.2.0
