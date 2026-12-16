@@ -1,0 +1,30 @@
+import marimo as m
+
+__generated_with = "0.26.1"
+app = m .App()
+
+@app .class_definition
+class Item:
+    pass
+
+@(app).cell(
+    column=0b1_010,
+)
+def _():
+    x = Item()
+    return (x,)
+
+@app.cell(column=0o12)
+def _(x):
+    y = x
+    return (y,)
+
+@app .cell(column=0x2)
+def _(y):
+    print(y)
+    return
+
+app ._unparsable_cell("z =", column=1_000)
+
+if __name__ == "__main__":
+    app.run()

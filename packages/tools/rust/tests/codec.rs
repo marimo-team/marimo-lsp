@@ -67,12 +67,14 @@ def area():
 #[test]
 fn reads_notebook_wrappers_by_python_syntax() {
     let source = r#"import marimo as m
-app = m .App()
+(__generated_with) = "0.26.1"
+(app) = m .App()
 
 with app .setup:
     import math
 
 @ app.function
+@staticmethod
 def f():
     return 1
 
@@ -86,14 +88,16 @@ app ._unparsable_cell("y =", column=1_000)
     assert_eq!(notebook["setup"]["code"], "import math");
     let cells = &notebook["cells"];
     assert_eq!(cells[0]["name"], "*f");
-    assert_eq!(cells[0]["code"], "def f():\n    return 1");
+    assert_eq!(cells[0]["code"], "@staticmethod\ndef f():\n    return 1");
     assert_eq!(cells[1]["config"]["column"], 2);
     assert_eq!(cells[2]["config"]["column"], 1000);
     assert_eq!(cells[2]["code"], "y =");
-    assert_eq!(
-        call_ok("Decode", call_ok("Encode", notebook.clone())),
-        notebook
-    );
+    let saved = call_ok("Encode", notebook.clone());
+    let text = saved.as_str().unwrap();
+    assert!(text.contains("@app.function\n@staticmethod\ndef f():"));
+    assert!(text.contains("@app.cell(column=2)\ndef _():\n    x = f()"));
+    assert!(text.contains("column=1000,"));
+    assert_eq!(call_ok("Decode", saved), notebook);
 }
 
 #[test]

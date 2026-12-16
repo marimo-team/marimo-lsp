@@ -13,7 +13,6 @@ use super::generated::{
 use ruff_python_ast::{
     Arguments, CmpOp, Decorator, Expr, Number, PySourceType, Stmt, StmtIf,
     helpers::{is_docstring_stmt, map_callable},
-    name::UnqualifiedName,
     token::{TokenKind, Tokens},
 };
 use ruff_python_parser::{parse_expression, parse_module, parse_unchecked_source};
@@ -230,18 +229,13 @@ fn dedent_cell(lines: &str, tokens: &Tokens, offset: usize) -> String {
 }
 
 fn member<'a>(expr: &'a Expr, owner: &str) -> Option<&'a str> {
-    match UnqualifiedName::from_expr(expr)?.segments() {
-        [base, name] if *base == owner => Some(*name),
-        _ => None,
-    }
+    let attr = expr.as_attribute_expr()?;
+    (attr.value.as_name_expr()?.id == owner).then_some(attr.attr.as_str())
 }
 
 fn app_decorator(list: &[Decorator]) -> Result<(&Decorator, &str), String> {
     list.iter()
-        .find_map(|d| {
-            let func = map_callable(&d.expression);
-            Some((d, member(func, "app")?))
-        })
+        .find_map(|d| Some((d, member(map_callable(&d.expression), "app")?)))
         .ok_or_else(|| "Expected marimo decorator".into())
 }
 
@@ -345,16 +339,14 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
         let can_start_setup = setup.is_none() && cells.is_empty();
         let (name, code, config) = match stmt {
             Stmt::Assign(assignment)
-                if assignment.targets.len() == 1
-                    && &source[assignment.targets[0].range()] == "__generated_with"
-                    && matches!(&*assignment.value, Expr::StringLiteral(_)) =>
+                if matches!(assignment.targets.as_slice(), [Expr::Name(name)] if name.id == "__generated_with")
+                    && assignment.value.is_string_literal_expr() =>
             {
                 continue;
             }
             Stmt::Assign(assignment)
                 if app_config.is_none()
-                    && assignment.targets.len() == 1
-                    && &source[assignment.targets[0].range()] == "app" =>
+                    && matches!(assignment.targets.as_slice(), [Expr::Name(name)] if name.id == "app") =>
             {
                 let invalid_app = |detail| DecodeReason::InvalidApp {
                     range: source_range(source, assignment.value.range()),
@@ -375,11 +367,12 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
             }
             _ if app_config.is_none() => return Err(DecodeReason::MissingApp),
             Stmt::With(with_stmt) if can_start_setup && with_stmt.items.len() == 1 => {
-                let expr = &with_stmt.items[0].context_expr;
+                let item = &with_stmt.items[0];
+                let expr = &item.context_expr;
                 if member(map_callable(expr), "app") != Some("setup") {
                     return Err(invalid_cell("Expected app.setup".into()));
                 }
-                let mut code = cell_body(source, tree.tokens(), expr.end(), end, &with_stmt.body)
+                let mut code = cell_body(source, tree.tokens(), item.end(), end, &with_stmt.body)
                     .map_err(invalid_cell)?;
                 if matches!(with_stmt.body.as_slice(), [Stmt::Pass(_)])
                     && let Some(comments) = code.strip_suffix("pass")
