@@ -17,7 +17,7 @@ function cell(id: string, code = id): Reconcile.Cell {
   };
 }
 
-function host(...cells: Reconcile.Cell[]) {
+function host(...cells: Reconcile.Cell[]): Reconcile.HostRevision {
   return {
     document: { order_etag: Etag.make(JSON.stringify(cells.map((c) => c.id))) },
     cells: cells.map((cell) => ({
@@ -120,8 +120,16 @@ describe("Reconcile.plan", () => {
     const remote = cell("a", "x = 3");
     expect(Reconcile.plan(base, editor, host(remote, b))).toEqual({
       _tag: "Conflict",
-      cellId: a.id,
-      field: "code",
+      reason: Reconcile.Conflict.Field({ cellId: a.id, field: "code" }),
+    });
+  });
+
+  it("identifies the configuration field both clients changed", () => {
+    const local = { ...a, config: { ...a.config, column: 1 } };
+    const remote = { ...a, config: { ...a.config, column: 2 } };
+    expect(Reconcile.plan([a], [local], host(remote))).toEqual({
+      _tag: "Conflict",
+      reason: Reconcile.Conflict.Field({ cellId: a.id, field: "column" }),
     });
   });
 
@@ -188,7 +196,10 @@ describe("Reconcile.plan", () => {
   });
 
   it("reports a deletion racing an edit in either direction", () => {
-    const conflict = { _tag: "Conflict", cellId: a.id, field: "presence" };
+    const conflict = {
+      _tag: "Conflict",
+      reason: Reconcile.Conflict.Presence({ cellId: a.id }),
+    };
     expect(Reconcile.plan([a], [], host(editedA))).toEqual(conflict);
     expect(Reconcile.plan([a], [editedA], host())).toEqual(conflict);
   });
@@ -196,12 +207,14 @@ describe("Reconcile.plan", () => {
   it("reports incompatible moves", () => {
     expect(Reconcile.plan([a, b, c], [b, a, c], host(a, c, b))).toEqual({
       _tag: "Conflict",
-      cellId: null,
-      field: "order",
+      reason: Reconcile.Conflict.Order(),
     });
   });
 
   it("refuses to collapse two editor cells with the same ID", () => {
-    expect(Reconcile.plan([a], [a, editedA], host(a))._tag).toBe("Conflict");
+    expect(Reconcile.plan([a], [a, editedA], host(a))).toEqual({
+      _tag: "Conflict",
+      reason: Reconcile.Conflict.Order(),
+    });
   });
 });

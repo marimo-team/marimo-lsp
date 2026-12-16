@@ -72,23 +72,38 @@ export function planCellEdit(
     if (retained.has(id) || !declared.has(id)) remaining.push(id);
     else changes.push({ kind: "delete_cell", id, base_etag: etag });
   }
-  // Keep runtime-created cells before their next surviving editor anchor.
-  // The editor may still be applying their insertion when it submits a run.
-  const before = new Map<CellId, CellId[]>();
-  let unanchored: CellId[] = [];
-  for (const { id } of previous) {
-    if (retained.has(id)) {
-      before.set(id, unanchored);
-      unanchored = [];
-    } else if (!declared.has(id)) unanchored.push(id);
-  }
-  const merged = [
-    ...order.flatMap((id) => [...(before.get(id) ?? []), id]),
-    ...unanchored,
-  ];
+  // A run can arrive before the editor has applied a Python insertion.
+  const merged = insertHostCells(order, remaining);
   // Creates append and deletes close the gap. Request only the remaining moves.
   if (!Equal.equals([...remaining, ...created], merged)) {
     changes.push({ kind: "set_order", order: merged, base_etag: orderEtag });
   }
   return changes;
+}
+
+/**
+ * Places each host insertion before the next surviving cell in editor order.
+ *
+ * Pass the host order after removing deleted cells. Insertions with no
+ * surviving cell after them go at the end, in their original order.
+ */
+export function insertHostCells(
+  editor: readonly CellId[],
+  remaining: readonly CellId[],
+): CellId[] {
+  const retained = new Set(editor);
+  const before = new Map<CellId, CellId[]>();
+  let pending: CellId[] = [];
+  for (const id of remaining) {
+    if (!retained.has(id)) {
+      pending.push(id);
+    } else if (pending.length) {
+      before.set(id, pending);
+      pending = [];
+    }
+  }
+  return [
+    ...editor.flatMap((id) => [...(before.get(id) ?? []), id]),
+    ...pending,
+  ];
 }
