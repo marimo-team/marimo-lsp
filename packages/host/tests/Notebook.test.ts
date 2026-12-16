@@ -2,7 +2,7 @@ import { SqliteClient } from "@effect/sql-sqlite-node";
 import * as EffectVitest from "@effect/vitest";
 import type * as Experimental from "@marimo-team/host-protocol/experimental";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
-import { Cause, Effect, Exit, Fiber, Layer, Queue, Result, Schema, Stream } from "effect";
+import { Effect, Fiber, Layer, Queue, Result, Schema, Stream } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
@@ -19,10 +19,7 @@ const layerDatabase = Layer.mergeAll(
   Digest.layerWebCrypto,
 );
 
-// The catalog and the notebook handlers share one database per test.
-const layerClients = Layer.merge(Catalog.layer, Notebook.layer).pipe(
-  Layer.provideMerge(layerDatabase),
-);
+const layerClients = Notebook.layer.pipe(Layer.provideMerge(Catalog.layer));
 
 type Client = typeof Notebook.Client.Service;
 
@@ -116,6 +113,7 @@ const projectId = Effect.map(catalogSnapshot, (events) => {
 /** Creates a notebook in the catalog's project. */
 const create = Effect.fnUntraced(function* (notebook: Client, key: string) {
   return yield* notebook.Create({
+    id: yield* Notebook.idOf(key),
     project: yield* projectId,
     name: "Untitled",
     key,
@@ -136,7 +134,7 @@ const remove = (id: NotebookId, cell: string, key: string) => ({
 
 /** Creates cells `a` and `b` together so both share document version 2. */
 const seed = Effect.fnUntraced(function* (notebook: Client, suffix = "") {
-  const { id } = yield* create(notebook, `create${suffix}`);
+  const id = (yield* create(notebook, `create${suffix}`)).id;
   yield* notebook.Edit({
     id,
     changes: decodeChanges(
@@ -148,7 +146,7 @@ const seed = Effect.fnUntraced(function* (notebook: Client, suffix = "") {
   return id;
 });
 
-it.layer(layerClients, {
+it.layer(layerClients.pipe(Layer.provideMerge(layerDatabase)), {
   buildPerTest: true,
 })((it) => {
   it.effect("create stores the notebook and an empty document", () =>
@@ -156,10 +154,10 @@ it.layer(layerClients, {
       const notebook = yield* Notebook.Client;
 
       const created = yield* create(notebook, "k1");
-      const { id } = created;
+      const id = created.id;
 
       Vitest.expect(created).toEqual({
-        id: Vitest.expect.any(String),
+        id: "nb_dat0gea6y6rcz2ww",
         project_id: yield* projectId,
         name: "Untitled",
         path: null,
@@ -189,7 +187,7 @@ it.layer(layerClients, {
       Vitest.expect((yield* Queue.take(reader)).event).toBe("ready");
 
       const created = yield* create(notebook, "k1");
-      const { id } = created;
+      const id = created.id;
       const renamed = yield* notebook.Rename({
         id,
         name: "Plots",
@@ -216,6 +214,7 @@ it.layer(layerClients, {
       const notebook = yield* Notebook.Client;
       const problem = yield* Effect.flip(
         notebook.Create({
+          id: yield* Notebook.idOf("k1"),
           project: Schemas.ProjectId.make("nowhere"),
           name: "Untitled",
           key: "k1",
@@ -227,25 +226,29 @@ it.layer(layerClients, {
     }),
   );
 
-  it.effect("a failed catalog update rolls back the rename and publishes nothing", () =>
+  it.effect("a failed catalog update leaves the committed rename visible to notebook readers", () =>
     Effect.gen(function* () {
       const notebook = yield* Notebook.Client;
       const sql = yield* SqlClient.SqlClient;
-      const { id } = yield* create(notebook, "k1");
-      const reader = yield* connect(notebook, { id });
-      yield* takeUntil(reader);
+      const created = yield* create(notebook, "k1");
+      const id = created.id;
       const before = yield* cursor(notebook, id);
 
       yield* sql`CREATE TRIGGER reject_listing BEFORE UPDATE ON host_records
         WHEN NEW.stream = 'catalog' BEGIN SELECT RAISE(ABORT, 'catalog unavailable'); END`;
-      const failed = yield* Effect.exit(notebook.Rename({ id, name: "Rejected", key: "k2" }));
+      yield* notebook.Rename({ id, name: "Plots", key: "k2" });
       yield* sql`DROP TRIGGER reject_listing`;
 
-      Vitest.assert(Exit.isFailure(failed));
-      Vitest.expect(Cause.hasDies(failed.cause)).toBe(true);
-      Vitest.expect(yield* since(notebook, id, before)).toBe("");
-      yield* notebook.Rename({ id, name: "Plots", key: "k2" });
-      Vitest.expect(lines(yield* take(reader, 1))).toBe("notebook Plots (k2)");
+      Vitest.expect(yield* since(notebook, id, before)).toBe("notebook Plots (k2)");
+      Vitest.expect(yield* catalogSnapshot).toContainEqual({
+        event: "notebook",
+        data: { notebook: created },
+      });
+      const renamed = yield* notebook.Rename({ id, name: "Figures", key: "k3" });
+      Vitest.expect(yield* catalogSnapshot).toContainEqual({
+        event: "notebook",
+        data: { notebook: renamed },
+      });
     }),
   );
 
@@ -253,7 +256,7 @@ it.layer(layerClients, {
     Effect.gen(function* () {
       const notebook = yield* Notebook.Client;
       const created = yield* create(notebook, "k1");
-      const { id } = created;
+      const id = created.id;
       const before = yield* cursor(notebook, id);
       const renamed = yield* notebook.Rename({ id, name: "Plots", key: "k2" });
 
@@ -301,26 +304,27 @@ it.layer(layerClients, {
   it.effect("a reader racing a delete sees a complete snapshot or a missing notebook", () =>
     Effect.gen(function* () {
       const notebook = yield* Notebook.Client;
-      const { id } = yield* create(notebook, "create");
-      const [opened, renamed] = yield* Effect.all(
-        [
-          Effect.result(readInitialEvents(notebook, { id })),
-          Effect.result(notebook.Rename({ id, name: "Plots", key: "rename" })),
-          notebook.Delete({ id, key: "delete" }),
-        ],
+      const id = (yield* create(notebook, "create")).id;
+      const result = yield* Effect.all(
+        {
+          opened: Effect.result(readInitialEvents(notebook, { id })),
+          renamed: Effect.result(notebook.Rename({ id, name: "Plots", key: "rename" })),
+          deleted: notebook.Delete({ id, key: "delete" }),
+        },
         { concurrency: "unbounded" },
       );
 
-      if (Result.isFailure(opened)) {
-        Vitest.expect(opened.failure._tag).toBe("NotFoundProblem");
+      if (Result.isFailure(result.opened)) {
+        Vitest.expect(result.opened.failure._tag).toBe("NotFoundProblem");
       } else {
-        Vitest.expect(opened.success.map((event) => event.event).sort()).toEqual([
+        Vitest.expect(result.opened.success.map((event) => event.event).sort()).toEqual([
           "document",
           "notebook",
           "ready",
         ]);
       }
-      if (Result.isFailure(renamed)) Vitest.expect(renamed.failure._tag).toBe("NotFoundProblem");
+      if (Result.isFailure(result.renamed))
+        Vitest.expect(result.renamed.failure._tag).toBe("NotFoundProblem");
       Vitest.expect((yield* catalogSnapshot).some((event) => event.event === "notebook")).toBe(
         false,
       );
@@ -330,7 +334,7 @@ it.layer(layerClients, {
   it.effect("retrying a successful delete succeeds after the notebook is gone", () =>
     Effect.gen(function* () {
       const notebook = yield* Notebook.Client;
-      const { id } = yield* create(notebook, "k1");
+      const id = (yield* create(notebook, "k1")).id;
       yield* notebook.Delete({ id, key: "k2" });
 
       yield* notebook.Delete({ id, key: "k2" });
@@ -425,7 +429,7 @@ it.layer(layerClients, {
   it.effect("a key used for a different request is a conflict", () =>
     Effect.gen(function* () {
       const notebook = yield* Notebook.Client;
-      const { id } = yield* create(notebook, "k1");
+      const id = (yield* create(notebook, "k1")).id;
       yield* notebook.Edit(add(id, "c", "k2"));
       const before = yield* cursor(notebook, id);
 
@@ -433,7 +437,7 @@ it.layer(layerClients, {
       const other = yield* Effect.flip(notebook.Edit(add(id, "d", "k2")));
       const edit = yield* Effect.flip(notebook.Edit(add(id, "d", "k1")));
       // Another notebook, since keys belong to the host.
-      const { id: otherId } = yield* create(notebook, "k3");
+      const otherId = (yield* create(notebook, "k3")).id;
       const otherBefore = yield* cursor(notebook, otherId);
       const elsewhere = yield* Effect.flip(notebook.Edit(add(otherId, "c", "k2")));
 
@@ -450,7 +454,7 @@ it.layer(layerClients, {
   it.effect("the retry window expires after five minutes but replay retains the request ID", () =>
     Effect.gen(function* () {
       const notebook = yield* Notebook.Client;
-      const { id } = yield* create(notebook, "k1");
+      const id = (yield* create(notebook, "k1")).id;
       const before = yield* cursor(notebook, id);
       const edited = yield* notebook.Edit(add(id, "c", "k2"));
 
@@ -460,7 +464,8 @@ it.layer(layerClients, {
       yield* TestClock.adjust("1 second");
       const again = yield* Effect.flip(notebook.Edit(add(id, "c", "k2")));
       Vitest.expect(again._tag).toBe("PreconditionFailedProblem");
-      Vitest.expect((yield* create(notebook, "k1")).id).not.toBe(id);
+      const duplicate = yield* Effect.flip(create(notebook, "k1"));
+      Vitest.expect(duplicate._tag).toBe("ConflictProblem");
       Vitest.expect(yield* since(notebook, id, before)).toBe(
         "cell c v2 (k2)\ndocument v2 [c] (k2)",
       );
@@ -498,7 +503,7 @@ it.layer(layerClients, {
   it.effect("edits made at once apply one after another", () =>
     Effect.gen(function* () {
       const notebook = yield* Notebook.Client;
-      const { id } = yield* create(notebook, "k0");
+      const id = (yield* create(notebook, "k0")).id;
       const cells = Array.from({ length: 12 }, (_, index) => `c${index}`);
       const reader = yield* connect(notebook, { id });
       yield* takeUntil(reader);
@@ -527,7 +532,7 @@ it.layer(layerClients, {
   it.effect("a reconnect replays only the winning edit to a cell", () =>
     Effect.gen(function* () {
       const notebook = yield* Notebook.Client;
-      const { id } = yield* create(notebook, "create");
+      const id = (yield* create(notebook, "create")).id;
       const initial = yield* notebook.Edit(add(id, "a", "seed"));
       const before = yield* cursor(notebook, id);
       const results = yield* Effect.forEach(
@@ -549,7 +554,7 @@ it.layer(layerClients, {
       Vitest.expect(results.filter(Result.isFailure).map((r) => r.failure._tag)).toEqual([
         "PreconditionFailedProblem",
       ]);
-      const [winner] = results.filter(Result.isSuccess);
+      const winner = results.filter(Result.isSuccess)[0];
       const events = yield* readInitialEvents(notebook, {
         id,
         cursor: before,
@@ -565,7 +570,7 @@ it.layer(layerClients, {
   it.effect("readers that connect during edits see each edit once", () =>
     Effect.gen(function* () {
       const notebook = yield* Notebook.Client;
-      const { id } = yield* create(notebook, "k1");
+      const id = (yield* create(notebook, "k1")).id;
       const cells = Array.from({ length: 60 }, (_, index) => `c${index}`);
 
       const edits = yield* Effect.forkChild(
@@ -585,13 +590,13 @@ it.layer(layerClients, {
       yield* notebook.Edit(add(id, "last", "k2"));
 
       const initialVersions: Array<number> = [];
-      for (const { reader, opened } of readers) {
+      for (const connection of readers) {
         const live = yield* takeUntil(
-          reader,
+          connection.reader,
           (event) => event.event === "document" && event.data.document.version === 62,
         );
         // The versions of the document arrive in order, each one once.
-        const versions = [...opened, ...live].flatMap((event) =>
+        const versions = [...connection.opened, ...live].flatMap((event) =>
           event.event === "document" ? [event.data.document.version] : [],
         );
         const first = versions[0] ?? 0;
@@ -730,7 +735,7 @@ it.layer(layerClients, {
       const missing = yield* Effect.flip(readInitialEvents(notebook, { id: missingId }));
       Vitest.expect(missing._tag).toBe("NotFoundProblem");
 
-      const { id } = yield* create(notebook, "k1");
+      const id = (yield* create(notebook, "k1")).id;
       const empty = yield* Effect.flip(readInitialEvents(notebook, { id, cursor: "" }));
       Vitest.expect(empty._tag).toBe("InvalidRequestProblem");
     }),
@@ -739,7 +744,7 @@ it.layer(layerClients, {
   it.effect("a reader that falls behind is cut off", () =>
     Effect.gen(function* () {
       const notebook = yield* Notebook.Client;
-      const { id } = yield* create(notebook, "k1");
+      const id = (yield* create(notebook, "k1")).id;
       const reader = yield* connect(notebook, { id, kinds: ["cell"] });
       yield* takeUntil(reader);
       const notebookReader = yield* connect(notebook, { id, kinds: ["notebook"] });
@@ -787,7 +792,7 @@ it.layer(layerClients, {
   it.effect("a request sent twice at once is performed once", () =>
     Effect.gen(function* () {
       const notebook = yield* Notebook.Client;
-      const { id } = yield* create(notebook, "k1");
+      const id = (yield* create(notebook, "k1")).id;
 
       // Performed twice, the second would find that the cell exists.
       const replies = yield* Effect.all(
@@ -811,48 +816,32 @@ it.layer(layerClients, {
 it.layer(layerDatabase, { buildPerTest: true })((it) => {
   it.effect("reloading the handlers preserves edits, cursors and retry replies", () =>
     Effect.gen(function* () {
-      /** Runs `use` against notebooks loaded from the test's database. */
-      const withNotebookClient = <A, E>(
-        use: (notebook: Client) => Effect.Effect<A, E, Catalog.Client>,
-      ) =>
-        Effect.flatMap(Notebook.Client, use).pipe(
-          Effect.scoped,
-          Effect.provide(Layer.merge(Catalog.layer, Notebook.layer)),
-        );
+      // Rebuild the handlers on the same database for each session.
+      const freshClients = Effect.provide(layerClients, { local: true });
+      const first = yield* Effect.gen(function* () {
+        const notebook = yield* Notebook.Client;
+        const created = yield* create(notebook, "k1");
+        const edited = yield* notebook.Edit(add(created.id, "a", "k2"));
+        yield* notebook.Edit(add(created.id, "b", "k3"));
+        return { created, edited, cursor: yield* cursor(notebook, created.id) };
+      }).pipe(freshClients);
 
-      const first = yield* withNotebookClient((notebook) =>
-        Effect.gen(function* () {
-          const { id } = yield* create(notebook, "k1");
-          const edited = yield* notebook.Edit(add(id, "a", "k2"));
-          // A retry must return the original reply even after another edit.
-          yield* notebook.Edit(add(id, "b", "k3"));
-          return { id, edited, cursor: yield* cursor(notebook, id) };
-        }),
-      );
-
-      // Rebuild both services on the same database.
-      const second = yield* withNotebookClient((notebook) =>
-        Effect.gen(function* () {
-          const { id } = yield* create(notebook, "k1");
-          return {
-            id,
-            retried: yield* notebook.Edit(add(id, "a", "k2")),
-            listed: (yield* catalogSnapshot).find((event) => event.event === "notebook")?.data
-              .notebook.id,
-            next: yield* notebook.Edit(add(id, "c", "k4")),
-            missed: yield* since(notebook, id, first.cursor),
-          };
-        }),
-      );
-
-      Vitest.expect(second.id).toBe(first.id);
-      Vitest.expect(second.retried).toEqual(first.edited);
-      Vitest.expect(second.listed).toBe(first.id);
-      Vitest.expect(second.next.document.order).toEqual(["a", "b", "c"]);
-      Vitest.expect(second.missed).toMatchInlineSnapshot(`
-        "cell c v4 (k4)
-        document v4 [a, b, c] (k4)"
-      `);
+      yield* Effect.gen(function* () {
+        const notebook = yield* Notebook.Client;
+        const id = first.created.id;
+        Vitest.expect(yield* catalogSnapshot).toContainEqual({
+          event: "notebook",
+          data: { notebook: first.created },
+        });
+        Vitest.expect(yield* create(notebook, "k1")).toEqual(first.created);
+        Vitest.expect(yield* notebook.Edit(add(id, "a", "k2"))).toEqual(first.edited);
+        const next = yield* notebook.Edit(add(id, "c", "k4"));
+        Vitest.expect(next.document.order).toEqual(["a", "b", "c"]);
+        Vitest.expect(yield* since(notebook, id, first.cursor)).toMatchInlineSnapshot(`
+          "cell c v4 (k4)
+          document v4 [a, b, c] (k4)"
+        `);
+      }).pipe(freshClients);
     }),
   );
 });
