@@ -16,21 +16,27 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  MARIMO_SOURCE_PATH: marimo-lsp/.cache/marimo
+  MARIMO_SOURCE_PATH: .cache/marimo
   TURBO_TEAM: marimo
 
 jobs:
-  typescript-lint:
+  marimo-tools:
+    name: WASM
+    with:
+      verify: false
+    uses: ./.github/workflows/tools.yml
+    permissions:
+      contents: read
+
+  typescript-check:
     needs: marimo-tools
-    name: TypeScript / Lint
+    name: TypeScript / Check
     runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
     permissions:
       contents: read
     steps:
       - &checkout-lsp
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-        with:
-          path: marimo-lsp
 
       - &setup-uv
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
@@ -39,7 +45,6 @@ jobs:
         name: Read marimo version
         id: marimo-version
         shell: bash
-        working-directory: marimo-lsp
         run: echo "ref=$(uv run --no-project python -m scripts.marimo_version show)" >> "$GITHUB_OUTPUT"
 
       - &checkout-marimo
@@ -55,19 +60,17 @@ jobs:
 
       - &setup-pnpm
         uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
-        with:
-          package_json_file: marimo-lsp/package.json
 
       - &setup-node
         uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
         with:
-          node-version-file: marimo-lsp/.node-version
+          node-version-file: .node-version
           cache: "pnpm"
           cache-dependency-path: |
             ${{ env.MARIMO_SOURCE_PATH }}/pnpm-lock.yaml
             ${{ env.MARIMO_SOURCE_PATH }}/pnpm-workspace.yaml
-            marimo-lsp/pnpm-lock.yaml
-            marimo-lsp/pnpm-workspace.yaml
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
 
       # setup-node caches the store. pnpm keeps its policy checks separately.
       - &cache-marimo-verification
@@ -75,7 +78,7 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ runner.temp }}/pnpm-cache/lockfile-verified.jsonl
-          key: pnpm-verified-${{ runner.os }}-${{ hashFiles('marimo-lsp/.cache/marimo/pnpm-*.yaml', 'marimo-lsp/.cache/marimo/package.json') }}
+          key: pnpm-verified-${{ runner.os }}-${{ hashFiles('.cache/marimo/pnpm-*.yaml', '.cache/marimo/package.json') }}
 
       # Install runs prepare for client and host-protocol. Only llm-info
       # needs generated files that aren't already in the pinned checkout.
@@ -92,36 +95,41 @@ jobs:
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: marimo-tools
-          path: marimo-lsp/packages/tools/dist
+          path: packages/tools
 
       - &install-workspace
         run: pnpm install --frozen-lockfile
-        working-directory: marimo-lsp
+
+      - name: Check notebook tools
+        run: pnpm -C packages/tools exec vp check
 
       - name: Check extension and generated sources
-        working-directory: marimo-lsp
         run: |
           pnpm -C extension check
           pnpm -C extension run codegen --check
 
   typescript-test:
     needs: marimo-tools
-    name: TypeScript / Test / ${{ matrix.os }}
+    name: TypeScript / Test / ${{ matrix.platform }}
     permissions:
       contents: read
       id-token: write # required for Doppler OIDC
-    strategy:
+    strategy: &platforms
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os == 'ubuntu-latest' && vars.CI_RUNNER_SMALL || matrix.os == 'windows-latest' && vars.CI_RUNNER_WINDOWS || matrix.os }}
+        include:
+          - platform: Linux
+            runner: ${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}
+          - platform: Windows
+            runner: ${{ vars.CI_RUNNER_WINDOWS || 'windows-latest' }}
+    runs-on: ${{ matrix.runner }}
     steps:
       - *checkout-lsp
       - *setup-uv
       - *marimo-version
       - *checkout-marimo
 
-      - name: 🔐 Fetch Doppler secrets
+      - name: Fetch Doppler secrets
         # Skip on PRs from forks: id-token write is downgraded to read, so OIDC fails.
         # TURBO_TOKEN is optional and tolerates empty.
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -142,79 +150,93 @@ jobs:
       - *install-workspace
 
       - name: Build the extension
-        working-directory: marimo-lsp/extension
         env:
           TURBO_TOKEN: ${{ steps.secrets.outputs.TURBO_TOKEN }}
           MARIMO_TOOLS_DIGEST: ${{ needs.marimo-tools.outputs.digest }}
-        run: pnpm build
+        run: pnpm -C extension build
 
       # The host disables bytecode writes. Compile once for all the test kernels.
       - name: Sync the marimo-lsp environment
         id: sync
         run: uv sync --frozen --compile-bytecode
-        working-directory: marimo-lsp
 
       # Run the binaries directly so the pretest hooks don't rebuild the extension.
-      - name: Vitest
-        working-directory: marimo-lsp/extension
+      - name: Run Vitest
         run: >-
-          pnpm exec vp test
+          pnpm -C extension exec vp test run --config ../vitest.config.mts
           ${{ runner.os == 'Linux' && '--coverage --coverage.reportsDirectory=coverage/typescript-vitest --maxWorkers=2' || '' }}
 
-      - name: VS Code integration tests
+      - name: VS Code / Test
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.sync.outcome == 'success' }}
-        working-directory: marimo-lsp/extension
         # Electron can hang after the extension host has reported its exit code.
         timeout-minutes: 10
         env:
           MARIMO_TEST_COVERAGE: coverage/typescript-vscode/coverage-final.json
-        run: xvfb-run -a pnpm exec vscode-test
+        run: xvfb-run -a pnpm -C extension exec vscode-test
 
       - name: Merge TypeScript coverage
         if: runner.os == 'Linux'
-        working-directory: marimo-lsp/extension
-        run: pnpm exec node scripts/coverage-report.mjs
+        run: pnpm -C extension exec node scripts/coverage-report.mjs
 
       - name: Upload combined TypeScript coverage
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: typescript-coverage
-          path: marimo-lsp/extension/coverage/typescript
+          path: extension/coverage/typescript
           if-no-files-found: error
           retention-days: 14
           overwrite: true
 
-  marimo-tools:
-    uses: ./.github/workflows/tools.yml
-    permissions:
-      contents: read
-
-  python-lint:
-    name: Python / Lint
+  rust-check:
+    name: Rust / Check
     runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
-      - run: |
-          uv run ruff format --check
-          uv run ruff check
+      - *checkout-lsp
+      - &setup-rust
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
+      - &cache-rust
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: packages/tools/rust
+      - working-directory: packages/tools/rust
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+
+  rust-test:
+    name: Rust / Test
+    runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
+    steps:
+      - *checkout-lsp
+      - *setup-rust
+      - *cache-rust
+      - working-directory: packages/tools/rust
+        run: cargo test --locked
+
+  python-check:
+    name: Python / Check
+    runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
+    steps:
+      - *checkout-lsp
+      - *setup-uv
+      - run: uv run ruff format --check
+      - run: uv run ruff check
+      - run: uv run ty check
 
   python-test:
-    name: Python / Test / ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: "${{ matrix.os == 'ubuntu-latest' && (vars.CI_RUNNER_SMALL || 'ubuntu-latest') || matrix.os == 'windows-latest' && (vars.CI_RUNNER_WINDOWS || 'windows-latest') || matrix.os }}"
+    name: Python / Test / ${{ matrix.platform }}
+    strategy: *platforms
+    runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+      - *checkout-lsp
+      - *setup-uv
       - run: >-
           uv run pytest
-          ${{ matrix.os == 'ubuntu-latest' && '--cov --cov-report=term --cov-report=xml:coverage.xml --cov-report=json:coverage.json' || '' }}
+          ${{ runner.os == 'Linux' && '--cov --cov-report=term --cov-report=xml:coverage.xml --cov-report=json:coverage.json' || '' }}
 
       - name: Upload Python coverage
-        if: always() && matrix.os == 'ubuntu-latest'
+        if: always() && runner.os == 'Linux'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: python-coverage
@@ -223,14 +245,6 @@ jobs:
             coverage.json
           if-no-files-found: warn
           retention-days: 14
-
-  python-typecheck:
-    name: Python / Typecheck
-    runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
-      - run: uv run ty check
 
   coverage-report:
     name: Coverage / Report
@@ -248,19 +262,18 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: python-coverage
-          path: marimo-lsp/extension/coverage/python
+          path: coverage/python
         continue-on-error: true
 
       - name: Download TypeScript coverage
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: typescript-coverage
-          path: marimo-lsp/extension/coverage/typescript
+          path: coverage/typescript
         continue-on-error: true
 
       - name: Build coverage comment
-        working-directory: marimo-lsp
-        run: uv run --no-project python scripts/coverage_comment.py extension/coverage > comment.md
+        run: uv run --no-project python scripts/coverage_comment.py coverage > comment.md
 
       - name: Post sticky PR comment
         # Fork PRs have a read-only token.
@@ -268,4 +281,4 @@ jobs:
         uses: marocchino/sticky-pull-request-comment@52423e01640425a022ef5fd42c6fb5f633a02728 # v2.9.1
         with:
           header: coverage-report
-          path: marimo-lsp/comment.md
+          path: comment.md
