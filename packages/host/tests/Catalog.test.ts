@@ -5,7 +5,6 @@ import { Effect, Layer, Stream } from "effect";
 import { SecureRandom } from "effect/crypto";
 import * as Vitest from "vite-plus/test";
 
-import * as CatalogStore from "../src/CatalogStore.ts";
 import { Catalog } from "../src/index.ts";
 
 const it = EffectVitest.makeMethods(Vitest.it);
@@ -25,7 +24,7 @@ const readInitialEvents = (catalog: Client, payload: Parameters<Client["Events"]
   );
 
 it.layer(layerDatabase, { buildPerTest: true })((it) => {
-  it.layer(Layer.merge(Catalog.layer, CatalogStore.layer))((it) => {
+  it.layer(Catalog.layer)((it) => {
     it.effect("a new catalog lists one project that can be looked up by ID", () =>
       Effect.gen(function* () {
         const catalog = yield* Catalog.Client;
@@ -51,8 +50,7 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
     it.effect("a notebook appears after its project and its removal can be replayed", () =>
       Effect.gen(function* () {
         const catalog = yield* Catalog.Client;
-        const store = yield* CatalogStore.Service;
-        const [home] = yield* readInitialEvents(catalog, { kinds: ["project"] });
+        const home = (yield* readInitialEvents(catalog, { kinds: ["project"] }))[0];
         Vitest.assert(home?.event === "project");
         const notebook = {
           id: Schemas.NotebookId.make("n1"),
@@ -62,7 +60,7 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
           operations: ["notebook.edit"],
           modified_at: null,
         };
-        yield* store.putNotebook(notebook, "create");
+        yield* catalog.PutNotebook({ notebook, request: "create" });
         const snapshot = yield* readInitialEvents(catalog);
         Vitest.expect(snapshot).toMatchObject([
           { event: "host" },
@@ -71,7 +69,11 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
           { event: "ready" },
         ]);
 
-        yield* store.removeNotebook(notebook.id, "delete");
+        // Repeating either notification must leave the stream cursor unchanged.
+        yield* catalog.PutNotebook({ notebook });
+        Vitest.expect(yield* readInitialEvents(catalog)).toEqual(snapshot);
+        yield* catalog.RemoveNotebook({ id: notebook.id, request: "delete" });
+        yield* catalog.RemoveNotebook({ id: notebook.id });
         const cursor = snapshot.at(-1)?.id;
         Vitest.expect(yield* readInitialEvents(catalog, { cursor })).toMatchObject([
           { event: "notebook.removed", data: { id: notebook.id, request_id: "delete" } },

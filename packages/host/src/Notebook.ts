@@ -2,11 +2,12 @@
  * Creates and edits notebooks and streams changes to their readers.
  * @module
  *
- * The host assigns each notebook an ID. A client gets the ID from
- * `Create` or the catalog and uses it for all subsequent calls.
+ * Every call names a notebook by ID. Use `idOf` when creating a notebook
+ * or look up an existing notebook in the catalog.
  *
- * Each write commits the notebook changes, any catalog changes and the
- * reply in one SQLite transaction. Readers see the changes after commit.
+ * Each write commits the notebook changes and its reply in one SQLite
+ * transaction. The host then publishes the changes and updates the catalog.
+ * A catalog failure leaves the committed notebook intact.
  */
 import * as Experimental from "@marimo-team/host-protocol/experimental";
 import * as Problems from "@marimo-team/host-protocol/Problems";
@@ -19,6 +20,7 @@ import {
   Function,
   Layer,
   Option,
+  Order,
   PrimaryKey,
   Schema,
   Semaphore,
@@ -28,7 +30,7 @@ import { Digest } from "effect/crypto";
 import { Rpc, type RpcClient, RpcGroup, RpcMiddleware, RpcTest } from "effect/rpc";
 import { SqlClient } from "effect/sql";
 
-import * as CatalogStore from "./CatalogStore.ts";
+import * as Catalog from "./Catalog.ts";
 import * as Document from "./Document.ts";
 import * as Id from "./Id.ts";
 import * as Readers from "./Readers.ts";
@@ -57,8 +59,15 @@ export class Once extends RpcMiddleware.Service<Once>()("@marimo/host/Notebook/O
  */
 export const Rpcs = RpcGroup.make(
   // notebook.create
+  /**
+   * Creates an empty notebook in an existing project.
+   *
+   * Derive `id` from the creation key with `Notebook.idOf`. Once the retry
+   * window expires, creating an existing ID fails with `ConflictProblem`.
+   */
   Rpc.make("Create", {
     payload: {
+      id: Schemas.NotebookId,
       project: Schemas.ProjectId,
       name: Schema.String,
       key: Schema.String,
@@ -68,6 +77,12 @@ export const Rpcs = RpcGroup.make(
     error: Schema.Union([Problems.NotFoundProblem, Problems.ConflictProblem]),
   }),
   // notebook.update
+  /**
+   * Renames the notebook without changing the document version.
+   *
+   * The host publishes the new name to the catalog after the rename commits.
+   * Repeating the current name publishes no events.
+   */
   Rpc.make("Rename", {
     payload: {
       id: Schemas.NotebookId,
@@ -79,12 +94,27 @@ export const Rpcs = RpcGroup.make(
     error: Problems.NotFoundProblem,
   }),
   // notebook.delete
+  /**
+   * Deletes the notebook's records and asks the catalog to remove its listing.
+   *
+   * The notebook's cursors expire and open streams end after their queues drain.
+   */
   Rpc.make("Delete", {
     payload: { id: Schemas.NotebookId, key: Schema.String },
     primaryKey: (payload) => payload.key,
     error: Problems.NotFoundProblem,
   }),
   // notebook.edit
+  /**
+   * Applies an ordered batch of changes as one edit.
+   *
+   * Each change sees preceding changes in the batch. The host checks etags
+   * against the starting revision. A stale etag rejects the whole edit and
+   * `PreconditionFailedProblem.index` identifies the first failing change.
+   *
+   * The reply pairs the resulting document with the final version, etag
+   * and fingerprint of each edited cell. Deleted cells map to `null`.
+   */
   Rpc.make("Edit", {
     payload: {
       id: Schemas.NotebookId,
@@ -104,12 +134,24 @@ export const Rpcs = RpcGroup.make(
   .middleware(Once)
   .add(
     // notebook.events
+    /**
+     * Streams a notebook's current records and subsequent changes.
+     *
+     * Without a cursor the stream starts with a snapshot. A valid cursor
+     * resumes with changes since that position, which may omit intermediate
+     * versions of a record. A `reset` precedes a replacement snapshot when
+     * the host can no longer resume. Both paths reach `ready` before live events.
+     */
     Rpc.make("Events", {
       payload: {
         id: Schemas.NotebookId,
+        /** The last event ID processed with the same filters. */
         cursor: Schema.optional(Schema.String),
+        /** Omit for all records and removals. An empty list selects only `ready` and `reset`. */
         kinds: Schema.optional(Schema.Array(Experimental.Schemas.ObjectKind)),
+        /** Restricts the stream to records belonging to this run. */
         run: Schema.optional(Schemas.RunId),
+        /** The local host currently ignores attachment identity. */
         identity: Schema.optional(Schema.String),
       },
       success: Experimental.Notebook.StreamEvent,
@@ -117,6 +159,31 @@ export const Rpcs = RpcGroup.make(
       stream: true,
     }),
   );
+
+/**
+ * Creates notebooks, edits them by ID and follows their event streams.
+ *
+ * Choose a fresh `key` for each write. Reuse it only to retry the same
+ * request within five minutes. See {@link Once} for the retry rules.
+ *
+ * @example
+ * ```ts
+ * import { Notebook } from "@marimo-team/host";
+ * import type * as Schemas from "@marimo-team/host-protocol/Schemas";
+ * import { Effect } from "effect";
+ *
+ * const create = (project: typeof Schemas.ProjectId.Type, key: string) =>
+ *   Effect.gen(function* () {
+ *     const notebooks = yield* Notebook.Client;
+ *     const id = yield* Notebook.idOf(key);
+ *     return yield* notebooks.Create({ id, project, name: "Untitled", key });
+ *   });
+ * ```
+ */
+export class Client extends Context.Service<
+  Client,
+  RpcClient.RpcClient<RpcGroup.Rpcs<typeof Rpcs>>
+>()("@marimo/host/Notebook/Client") {}
 
 const Notebooks = Records.kind("notebook", Schemas.Notebook, {
   id: (notebook) => notebook.id,
@@ -139,10 +206,20 @@ const maxKeyLength = 256;
 
 const encoder = new TextEncoder();
 
+/**
+ * Derives a notebook ID from the creation key so the host can route the
+ * first request and its retries to the same notebook.
+ */
+export const idOf = Effect.fn("Notebook.idOf")(function* (key: string) {
+  const digest = yield* Digest.Digest;
+  const bytes = yield* digest.digest(Digest.sha256, encoder.encode(`notebook\n${key}`));
+  return Schemas.NotebookId.make(Id.from("nb", bytes));
+});
+
 // Property order may change when another client retries the same request.
 const sortObjectKeys = (_key: string, value: unknown) => {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
-  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  return Object.fromEntries(Object.entries(value).sort((a, b) => Order.String(a[0], b[0])));
 };
 
 /** Builds one JSON codec per RPC for storing and replaying successful replies. */
@@ -203,9 +280,10 @@ const layerOnce = Layer.effect(
           .withTransaction(
             Effect.gen(function* () {
               const now = yield* Clock.currentTimeMillis;
-              const [receipt] = yield* sql<{ request: string; reply: string }>`
+              const rows = yield* sql<{ request: string; reply: string }>`
                 SELECT request, reply FROM host_receipts
                 WHERE key = ${key} AND expires > ${now}`;
+              const receipt = rows[0];
               if (receipt !== undefined) {
                 if (receipt.request !== requestHash) {
                   return yield* new Problems.ConflictProblem({
@@ -229,103 +307,34 @@ const layerOnce = Layer.effect(
   }),
 );
 
-type RpcMethods = RpcClient.RpcClient<RpcGroup.Rpcs<typeof Rpcs>>;
-
-// Keep the RPC signatures inferred and attach documentation to the client methods.
-interface ClientMethods extends RpcMethods {
-  /**
-   * Creates an empty notebook in an existing project and returns its catalog record.
-   *
-   * Use the returned `id` for subsequent calls. Retrying with the same key
-   * within five minutes returns the same notebook ID. An unknown project
-   * fails with `NotFoundProblem`.
-   */
-  readonly Create: RpcMethods["Create"];
-
-  /**
-   * Updates the notebook's name in the catalog and its own stream.
-   *
-   * Renaming leaves the document version unchanged. Repeating the current
-   * name publishes no events.
-   */
-  readonly Rename: RpcMethods["Rename"];
-
-  /**
-   * Removes the notebook, its cells and its catalog listing.
-   *
-   * Open streams end after their queued events drain. The notebook's
-   * cursors become invalid. Retrying the same delete within the retry
-   * window succeeds even though the notebook is gone.
-   */
-  readonly Delete: RpcMethods["Delete"];
-
-  /**
-   * Applies a batch of cell changes as one edit.
-   *
-   * Each change sees the results of earlier changes in the batch. The host
-   * checks all etags against the starting revision. If a precondition fails,
-   * `PreconditionFailedProblem.index` identifies the first failing change,
-   * counting from zero. An invalid cell order fails with
-   * `InvalidRequestProblem`. A failed edit saves and publishes nothing.
-   *
-   * The reply contains the resulting document record and a map of edited
-   * cell IDs to their final versions, etags and fingerprints. Deleted cells
-   * map to `null`.
-   */
-  readonly Edit: RpcMethods["Edit"];
-
-  /**
-   * Reads one notebook and follows its committed changes.
-   *
-   * Omit `cursor` to start with a snapshot. At `ready`, save the event ID
-   * and advance it as you process live events. To resume, pass the last
-   * processed ID as `cursor` with the same filters. Replay can skip earlier
-   * versions of a changed record. On `reset`, discard the old state and
-   * rebuild it from the next snapshot.
-   *
-   * `kinds` selects records and their removals. Omit it for all kinds or
-   * pass `[]` for only `ready` and `reset`. The `run` filter restricts
-   * results to that run. The local host ignores attachment `identity`.
-   *
-   * An empty cursor fails with `InvalidRequestProblem`. Opening a stream
-   * for a missing or deleted notebook fails with `NotFoundProblem`.
-   */
-  readonly Events: RpcMethods["Events"];
-}
-
-/**
- * Creates notebooks, edits them by ID and follows their event streams.
- *
- * Choose a fresh `key` for each write. Reuse it only to retry the same
- * request within five minutes. See {@link Once} for the retry rules.
- *
- * @example
- * ```ts
- * import { Notebook } from "@marimo-team/host";
- * import type * as Schemas from "@marimo-team/host-protocol/Schemas";
- * import { Effect } from "effect";
- *
- * const create = (project: typeof Schemas.ProjectId.Type, key: string) =>
- *   Effect.gen(function* () {
- *     const notebooks = yield* Notebook.Client;
- *     return yield* notebooks.Create({ project, name: "Untitled", key });
- *   });
- * ```
- */
-export class Client extends Context.Service<Client, ClientMethods>()(
-  "@marimo/host/Notebook/Client",
-) {}
-
 const handlers = Rpcs.toLayer(
   Effect.gen(function* () {
-    const catalog = yield* CatalogStore.Service;
+    yield* Records.setup;
+    const catalog = yield* Catalog.Client;
     const sql = yield* SqlClient.SqlClient;
     const readers = Readers.make<StreamEvent>();
+
+    // The notebook has already committed when Records publishes its events.
+    // Report a failed catalog update without failing the original request.
+    const notifyCatalog = <E>(update: Effect.Effect<void, E>) =>
+      Effect.catchCause(update, (cause) =>
+        Effect.logError("Could not update the notebook catalog", cause),
+      );
 
     const makeRecords = (id: NotebookId) =>
       Records.make(`notebook/${id}`, {
         events: Experimental.Notebook.StreamEvent,
-        publish: readers.publish,
+        publish: Effect.fnUntraced(function* (written) {
+          yield* readers.publish(written);
+          const event = written.event;
+          const request = event.data.request_id;
+          if (event.event === "notebook") {
+            yield* notifyCatalog(catalog.PutNotebook({ notebook: event.data.notebook, request }));
+          } else if (event.event === "notebook.removed") {
+            yield* readers.end(written.stream);
+            yield* notifyCatalog(catalog.RemoveNotebook({ id, request }));
+          }
+        }),
       });
 
     return Rpcs.of({
@@ -350,8 +359,8 @@ const handlers = Rpcs.toLayer(
           }),
         ),
       Create: Effect.fnUntraced(function* (payload) {
-        yield* catalog.getProject(payload.project);
-        const id = Schemas.NotebookId.make(yield* Id.make("nb"));
+        yield* catalog.Project({ id: payload.project });
+        const id = payload.id;
         const records = yield* makeRecords(id);
         if (Option.isSome(yield* records.get(Notebooks, id))) {
           return yield* new Problems.ConflictProblem({
@@ -369,7 +378,6 @@ const handlers = Rpcs.toLayer(
         };
         yield* records.put(Notebooks, notebook, payload.key);
         yield* records.put(Documents, document.record, payload.key);
-        yield* catalog.putNotebook(notebook, payload.key);
         return notebook;
       }),
       Rename: Effect.fnUntraced(function* (payload) {
@@ -379,17 +387,13 @@ const handlers = Rpcs.toLayer(
         if (current.value.name === payload.name) return current.value;
         const notebook = { ...current.value, name: payload.name };
         yield* records.put(Notebooks, notebook, payload.key);
-        yield* catalog.putNotebook(notebook, payload.key);
         return notebook;
       }),
       Delete: Effect.fnUntraced(function* (payload) {
         const records = yield* makeRecords(payload.id);
         const removed = yield* records.remove(Notebooks, payload.id, payload.key);
         if (!removed) return yield* notFound(payload.id);
-        yield* records.clear;
-        yield* catalog.removeNotebook(payload.id, payload.key);
-        // The removal is queued before the readers close.
-        return yield* sql.afterCommit(readers.end(records.stream));
+        return yield* records.clear;
       }),
       Edit: Effect.fnUntraced(function* (payload) {
         const records = yield* makeRecords(payload.id);
@@ -428,15 +432,13 @@ const handlers = Rpcs.toLayer(
  * buffer is full, the stream ends after delivering the buffered events.
  * Reconnect with the last cursor you processed to catch up.
  */
-export const layerRpcHandlers = Layer.merge(handlers, layerOnce).pipe(
-  Layer.provide(CatalogStore.layer),
-);
+export const layerRpcHandlers = Layer.merge(handlers, layerOnce);
 
 /**
  * Provides a {@link Client} that calls the notebook handlers in this process.
  *
- * Build `Layer.merge(Catalog.layer, Notebook.layer)` once per host.
- * Supply a SQLite client, `Digest` and `SecureRandom` to the combined layer.
+ * Supply `Catalog.Client`, a SQLite client, `Digest` and `SecureRandom`.
+ * The catalog and notebooks can use separate databases.
  */
 export const layer = Layer.effect(
   Client,

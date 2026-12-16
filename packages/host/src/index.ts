@@ -3,7 +3,7 @@
  * @module
  *
  * Use `Catalog.Client` to find notebooks and `Notebook.Client` to edit them.
- * Build both layers together so they share a catalog and a database.
+ * The notebook handlers use the catalog client to publish listing changes.
  *
  * The example uses an in-memory database. To keep notebooks across host
  * restarts, supply a file path instead of `:memory:`.
@@ -15,7 +15,8 @@
  * import { Layer } from "effect";
  * import { Digest, SecureRandom } from "effect/crypto";
  *
- * const host = Layer.merge(Catalog.layer, Notebook.layer).pipe(
+ * const host = Notebook.layer.pipe(
+ *   Layer.provideMerge(Catalog.layer),
  *   Layer.provide([
  *     SqliteClient.layer({ filename: ":memory:" }),
  *     Digest.layerWebCrypto,
