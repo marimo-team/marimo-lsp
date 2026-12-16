@@ -1,17 +1,15 @@
 /**
- * Runs VS Code's notebook cells in the selected Python environment.
- *
+ * Synchronizes the accepted notebook revision with the private Python kernel.
  * @module
  *
- * VS Code owns the notebook. Before each run, the kernel waits for marimo
- * to confirm the editor's cell contents and order. Cells created in Python
- * flow back to the editor through `codeModeChanges`.
+ * Python assigns its own versions and etags. Wait for its event stream to
+ * confirm each edit before using those etags to run cells. A stale etag
+ * triggers one retry against the newer Python revision.
  */
+import { Kernel } from "@marimo-team/host";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import {
-  Context,
   Deferred,
-  Data,
   Effect,
   HashMap,
   Layer,
@@ -19,8 +17,6 @@ import {
   Option,
   Result,
   Schedule,
-  Schema,
-  type Scope,
   Stream,
   SubscriptionRef,
 } from "effect";
@@ -28,94 +24,12 @@ import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as ExtensionContext from "../../platform/ExtensionContext.ts";
-import type * as Environments from "../../python/Environments.ts";
 import type * as WidgetHost from "../../widgets/Host.ts";
-import type { WidgetEvent } from "../../widgets/Messages.ts";
 import * as Launcher from "../Launcher.ts";
-import { planCellEdit, LocalCell } from "./planCellEdit.ts";
+import { planCellEdit } from "./planCellEdit.ts";
 
 type CellId = typeof Schemas.CellId.Type;
 type Run = typeof Schemas.Run.Type;
-
-export const CodeModeChange = Schema.Struct({
-  order: Schema.Array(Schemas.CellId),
-  created: Schema.ReadonlyMap(Schemas.CellId, LocalCell),
-});
-export type CodeModeChange = typeof CodeModeChange.Type;
-
-export type Event = Data.TaggedEnum<{
-  Runtime: { runtime: typeof Schemas.Runtime.Type };
-  RuntimeRemoved: { id: typeof Schemas.RuntimeId.Type };
-  Run: { run: typeof Schemas.Run.Type };
-  RunRemoved: { id: typeof Schemas.RunId.Type };
-  Execution: { execution: typeof Schemas.Execution.Type };
-  ExecutionRemoved: { id: typeof Schemas.ExecutionId.Type };
-  Output: { output: typeof Schemas.Output.Type };
-  Console: { console: typeof Schemas.Console.Type };
-  ConsoleRemoved: { id: typeof Schemas.ItemId.Type };
-  Widget: { widget: WidgetEvent };
-  Reset: {};
-  Exited: {};
-}>;
-export const Event = Data.taggedEnum<Event>();
-
-export class Error extends Data.TaggedError("Kernel.Error")<{
-  readonly message: string;
-}> {}
-
-export function asError(cause: unknown) {
-  if (
-    cause &&
-    typeof cause === "object" &&
-    "detail" in cause &&
-    typeof cause.detail === "string"
-  ) {
-    return new Error({ message: cause.detail });
-  }
-
-  const message =
-    cause instanceof globalThis.Error ? cause.message : String(cause);
-  return new Error({ message });
-}
-
-type RunRequest = { code: string } | { targets: readonly CellId[] };
-
-/** A Python runtime on one host connection. */
-export interface Runtime {
-  /** Completes on interruption, runtime replacement, or connection shutdown. */
-  readonly ended: Effect.Effect<void>;
-  /** Syncs the document, checks any caller precondition, then submits cells or scratch code. */
-  readonly submit: (
-    cells: readonly LocalCell[],
-    request: RunRequest,
-    isCurrent?: () => boolean,
-  ) => Effect.Effect<Run, Error>;
-}
-
-/** Closing the owning scope stops this notebook's kernel. */
-export interface Connection {
-  /** Sends widget requests from renderers to this notebook's kernel. */
-  readonly widgetClient: WidgetHost.Client;
-  /** Starts or reuses the notebook's Python runtime. */
-  readonly start: Effect.Effect<Runtime, Error>;
-  readonly cancel: (
-    runId: typeof Schemas.RunId.Type,
-  ) => Effect.Effect<Run, Error>;
-  readonly interrupt: Effect.Effect<void, Error>;
-  readonly restart: Effect.Effect<void, Error>;
-  readonly stop: Effect.Effect<void, Error>;
-  /** A snapshot or a replay after a reconnect arrives as one batch. */
-  readonly events: Stream.Stream<readonly Event[]>;
-  /** Cells created by Python for the editor to insert. */
-  readonly codeModeChanges: Stream.Stream<CodeModeChange>;
-}
-
-export interface Options {
-  readonly notebookPath: string;
-  readonly python: Environments.Command;
-  /** The editor's id for the notebook, stamped on the runs and runtimes it sees. */
-  readonly notebookId: typeof Schemas.NotebookId.Type;
-}
 
 interface ConfirmedRevision {
   readonly document: typeof Schemas.Document.Type;
@@ -203,38 +117,40 @@ const kernelEvent = Effect.fnUntraced(function* (
     case "marimo": {
       const widget = yield* widgets.decodeEvent(event.data.marimo);
       return Option.isSome(widget)
-        ? Event.Widget({ widget: widget.value })
+        ? Kernel.Event.Widget({ widget: widget.value })
         : undefined;
     }
     case "runtime":
-      return Event.Runtime({
+      return Kernel.Event.Runtime({
         runtime: { ...event.data.runtime, notebook_id: notebookId },
       });
     case "runtime.removed":
-      return Event.RuntimeRemoved({ id: event.data.id });
+      return Kernel.Event.RuntimeRemoved({ id: event.data.id });
     case "run":
-      return Event.Run({ run: { ...event.data.run, notebook_id: notebookId } });
+      return Kernel.Event.Run({
+        run: { ...event.data.run, notebook_id: notebookId },
+      });
     case "run.removed":
-      return Event.RunRemoved({ id: event.data.id });
+      return Kernel.Event.RunRemoved({ id: event.data.id });
     case "execution":
-      return Event.Execution({ execution: event.data.execution });
+      return Kernel.Event.Execution({ execution: event.data.execution });
     case "execution.removed":
-      return Event.ExecutionRemoved({ id: event.data.id });
+      return Kernel.Event.ExecutionRemoved({ id: event.data.id });
     case "output":
-      return Event.Output({ output: event.data.output });
+      return Kernel.Event.Output({ output: event.data.output });
     case "console":
-      return Event.Console({ console: event.data.console });
+      return Kernel.Event.Console({ console: event.data.console });
     case "console.removed":
-      return Event.ConsoleRemoved({ id: event.data.id });
+      return Kernel.Event.ConsoleRemoved({ id: event.data.id });
     case "reset":
     case "notebook.removed":
-      return Event.Reset();
+      return Kernel.Event.Reset();
     default:
       return undefined;
   }
 });
 
-const connect = Effect.fnUntraced(function* (options: Options) {
+const connect = Effect.fnUntraced(function* (options: Kernel.Options) {
   const { notebookId } = options;
   const host = yield* Launcher.start(options);
   const mutation = () => ({
@@ -243,14 +159,21 @@ const connect = Effect.fnUntraced(function* (options: Options) {
   });
   let kernelDocument = emptyDocument;
   let cursor: string | undefined;
-  let observed: ConfirmedRevision | undefined;
-  const declared = new Set<CellId>();
+  let lastRevision: ConfirmedRevision | undefined;
+  const declaredIds = new Set<CellId>();
+  const codeFingerprints = new Map<
+    CellId,
+    {
+      python: typeof Schemas.CodeFingerprint.Type;
+      host: typeof Schemas.CodeFingerprint.Type;
+    }
+  >();
 
-  const edits = yield* Queue.unbounded<CodeModeChange>();
+  const cellInsertions = yield* Queue.unbounded<Kernel.CellInsertion>();
   const frames = yield* SubscriptionRef.make(kernelDocument);
-  const events = yield* Queue.unbounded<readonly Event[]>();
+  const events = yield* Queue.unbounded<readonly Kernel.Event[]>();
   // A snapshot or cursor replay becomes visible as one update at ready.
-  let replay: Event[] = [];
+  let replay: Kernel.Event[] = [];
   const read = Effect.gen(function* () {
     const hostEvents = yield* host.client.events({
       params: host.params,
@@ -269,7 +192,16 @@ const connect = Effect.fnUntraced(function* (options: Options) {
         const before = kernelDocument;
         kernelDocument = updateKernelDocument(kernelDocument, event);
 
-        const record = yield* kernelEvent(event, notebookId, host.widgets);
+        let record = yield* kernelEvent(event, notebookId, host.widgets);
+        if (record?._tag === "Execution" && record.execution.cell_id !== null) {
+          const { execution } = record;
+          const pair = codeFingerprints.get(record.execution.cell_id);
+          if (pair && pair.python === execution.code_fingerprint) {
+            record = Kernel.Event.Execution({
+              execution: { ...execution, code_fingerprint: pair.host },
+            });
+          }
+        }
         if (record) {
           if (record._tag === "Reset") {
             replay = [];
@@ -287,12 +219,12 @@ const connect = Effect.fnUntraced(function* (options: Options) {
         }
 
         const revision = Option.getOrUndefined(kernelDocument.confirmed);
-        if (kernelDocument.live && revision && revision !== observed) {
+        if (kernelDocument.live && revision && revision !== lastRevision) {
           // Python created the cells that neither side has seen before.
-          if (observed) {
-            const created = new Map<CellId, LocalCell>();
+          if (lastRevision) {
+            const created = new Map<CellId, Kernel.CellInput>();
             for (const id of revision.document.order) {
-              if (HashMap.has(observed.cells, id) || declared.has(id)) {
+              if (HashMap.has(lastRevision.cells, id) || declaredIds.has(id)) {
                 continue;
               }
 
@@ -304,13 +236,13 @@ const connect = Effect.fnUntraced(function* (options: Options) {
             }
 
             if (created.size) {
-              yield* Queue.offer(edits, {
+              yield* Queue.offer(cellInsertions, {
                 order: revision.document.order,
                 created,
               });
             }
           }
-          observed = revision;
+          lastRevision = revision;
         }
 
         if (kernelDocument !== before) {
@@ -333,7 +265,7 @@ const connect = Effect.fnUntraced(function* (options: Options) {
     kernelDocument =
       cursor === undefined ? emptyDocument : { ...kernelDocument, live: false };
     if (cursor === undefined) {
-      replay = [Event.Reset()];
+      replay = [Kernel.Event.Reset()];
     }
     yield* SubscriptionRef.set(frames, kernelDocument);
   }).pipe(
@@ -343,7 +275,7 @@ const connect = Effect.fnUntraced(function* (options: Options) {
     Effect.andThen(() =>
       SubscriptionRef.set(frames, { ...kernelDocument, live: false }),
     ),
-    Effect.andThen(Queue.offer(events, [Event.Exited()])),
+    Effect.andThen(Queue.offer(events, [Kernel.Event.Exited()])),
     Effect.forkScoped,
   );
 
@@ -360,7 +292,7 @@ const connect = Effect.fnUntraced(function* (options: Options) {
       Effect.timeout("60 seconds"),
       Effect.mapError(
         (cause) =>
-          new Error({
+          new Kernel.Error({
             message:
               cause._tag === "TimeoutError"
                 ? "The host did not report the requested notebook state."
@@ -376,9 +308,9 @@ const connect = Effect.fnUntraced(function* (options: Options) {
       ),
     );
   const initial = yield* waitForRevision();
-  // The editor owns the blank placeholder supplied by marimo at startup.
+  // The first synchronization can replace Python's blank startup cell.
   for (const id of initial.document.order) {
-    declared.add(id);
+    declaredIds.add(id);
   }
 
   const waitForRuntime = Effect.fnUntraced(function* (
@@ -406,10 +338,10 @@ const connect = Effect.fnUntraced(function* (options: Options) {
       state.outcome.kind === "failed" &&
       state.outcome.message
     ) {
-      return yield* new Error({ message: state.outcome.message });
+      return yield* new Kernel.Error({ message: state.outcome.message });
     }
 
-    return yield* new Error({
+    return yield* new Kernel.Error({
       message: "The kernel stopped before it was ready.",
     });
   });
@@ -428,19 +360,19 @@ const connect = Effect.fnUntraced(function* (options: Options) {
   const interrupt = Effect.gen(function* () {
     yield* invalidate;
     yield* host.client.interrupt(mutation());
-  }).pipe(Effect.mapError(asError), Effect.withSpan("Kernel.interrupt"));
+  }).pipe(Effect.mapError(Kernel.asError), Effect.withSpan("Kernel.interrupt"));
 
   const restart = Effect.gen(function* () {
     yield* invalidate;
     const runtime = yield* host.client.restart(mutation());
     yield* waitForRuntime(runtime, "ready");
-  }).pipe(Effect.mapError(asError), Effect.withSpan("Kernel.restart"));
+  }).pipe(Effect.mapError(Kernel.asError), Effect.withSpan("Kernel.restart"));
 
   const stop = Effect.gen(function* () {
     yield* invalidate;
     const runtime = yield* host.client.stop(mutation());
     yield* waitForRuntime(runtime, "ended");
-  }).pipe(Effect.mapError(asError), Effect.withSpan("Kernel.stop"));
+  }).pipe(Effect.mapError(Kernel.asError), Effect.withSpan("Kernel.stop"));
 
   const cancel = Effect.fn("Kernel.cancel")(function* (
     runId: typeof Schemas.RunId.Type,
@@ -450,16 +382,16 @@ const connect = Effect.fnUntraced(function* (options: Options) {
       params: { ...host.params, runId },
     });
     return { ...run, notebook_id: notebookId };
-  }, Effect.mapError(asError));
+  }, Effect.mapError(Kernel.asError));
 
-  const sync = Effect.fnUntraced(function* (
-    cells: readonly LocalCell[],
+  const syncCells = Effect.fnUntraced(function* (
+    cells: readonly Kernel.CellInput[],
     version: number,
   ) {
-    // Reserve creates before writing. A late event or a lost receipt still belongs
-    // to this declaration, and a later run can remove a cell the editor deleted.
+    // Record IDs before sending the edit. Its events can arrive before the
+    // reply, and those cells must never look like new insertions from Python.
     for (const cell of cells) {
-      declared.add(cell.id);
+      declaredIds.add(cell.id);
     }
 
     let confirmed = yield* waitForRevision(version);
@@ -472,13 +404,13 @@ const connect = Effect.fnUntraced(function* (options: Options) {
         previous,
         cells,
         confirmed.document.order_etag,
-        declared,
+        declaredIds,
       );
       if (!changes.length) {
         break;
       }
       if (writes === 2) {
-        return yield* new Error({
+        return yield* new Kernel.Error({
           message: "The notebook changed again while preparing the run.",
         });
       }
@@ -490,9 +422,9 @@ const connect = Effect.fnUntraced(function* (options: Options) {
       confirmed = yield* waitForRevision(receipt.document.version);
     }
 
-    declared.clear();
+    declaredIds.clear();
     for (const cell of cells) {
-      declared.add(cell.id);
+      declaredIds.add(cell.id);
     }
 
     return confirmed;
@@ -520,33 +452,45 @@ const connect = Effect.fnUntraced(function* (options: Options) {
     );
 
     const submit = Effect.fn("Kernel.submit")(function* (
-      cells: readonly LocalCell[],
-      request: RunRequest,
+      cells: readonly Kernel.CellInput[],
+      request: Kernel.RunRequest,
       isCurrent?: () => boolean,
     ) {
       if (
         Deferred.isDoneUnsafe(cancellation) ||
         (kernelDocument.live && !isCurrentRuntime(kernelDocument))
       ) {
-        return yield* new Error({
+        return yield* new Kernel.Error({
           message: "The kernel is no longer current.",
         });
       }
 
       const syncAndSubmit = Effect.fnUntraced(function* (version: number) {
-        const confirmed = yield* sync(cells, version);
+        const confirmed = yield* syncCells(cells, version);
         if (
           Deferred.isDoneUnsafe(cancellation) ||
           !kernelDocument.live ||
           !isCurrentRuntime(kernelDocument) ||
           (isCurrent && !isCurrent())
         ) {
-          return yield* new Error({
+          return yield* new Kernel.Error({
             message:
               "The notebook or kernel changed before submission. Try again.",
           });
         }
 
+        // Python hashes the syntax tree while the host hashes source text.
+        // Pair the two only after Python confirms the source for this run.
+        codeFingerprints.clear();
+        for (const cell of cells) {
+          if (cell.code_fingerprint) {
+            const python = HashMap.getUnsafe(confirmed.cells, cell.id);
+            codeFingerprints.set(cell.id, {
+              python: python.code_fingerprint,
+              host: cell.code_fingerprint,
+            });
+          }
+        }
         let run: Run;
         if ("code" in request) {
           run = yield* host.client.execute({ ...mutation(), payload: request });
@@ -562,7 +506,7 @@ const connect = Effect.fnUntraced(function* (options: Options) {
         }
 
         if (run.runtime_id !== runtime.id) {
-          return yield* new Error({
+          return yield* new Kernel.Error({
             message: "The kernel restarted during submission.",
           });
         }
@@ -574,12 +518,12 @@ const connect = Effect.fnUntraced(function* (options: Options) {
         Effect.catchTag("PreconditionFailedProblem", (error) =>
           syncAndSubmit(error.document.version),
         ),
-        Effect.mapError(asError),
+        Effect.mapError(Kernel.asError),
       );
     });
 
-    return { ended, submit } satisfies Runtime;
-  }).pipe(Effect.mapError(asError), Effect.withSpan("Kernel.start"));
+    return { ended, submit } satisfies Kernel.Runtime;
+  }).pipe(Effect.mapError(Kernel.asError), Effect.withSpan("Kernel.start"));
 
   return {
     widgetClient: host.widgets.client,
@@ -589,30 +533,19 @@ const connect = Effect.fnUntraced(function* (options: Options) {
     restart,
     stop,
     events: Stream.fromQueue(events),
-    codeModeChanges: Stream.fromQueue(edits),
+    cellInsertions: Stream.fromQueue(cellInsertions),
   };
-}, Effect.mapError(asError));
-
-/** Opens a Python kernel in the caller's connection scope. */
-export interface Interface {
-  readonly open: (
-    options: Options,
-  ) => Effect.Effect<Connection, Error, Scope.Scope>;
-}
-
-export class Service extends Context.Service<Service, Interface>()(
-  "@marimo/Kernel",
-) {}
+}, Effect.mapError(Kernel.asError));
 
 /** Shares the host dependencies across notebooks while each connection owns its process. */
 export const layer = Layer.effect(
-  Service,
+  Kernel.Service,
   Effect.gen(function* () {
     const extension = yield* ExtensionContext.Service;
     const http = yield* HttpClient.HttpClient;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
-    const open = Effect.fn("Kernel.open")((options: Options) =>
+    const open = Effect.fn("Kernel.open")((options: Kernel.Options) =>
       connect(options).pipe(
         Effect.provideService(ExtensionContext.Service, extension),
         Effect.provideService(HttpClient.HttpClient, http),
@@ -620,6 +553,6 @@ export const layer = Layer.effect(
       ),
     );
 
-    return Service.of({ open });
+    return Kernel.Service.of({ open });
   }),
 );

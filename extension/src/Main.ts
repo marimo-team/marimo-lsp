@@ -12,6 +12,7 @@ import * as Commands from "./binding/Commands.ts";
 import * as LanguageServers from "./binding/LanguageServers.ts";
 import * as Controllers from "./binding/notebook/Controllers.ts";
 import * as GraphDiagnostics from "./binding/notebook/GraphDiagnostics.ts";
+import * as Host from "./binding/notebook/Host.ts";
 import * as OpenNotebooks from "./binding/notebook/OpenNotebooks.ts";
 import * as Renderer from "./binding/notebook/Renderer.ts";
 import * as Serializer from "./binding/notebook/Serializer.ts";
@@ -34,6 +35,7 @@ export const bindings = Layer.mergeAll(
 ).pipe(
   Layer.provide(Controllers.layer),
   Layer.provide(OpenNotebooks.layer),
+  Layer.provide(Host.layerWithSessions),
   Layer.provide(
     MarimoTools.layerWorker.pipe(Layer.provide(NodeWorker.layerPlatform)),
   ),

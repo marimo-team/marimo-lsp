@@ -1,11 +1,12 @@
 import * as NodePath from "node:path";
 
 import { expect } from "@effect/vitest";
+import { Kernel } from "@marimo-team/host";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Deferred, Effect, Fiber, FileSystem, Stream } from "effect";
 import { FetchHttpClient } from "effect/http";
 
-import * as Kernel from "../../../src/host/notebook/Kernel.ts";
+import * as PythonKernel from "../../../src/host/notebook/Kernel.ts";
 import * as HostProcess from "../../fake/HostProcess.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
 import * as TestEnvironment from "../../lib/TestEnvironment.ts";
@@ -14,7 +15,7 @@ const it = EffectTest.make(TestEnvironment.dependencies);
 
 const open = (options: Kernel.Options) =>
   Kernel.Service.use((kernels) => kernels.open(options)).pipe(
-    Effect.provide(Kernel.layer),
+    Effect.provide(PythonKernel.layer),
   );
 
 EffectTest.make(HostProcess.layer).effect(

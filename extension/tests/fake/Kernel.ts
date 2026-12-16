@@ -2,11 +2,10 @@
  * Supplies kernel event streams without launching a Python host.
  * @module
  */
+import { Kernel } from "@marimo-team/host";
 import * as S from "@marimo-team/host-protocol/Schemas";
 import { Deferred, Effect, Layer, Queue, Stream } from "effect";
 import { SecureRandom } from "effect/crypto";
-
-import * as Kernel from "../../src/host/notebook/Kernel.ts";
 
 export function connection(
   events: Stream.Stream<readonly Kernel.Event[]>,
@@ -27,7 +26,7 @@ export function connection(
     restart: Effect.die("Unexpected restart"),
     stop: Effect.die("Unexpected stop"),
     events,
-    codeModeChanges: Stream.empty,
+    cellInsertions: Stream.empty,
     ...overrides,
   };
 }

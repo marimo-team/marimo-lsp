@@ -9,6 +9,9 @@ catalogs:
     '@effect/platform-node':
       specifier: 4.2.0
       version: 4.2.0
+    '@effect/sql-sqlite-node':
+      specifier: 4.2.0
+      version: 4.2.0
     effect:
       specifier: 4.2.0
       version: 4.2.0
@@ -53,9 +56,15 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.1))
+      '@effect/sql-sqlite-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)
       '@marimo-team/frontend':
         specifier: link:../.cache/marimo/frontend
         version: link:../.cache/marimo/frontend
+      '@marimo-team/host':
+        specifier: workspace:*
+        version: link:../packages/host
       '@marimo-team/host-protocol':
         specifier: file:../.cache/marimo/packages/host-protocol
         version: file:.cache/marimo/packages/host-protocol
@@ -157,7 +166,7 @@ importers:
         version: 4.2.0
     devDependencies:
       '@effect/sql-sqlite-node':
-        specifier: 4.2.0
+        specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0)
       '@types/node':
         specifier: ^24.13.3

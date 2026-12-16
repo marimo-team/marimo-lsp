@@ -11,10 +11,9 @@
  * notebook share widget state.
  */
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import * as Widgets from "@marimo-team/host/Widgets";
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-
-import * as Widgets from "../widgets/Messages.ts";
 
 /** Identifies the renderer registered in the extension manifest. */
 export const rendererId = "marimo-renderer";

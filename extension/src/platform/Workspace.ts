@@ -155,7 +155,12 @@ interface Insertion {
   readonly cells: readonly CodeCell[];
 }
 
+/** Reads and writes bytes through the provider registered for each URI scheme. */
 export interface FileSystem {
+  /** Reads the saved file. Use the open document to include unsaved edits. */
+  readonly readFile: (
+    uri: vscode.Uri,
+  ) => Effect.Effect<Uint8Array, FileSystemError>;
   readonly writeFile: (
     uri: vscode.Uri,
     contents: Uint8Array,
@@ -223,6 +228,15 @@ export const layer = Layer.effect(
   Effect.sync(() => {
     const api = vscode.workspace;
 
+    const readFile = Effect.fn("Workspace.fs.readFile")(function* (
+      uri: vscode.Uri,
+    ) {
+      return yield* Effect.tryPromise({
+        try: () => api.fs.readFile(uri),
+        catch: (cause) => new FileSystemError({ cause }),
+      });
+    });
+
     const writeFile = Effect.fn("Workspace.fs.writeFile")(function* (
       uri: vscode.Uri,
       contents: Uint8Array,
@@ -280,6 +294,7 @@ export const layer = Layer.effect(
 
     return Service.of({
       fs: {
+        readFile,
         writeFile,
       },
       getWorkspaceFolders: Effect.sync(() => api.workspaceFolders ?? []),

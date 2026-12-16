@@ -7,7 +7,12 @@
  * so the model can attach the output to the right cell even if the execution
  * record arrives later.
  */
+import { Kernel } from "@marimo-team/host";
 import * as S from "@marimo-team/host-protocol/Schemas";
+import type {
+  Client as WidgetClient,
+  WidgetEvent,
+} from "@marimo-team/host/Widgets";
 import {
   Data,
   Deferred,
@@ -28,15 +33,9 @@ import { SecureRandom } from "effect/crypto";
 import type * as vscode from "vscode";
 
 import { LanguageId } from "../../constants.ts";
-import * as Kernel from "../../host/notebook/Kernel.ts";
-import { LocalCell } from "../../host/notebook/planCellEdit.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 import type * as Workspace from "../../platform/Workspace.ts";
 import type * as Environments from "../../python/Environments.ts";
-import type {
-  Client as WidgetClient,
-  WidgetEvent,
-} from "../../widgets/Messages.ts";
 import * as WidgetState from "../../widgets/State.ts";
 import { matchCells } from "./matchCells.ts";
 import { type Changes as RunChanges, ExecutionResult } from "./Run.ts";
@@ -65,7 +64,7 @@ function hasExecution(records: ExecutionRecords): records is ExecutionResult {
   return records.execution !== undefined;
 }
 
-const decodeCells = Schema.decodeUnknownEffect(Schema.Array(LocalCell));
+const decodeCells = Schema.decodeUnknownEffect(Schema.Array(S.CellInput));
 const Metadata = Schema.Record(Schema.String, Schema.Unknown);
 const CellSnapshot = Schema.Struct({
   id: S.CellId,
@@ -483,7 +482,7 @@ const makeNotebookState = Effect.fnUntraced(function* (
     };
   });
   const insertKernelCells = Effect.fnUntraced(
-    function* ({ order, created }: Kernel.CodeModeChange) {
+    function* ({ order, created }: Kernel.CellInsertion) {
       yield* refreshFromEditor;
       const existing = SubscriptionRef.getUnsafe(state).cells;
       const positions = new Map(existing.map((source, i) => [source.id, i]));
@@ -824,7 +823,7 @@ export const make = Effect.fnUntraced(function* (
       ),
       Effect.forkIn(child),
     );
-    yield* kernel.codeModeChanges.pipe(
+    yield* kernel.cellInsertions.pipe(
       Stream.runForEach((change) =>
         lock.withPermit(state.insertKernelCells(change)),
       ),

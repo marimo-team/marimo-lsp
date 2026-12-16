@@ -7,6 +7,7 @@
  * A webview reload replaces that editor's subscription. Closing the notebook
  * releases every connection for that document.
  */
+import type { Kernel } from "@marimo-team/host";
 import {
   Effect,
   Equal,
@@ -22,7 +23,6 @@ import { type RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 import type * as vscode from "vscode";
 
 import { NOTEBOOK_TYPE } from "../../constants.ts";
-import type * as Kernel from "../../host/notebook/Kernel.ts";
 import type * as Notebooks from "../../platform/Notebooks.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 import * as RendererProtocol from "../../renderer/Protocol.ts";

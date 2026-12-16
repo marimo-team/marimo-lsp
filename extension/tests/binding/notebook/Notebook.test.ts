@@ -1,11 +1,11 @@
 import { expect, it } from "@effect/vitest";
+import { Kernel } from "@marimo-team/host";
 import * as S from "@marimo-team/host-protocol/Schemas";
+import type { WidgetEvent } from "@marimo-team/host/Widgets";
 import { Deferred, Effect, HashMap, Option, Queue, Stream } from "effect";
 
 import * as Notebook from "../../../src/binding/notebook/Notebook.ts";
 import { NOTEBOOK_TYPE } from "../../../src/constants.ts";
-import * as Kernel from "../../../src/host/notebook/Kernel.ts";
-import type { WidgetEvent } from "../../../src/widgets/Messages.ts";
 import * as FakeKernel from "../../fake/Kernel.ts";
 import * as Fake from "../../fake/VsCode.ts";
 
@@ -39,14 +39,14 @@ it.effect("pasting a cell gives it a new ID and preserves the original", () =>
 
 const startNotebook = Effect.fnUntraced(function* (
   doc: Fake.NotebookDocument,
-  codeModeChanges: Stream.Stream<Kernel.CodeModeChange> = Stream.empty,
+  cellInsertions: Stream.Stream<Kernel.CellInsertion> = Stream.empty,
 ) {
   const kernelEvents = yield* Queue.unbounded<readonly Kernel.Event[]>();
   const kernels = Kernel.Service.of({
     open: () =>
       Effect.succeed(
         FakeKernel.connection(Stream.fromQueue(kernelEvents), {
-          codeModeChanges,
+          cellInsertions,
         }),
       ),
   });

@@ -28,9 +28,11 @@
       "outputLogs": "new-only"
     },
     "vscode-marimo#bundle": {
-      "dependsOn": ["^build", "build:frontend"],
+      "dependsOn": ["@marimo-team/tools#build", "build:frontend"],
       "outputs": ["dist/**"],
       "inputs": [
+        "$TURBO_ROOT$/packages/host/src/**",
+        "$TURBO_ROOT$/packages/host/package.json",
         "src/**",
         "scripts/run-turbo.mjs",
         "tsconfig.json",

@@ -32,16 +32,16 @@ import {
 import { initializePlugins } from "@marimo-team/frontend/unstable_internal/plugins/plugins.ts";
 import { useTheme } from "@marimo-team/frontend/unstable_internal/theme/useTheme.ts";
 import type { Base64String } from "@marimo-team/frontend/unstable_internal/utils/json/base64.ts";
-import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
-
-import type { MediaItem } from "../../src/renderer/Protocol.ts";
 import type {
   InvokeFunction,
   SetUIElementValues,
   SendModelValue,
   WidgetEvent,
-} from "../../src/widgets/Messages.ts";
+} from "@marimo-team/host/Widgets";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+
+import type { MediaItem } from "../../src/renderer/Protocol.ts";
 
 const tableExportLimitMiB = 50;
 

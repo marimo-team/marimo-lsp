@@ -3,6 +3,7 @@
  *
  * @module
  */
+import type * as Widgets from "@marimo-team/host/Widgets";
 import { Effect, Option, Schema } from "effect";
 import {
   type HttpBody,
@@ -10,8 +11,6 @@ import {
   type HttpClientError,
   HttpClientRequest,
 } from "effect/http";
-
-import type * as Widgets from "./Messages.ts";
 
 export type Client = Widgets.Client<
   HttpBody.HttpBodyError | HttpClientError.HttpClientError

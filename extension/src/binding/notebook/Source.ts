@@ -7,6 +7,7 @@ import { Effect, Layer, Schema, Stream } from "effect";
 
 import type { CommandRpc } from "../../commands/Protocol.ts";
 import * as VsCode from "../../platform/VsCode.ts";
+import * as Host from "./Host.ts";
 
 const pythonFile = { scheme: "file", language: "python" };
 
@@ -27,6 +28,7 @@ export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const code = yield* VsCode.Service;
     const tools = yield* MarimoTools.Service;
+    const host = yield* Host.Service;
     const sources = yield* VsCode.createContextKey(
       "marimo.notebookSources",
       Schema.Array(VsCode.Schema.Uri),
@@ -74,6 +76,9 @@ export const layer = Layer.effectDiscard(
         sources.set(uris).pipe(Effect.ignore({ log: true })),
       ),
       Stream.filter((uris) => uris.length > 0),
+      Stream.tap((uris) =>
+        Effect.forEach(uris, host.registerNotebook, { discard: true }),
+      ),
       Stream.runForEach(() => tools.preload.pipe(Effect.ignore({ log: true }))),
       Effect.forkScoped,
     );

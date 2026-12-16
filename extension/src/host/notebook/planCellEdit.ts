@@ -1,12 +1,8 @@
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
-import { Equal, Schema } from "effect";
+import type * as Schemas from "@marimo-team/host-protocol/Schemas";
+import { Equal } from "effect";
 
 type CellId = typeof Schemas.CellId.Type;
-export const LocalCell = Schema.Struct({
-  ...Schemas.CellInput.fields,
-  id: Schemas.CellId,
-});
-export type LocalCell = typeof LocalCell.Type;
+type CellInput = typeof Schemas.CellInput.Type;
 
 /** The host revision has an etag and normalized metadata for every cell. */
 type HostCell = Pick<
@@ -17,22 +13,23 @@ type HostCell = Pick<
 };
 
 /**
- * Plans the atomic edit that brings the kernel's confirmed cells up to date with VS Code.
+ * Plans one atomic edit against the last confirmed revision.
  *
- * Python can insert a cell before VS Code sees it. Only IDs the editor has
- * declared, including the initial blank cell, are eligible for deletion.
+ * The editor knows every cell in its base revision. Python can also create
+ * cells that the host has yet to receive. Keep those cells in place until
+ * the host includes them in a revision it sends back to Python.
  *
- * @param previous Cells in the order last confirmed by the kernel.
- * @param incoming Cells in editor order.
+ * @param previous Cells in the order last confirmed by the receiving host.
+ * @param incoming Cells in desired order.
  * @param orderEtag Order tag from the same revision as `previous`.
- * @param declared Cell IDs the editor has claimed on this connection.
+ * @param declaredIds IDs the caller may delete when absent from `incoming`.
  * @returns Changes to submit together, or an empty array when the cells already match.
  */
 export function planCellEdit(
   previous: readonly HostCell[],
-  incoming: readonly LocalCell[],
+  incoming: readonly CellInput[],
   orderEtag: string,
-  declared: ReadonlySet<CellId>,
+  declaredIds: ReadonlySet<CellId>,
 ) {
   const byId = new Map(previous.map((cell) => [cell.id, cell]));
   const changes: Array<typeof Schemas.Change.Type> = [];
@@ -69,7 +66,7 @@ export function planCellEdit(
   const retained = new Set(order);
   const remaining: CellId[] = [];
   for (const { id, etag } of previous) {
-    if (retained.has(id) || !declared.has(id)) remaining.push(id);
+    if (retained.has(id) || !declaredIds.has(id)) remaining.push(id);
     else changes.push({ kind: "delete_cell", id, base_etag: etag });
   }
   // Keep runtime-created cells before their next surviving editor anchor.
@@ -80,7 +77,7 @@ export function planCellEdit(
     if (retained.has(id)) {
       before.set(id, unanchored);
       unanchored = [];
-    } else if (!declared.has(id)) unanchored.push(id);
+    } else if (!declaredIds.has(id)) unanchored.push(id);
   }
   const merged = [
     ...order.flatMap((id) => [...(before.get(id) ?? []), id]),

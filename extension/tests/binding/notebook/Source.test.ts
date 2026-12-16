@@ -1,8 +1,10 @@
 import { expect } from "@effect/vitest";
+import { Catalog } from "@marimo-team/host";
 import * as MarimoTools from "@marimo-team/tools";
-import { Effect, Layer, Option, Ref } from "effect";
+import { Context, Effect, Layer, Option, Ref, Stream } from "effect";
 import { TestClock } from "effect/testing";
 
+import * as Host from "../../../src/binding/notebook/Host.ts";
 import * as Source from "../../../src/binding/notebook/Source.ts";
 import * as VsCode from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
@@ -15,6 +17,7 @@ it.effect(
     const code = yield* VsCode.Service;
     const preloaded = yield* Ref.make(false);
     const source = Source.layer.pipe(
+      Layer.provideMerge(Host.layer),
       Layer.updateService(MarimoTools.Service, (tools) => ({
         ...tools,
         preload: Ref.set(preloaded, true),
@@ -32,11 +35,18 @@ it.effect(
 
     yield* Effect.scoped(
       Effect.gen(function* () {
-        yield* Layer.build(source);
+        const catalog = Context.get(yield* Layer.build(source), Catalog.Client);
+        const listings = catalog.Events({ kinds: ["notebook"] }).pipe(
+          Stream.takeUntil((event) => event.event === "ready"),
+          Stream.filter((event) => event.event === "notebook"),
+          Stream.map((event) => event.data.notebook.id),
+          Stream.runCollect,
+        );
         yield* show("/script.py", "import marimo");
         yield* show("/other.py", "import marimo as m\napp = other.App()");
         yield* show("/comment.py", "# import marimo as m\napp = m.App()");
         expect(yield* Ref.get(preloaded)).toBe(false);
+        expect(yield* listings).toEqual([]);
 
         const app = yield* show("/app.py", "app = marimo.App()");
         expect(yield* Ref.get(preloaded)).toBe(true);
@@ -44,6 +54,7 @@ it.effect(
           "/alias.py",
           "import marimo as m\napp = m .App()",
         );
+        expect(yield* listings).toEqual([app.toString(), alias.toString()]);
         expect((yield* code.snapshot).executions.at(-1)?.args).toEqual([
           "marimo.notebookSources",
           [app, alias],

@@ -3,10 +3,9 @@
  *
  * @module
  */
+import { Kernel } from "@marimo-team/host";
 import * as S from "@marimo-team/host-protocol/Schemas";
 import { Effect, Option, Schema, Stream } from "effect";
-
-import * as Kernel from "../../host/notebook/Kernel.ts";
 
 /** An execution and the results the host has published for it so far. */
 export const ExecutionResult = Schema.Struct({

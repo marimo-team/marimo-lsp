@@ -370,6 +370,17 @@ const makeModel = Effect.fn(function* (options: Options, behavior: Behavior) {
     },
     workspace: {
       fs: {
+        readFile: (uri) =>
+          Effect.suspend(() => {
+            const file = files.get(uri.toString());
+            return file instanceof Uint8Array
+              ? Effect.succeed(file)
+              : Effect.fail(
+                  new Workspace.FileSystemError({
+                    cause: file ?? new Error("File not found"),
+                  }),
+                );
+          }),
         writeFile(uri: vscode.Uri, contents: Uint8Array) {
           return Effect.sync(() => {
             files.set(uri.toString(), contents);

@@ -7,9 +7,8 @@
  * messages. Custom model messages and function results go only to editors that
  * are already open.
  */
+import { WidgetEvent } from "@marimo-team/host/Widgets";
 import { HashMap, Option, Schema } from "effect";
-
-import { WidgetEvent } from "./Messages.ts";
 
 /** The widgets a newly opened editor needs, keyed by model or element ID. */
 export const State = Schema.Struct({
