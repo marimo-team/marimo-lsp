@@ -66,7 +66,7 @@ Do not update or conflate them unless the task explicitly requires it.
 
 - Python tests: `just test-py [args]`
 - Rust and notebook tools tests: `just test-tools`
-- Extension TypeScript tests: `just test-ts [args]`
+- Workspace Vitest tests: `just test-ts [args]`
 - User-facing VS Code behavior: `just test-vscode [args]`
 - Full lint: `just lint`
 

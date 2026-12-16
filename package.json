@@ -1,8 +1,21 @@
 {
   "name": "marimo-lsp",
   "private": true,
-  "packageManager": "pnpm@11.18.0",
+  "scripts": {
+    "build:tools": "turbo run build --filter=@marimo-team/tools",
+    "precheck": "pnpm build:tools",
+    "check": "effect-tsgo vp check && node extension/scripts/check-css-variables.mjs",
+    "pretest": "pnpm build:tools",
+    "test": "vp test run"
+  },
   "devDependencies": {
-    "turbo": "^2.10.8"
-  }
+    "@effect/tsgo": "0.78.0",
+    "@effect/vitest": "4.2.0",
+    "@oxlint/plugins": "1.97.0",
+    "@types/node": "^24.13.3",
+    "@vitest/coverage-istanbul": "5.1.2",
+    "turbo": "^2.10.8",
+    "vite-plus": "catalog:"
+  },
+  "packageManager": "pnpm@11.18.0"
 }

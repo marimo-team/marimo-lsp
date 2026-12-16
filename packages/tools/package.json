@@ -29,8 +29,7 @@
     "codegen": "node scripts/generate-rpcs.mts",
     "build": "node scripts/build-wasm.mjs && vp pack",
     "prepack": "pnpm run build",
-    "check": "cargo fmt --manifest-path rust/Cargo.toml --check && cargo clippy --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings && vp check",
-    "fix": "cargo fmt --manifest-path rust/Cargo.toml && vp fmt && vp check --fix",
+    "check": "cargo fmt --manifest-path rust/Cargo.toml --check && cargo clippy --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings && effect-tsgo vp check",
     "test": "cargo test --locked --manifest-path rust/Cargo.toml && vp test run"
   },
   "devDependencies": {

@@ -100,12 +100,13 @@ jobs:
       - &install-workspace
         run: pnpm install --frozen-lockfile
 
-      - name: Check notebook tools
-        run: pnpm -C packages/tools exec vp check
-
-      - name: Check extension and generated sources
+      - name: Check TypeScript and generated sources
+        # Both jobs use the downloaded tools build instead of rebuilding it locally.
+        env: &prebuilt-tools
+          pnpm_config_enable_pre_post_scripts: "false"
         run: |
-          pnpm -C extension check
+          pnpm -C extension check:marimo-source
+          pnpm check
           pnpm -C extension run codegen --check
 
   typescript-test:
@@ -160,11 +161,11 @@ jobs:
         id: sync
         run: uv sync --frozen --compile-bytecode
 
-      # Run the binaries directly so the pretest hooks don't rebuild the extension.
       - name: Run Vitest
+        env: *prebuilt-tools
         run: >-
-          pnpm -C extension exec vp test run --config ../vitest.config.mts
-          ${{ runner.os == 'Linux' && '--coverage --coverage.reportsDirectory=coverage/typescript-vitest --maxWorkers=2' || '' }}
+          pnpm test
+          ${{ runner.os == 'Linux' && '--coverage --maxWorkers=2' || '' }}
 
       - name: VS Code / Test
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.sync.outcome == 'success' }}

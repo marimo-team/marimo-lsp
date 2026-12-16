@@ -5,12 +5,10 @@ src/**
 node_modules/**
 scripts/**
 coverage/**
-lint/**
 *.vsix
 tsconfig.json
 .turbo/**
-vite.config.mjs
-vite.config.mts
+vite.config.*
 .tsbuildinfo
 .vscode-test
 .claude
