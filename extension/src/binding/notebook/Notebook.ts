@@ -812,12 +812,10 @@ export const make = Effect.fnUntraced(function* (
     yield* kernel.events.pipe(
       Stream.runForEach(
         Effect.fnUntraced(function* (batch) {
-          const previous = yield* Ref.getAndUpdate(
-            connectionState,
-            (current) =>
-              current === live && batch.some(Kernel.Event.$is("Exited"))
-                ? ConnectionState.Exited({ connection })
-                : current,
+          const previous = yield* Ref.getAndUpdate(connectionState, (current) =>
+            current === live && batch.some(Kernel.Event.$is("Exited"))
+              ? ConnectionState.Exited({ connection })
+              : current,
           );
           if (previous === live) {
             yield* state.receiveKernelEvents(batch, target.controllerId);

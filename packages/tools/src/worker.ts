@@ -17,11 +17,9 @@ const run = Effect.gen(function* () {
     RpcMessage.FromClientEncoded
   >();
   const handleRequest = yield* Library.makeHandler;
-  yield* runner.run((port, message) => {
-    if (message._tag === "Request") {
-      return runner.send(port, handleRequest(message));
-    }
-  });
+  yield* runner.run((port, message) =>
+    message._tag === "Request" ? runner.send(port, handleRequest(message)) : undefined,
+  );
 });
 
 void Effect.runPromise(run.pipe(Effect.scoped, Effect.provide(runnerLayer)));

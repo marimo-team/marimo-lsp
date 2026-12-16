@@ -7,7 +7,7 @@ default:
 # lint ---------------------------------------------------------------
 
 [group('lint')]
-lint: lint-py lint-ts
+lint: lint-py lint-rust lint-ts
 
 [group('lint')]
 lint-py:
@@ -15,13 +15,18 @@ lint-py:
     uv run ty check
 
 [group('lint')]
-lint-ts:
-    pnpm exec turbo run check
+lint-rust:
+    cargo fmt --manifest-path packages/tools/rust/Cargo.toml --check
+    cargo clippy --locked --manifest-path packages/tools/rust/Cargo.toml --all-targets -- -D warnings
+
+[group('lint')]
+lint-ts: _check-marimo-source
+    pnpm check
 
 # fix ----------------------------------------------------------------
 
 [group('fix')]
-fix: fix-py fix-ts
+fix: fix-py fix-rust fix-ts
 
 [group('fix')]
 fix-py:
@@ -29,36 +34,49 @@ fix-py:
     uv run ruff check --fix
 
 [group('fix')]
-fix-ts:
-    pnpm -r run fix
+fix-rust:
+    cargo fmt --manifest-path packages/tools/rust/Cargo.toml
+
+[group('fix')]
+fix-ts: _check-marimo-source
+    pnpm build:tools
+    pnpm exec effect-tsgo vp check --fix
 
 # test ---------------------------------------------------------------
 
 [group('test')]
-test: test-py test-tools test-ts
+test: test-py test-rust test-ts
+
+[group('test')]
+test-rust:
+    cargo test --locked --manifest-path packages/tools/rust/Cargo.toml
 
 [group('test')]
 test-tools:
-    pnpm exec turbo run test --filter=@marimo-team/tools
+    pnpm build:tools
+    pnpm -C packages/tools test
 
 [group('test')]
 test-py *args:
     uv run pytest {{args}}
 
 [group('test')]
-test-ts *args:
-    pnpm -C extension test {{args}}
+test-ts *args: _check-marimo-source
+    pnpm test {{args}}
 
 # Combine Vitest and VS Code hits in extension/coverage/typescript.
 [group('test')]
 coverage-ts:
-    just test-ts --coverage --coverage.reportsDirectory=coverage/typescript-vitest
+    just test-ts --coverage
     MARIMO_TEST_COVERAGE=coverage/typescript-vscode/coverage-final.json just test-vscode
     pnpm -C extension exec node scripts/coverage-report.mjs
 
 [group('test')]
 test-vscode *args:
     pnpm -C extension test:extension {{args}}
+
+_check-marimo-source:
+    pnpm -C extension check:marimo-source
 
 # build --------------------------------------------------------------
 

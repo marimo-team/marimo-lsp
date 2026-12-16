@@ -1,4 +1,4 @@
-import { defineConfig } from "vite-plus";
+import * as Vite from "vite-plus";
 
 // Each worker needs its own copy of Effect and its platform's WASM loader.
 const worker = {
@@ -7,8 +7,7 @@ const worker = {
   dts: false,
 };
 
-export default defineConfig({
-  lint: { options: { typeAware: true, typeCheck: true } },
+export default Vite.defineConfig({
   pack: [
     {
       entry: ["src/index.ts", "src/node.ts", "src/browser.ts"],

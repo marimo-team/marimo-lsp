@@ -210,7 +210,10 @@ export const layer = Layer.effect(
           item.command = command;
           return (status: Status | undefined) =>
             Effect.sync(() => {
-              if (!status) return item.hide();
+              if (!status) {
+                item.hide();
+                return;
+              }
               item.text = status.text;
               item.tooltip = status.tooltip;
               item.show();

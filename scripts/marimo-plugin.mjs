@@ -1,13 +1,5 @@
 // @ts-check
-import * as NodePath from "node:path";
-import * as NodeUrl from "node:url";
-
 import { definePlugin, defineRule } from "@oxlint/plugins";
-
-const extensionRoot = NodePath.resolve(
-  NodePath.dirname(NodeUrl.fileURLToPath(import.meta.url)),
-  "..",
-);
 
 const vscodeTypeOnly = defineRule({
   meta: {
@@ -48,24 +40,17 @@ const vscodeTypeOnly = defineRule({
             fix(fixer) {
               const sourceCode = context.sourceCode;
               const importText = sourceCode.getText(node);
-              return fixer.replaceText(
-                node,
-                importText.replace("import *", "import type *"),
-              );
+              return fixer.replaceText(node, importText.replace("import *", "import type *"));
             },
           });
           return;
         }
 
         // Check for named imports: import { ... } from "vscode"
-        const namedSpecifiers = node.specifiers.filter(
-          (s) => s.type === "ImportSpecifier",
-        );
+        const namedSpecifiers = node.specifiers.filter((s) => s.type === "ImportSpecifier");
         if (namedSpecifiers.length > 0) {
           // Check if all named specifiers are already type imports
-          const hasNonTypeImports = namedSpecifiers.some(
-            (s) => s.importKind !== "type",
-          );
+          const hasNonTypeImports = namedSpecifiers.some((s) => s.importKind !== "type");
           if (hasNonTypeImports) {
             const names = namedSpecifiers.map((s) => s.local.name).join(", ");
             context.report({
@@ -77,10 +62,7 @@ const vscodeTypeOnly = defineRule({
               fix(fixer) {
                 const sourceCode = context.sourceCode;
                 const importText = sourceCode.getText(node);
-                return fixer.replaceText(
-                  node,
-                  importText.replace("import {", "import type {"),
-                );
+                return fixer.replaceText(node, importText.replace("import {", "import type {"));
               },
             });
           }
@@ -88,9 +70,7 @@ const vscodeTypeOnly = defineRule({
         }
 
         // Check for default imports: import vscode from "vscode"
-        const defaultSpecifier = node.specifiers.find(
-          (s) => s.type === "ImportDefaultSpecifier",
-        );
+        const defaultSpecifier = node.specifiers.find((s) => s.type === "ImportDefaultSpecifier");
         if (defaultSpecifier) {
           context.report({
             node: defaultSpecifier,
@@ -101,10 +81,7 @@ const vscodeTypeOnly = defineRule({
             fix(fixer) {
               const sourceCode = context.sourceCode;
               const importText = sourceCode.getText(node);
-              return fixer.replaceText(
-                node,
-                importText.replace(/^import\s+/, "import type "),
-              );
+              return fixer.replaceText(node, importText.replace(/^import\s+/, "import type "));
             },
           });
         }
@@ -156,14 +133,6 @@ const effectArchitecture = defineRule({
   },
   create(context) {
     const filename = context.filename.replaceAll("\\", "/");
-    // Production code only; tests live outside src/.
-    const relative = NodePath.relative(
-      extensionRoot,
-      context.filename,
-    ).replaceAll("\\", "/");
-    if (!relative.startsWith("src/")) {
-      return {};
-    }
     const imports = new Map();
     /**
      * Whether `node` names the Effect module `module`, either through a
@@ -226,11 +195,7 @@ const effectArchitecture = defineRule({
         }
       },
       PropertyDefinition(node) {
-        if (
-          node.static &&
-          node.key.type === "Identifier" &&
-          node.key.name === "layer"
-        ) {
+        if (node.static && node.key.type === "Identifier" && node.key.name === "layer") {
           context.report({ node, messageId: "layer" });
         }
       },

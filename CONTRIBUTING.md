@@ -32,7 +32,7 @@ You can run a single suite or file while iterating.
 ```sh
 just test-tools
 just test-py tests/test_notebook_host.py
-just test-ts tests/binding/notebook/Serializer.test.ts
+just test-ts extension/tests/binding/notebook/Serializer.test.ts
 just test-vscode --label extension --run tests/vscode/ruff.test.cjs
 ```
 

@@ -1,3 +1,5 @@
+import * as NodePath from "node:path";
+
 import { NodeServices } from "@effect/platform-node";
 import * as Vitest from "@effect/vitest";
 import * as MarimoTools from "@marimo-team/tools";
@@ -9,6 +11,7 @@ import { NOTEBOOK_TYPE } from "../../../src/constants.ts";
 import * as VsCode from "../../../src/platform/VsCode.ts";
 import * as VsCodeTest from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
+import * as TestEnvironment from "../../lib/TestEnvironment.ts";
 
 const it = EffectTest.make(
   Serializer.layer.pipe(
@@ -35,7 +38,10 @@ it.live(
       ChildProcess.make(
         "uv",
         ["run", "--frozen", "python", "-m", "tests.notebook_sessions"],
-        { cwd: "..", stderr: "inherit" },
+        {
+          cwd: NodePath.dirname(TestEnvironment.extensionDir),
+          stderr: "inherit",
+        },
       ),
     );
     const sessions: Record<string, { source: string; saved: string }> =

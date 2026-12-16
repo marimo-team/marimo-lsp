@@ -5,7 +5,7 @@ packages:
 catalog:
   "@effect/platform-node": 4.2.0
   effect: 4.2.0
-  vite-plus: 1.4.0
+  vite-plus: 1.10.0
 
 allowBuilds:
   esbuild: true
@@ -13,10 +13,6 @@ overrides:
   # platform-node's shared implementation must support the pinned Effect runtime.
   "@effect/platform-node>@effect/platform-node-shared": 4.2.0
   "@marimo-team/host-protocol>effect": 4.2.0
-  vite: npm:@voidzero-dev/vite-plus-core@1.4.0
-  vitest: 5.0.5
-peerDependencyRules:
-  allowedVersions:
-    # The Vite+ alias reports its own package version instead of Vite's.
-    vite: 1.4.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
+  vitest: 5.1.2
 verifyDepsBeforeRun: warn

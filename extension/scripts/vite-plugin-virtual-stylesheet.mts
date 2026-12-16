@@ -1,4 +1,4 @@
-import type { Plugin } from "vite";
+import type { Plugin } from "vite-plus";
 
 /**
  * Inlines the compiled stylesheet as a string via virtual module.

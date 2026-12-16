@@ -23,7 +23,7 @@ async function readCoverage(suite) {
 
 const coverageMap = await readCoverage("vitest");
 const editor = await readCoverage("vscode");
-// Vitest includes untested files and owns the exclusions in vite.config.mts.
+// Vitest includes untested files and owns the exclusions in vite.config.ts.
 const sources = new Set(coverageMap.files());
 editor.filter((file) => sources.has(file));
 coverageMap.merge(editor);
