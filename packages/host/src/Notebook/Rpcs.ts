@@ -34,7 +34,11 @@ export const Rpcs = RpcGroup.make(
     },
     primaryKey: (payload) => payload.key,
     success: Schemas.Notebook,
-    error: Schema.Union([Problems.NotFoundProblem, Problems.ConflictProblem]),
+    error: Schema.Union([
+      Problems.NotFoundProblem,
+      Problems.ConflictProblem,
+      Problems.ForbiddenProblem,
+    ]),
   }),
   // notebook.update
   /**
@@ -69,9 +73,13 @@ export const Rpcs = RpcGroup.make(
   /**
    * Applies an ordered batch of changes as one edit.
    *
-   * Each change sees preceding changes in the batch. The host checks etags
-   * against the starting revision. A stale etag rejects the whole edit and
-   * `PreconditionFailedProblem.index` identifies the first failing change.
+   * Each change sees preceding changes in the batch. The host checks cell
+   * and order etags against the starting revision. A stale etag rejects the
+   * batch and `PreconditionFailedProblem.index` identifies the failing change.
+   *
+   * When replacing an entire draft, pass `expectedEtag` from the document
+   * you read. This also catches edits to cells outside the batch. A mismatch
+   * fails before the first change with index zero and a null cell.
    *
    * The reply pairs the resulting document with the final version, etag
    * and fingerprint of each edited cell. Deleted cells map to `null`.
@@ -80,6 +88,8 @@ export const Rpcs = RpcGroup.make(
     payload: {
       id: Schemas.NotebookId,
       changes: Schemas.EditRequest.fields.changes,
+      /** Rejects the edit if the current document etag differs. */
+      expectedEtag: Schema.optional(Schemas.Etag),
       key: Schema.String,
     },
     primaryKey: (payload) => payload.key,
@@ -117,10 +127,15 @@ export const Rpcs = RpcGroup.make(
     /**
      * Streams a notebook's current records and subsequent changes.
      *
+     * Opening the stream can trigger the first load. If storage finds
+     * competing drafts, resolve the `ConflictProblem` and subscribe again.
+     *
      * Without a cursor the stream starts with a snapshot. A valid cursor
      * resumes with changes since that position, which may omit intermediate
      * versions of a record. A `reset` precedes a replacement snapshot when
      * the host can no longer resume. Both paths reach `ready` before live events.
+     *
+     * Use `Notebook.revisions` for complete revisions in display order.
      */
     Rpc.make("Events", {
       payload: {
@@ -135,7 +150,7 @@ export const Rpcs = RpcGroup.make(
         identity: Schema.optional(Schema.String),
       },
       success: Experimental.Notebook.StreamEvent,
-      error: Problems.Common,
+      error: Schema.Union([...Problems.Common.members, Problems.ConflictProblem]),
       stream: true,
     }),
   );

@@ -2,8 +2,8 @@
  * Creates and edits notebooks and streams changes to their readers.
  * @module
  *
- * Every call names a notebook by ID. Use `idOf` when creating a notebook
- * or look up an existing notebook in the catalog.
+ * Use `idOf` when creating a notebook. For a listed notebook, use the ID
+ * from the catalog. The host loads its contents on first access.
  *
  * Each write commits the notebook changes and its reply in one SQLite
  * transaction. The host then publishes the changes and updates the catalog.
@@ -151,7 +151,13 @@ const handlers = Rpcs.toLayer(
         }
         notebook = yield* catalog.Notebook({ id });
         const contents = yield* storage.load(notebook);
-        const document = yield* Document.make(id, contents.cells, contents.appConfig);
+        const cells = yield* Effect.forEach(
+          contents.cells,
+          Effect.fnUntraced(function* (cell) {
+            return { ...cell, id: cell.id ?? Schemas.CellId.make(yield* Id.make("cell")) };
+          }),
+        );
+        const document = yield* Document.make(id, cells, contents.appConfig);
         yield* records.put(Notebooks, notebook);
         for (const cell of HashMap.values(document.cells)) yield* records.put(Cells, cell);
         yield* records.put(Documents, {
@@ -171,6 +177,23 @@ const handlers = Rpcs.toLayer(
       return { records, notebook };
     });
 
+    const openDocument = Effect.fnUntraced(function* (
+      operation: "notebook.edit" | "notebook.save",
+      { id, expectedEtag }: { id: NotebookId; expectedEtag?: typeof Schemas.Etag.Type | undefined },
+    ) {
+      const { records } = yield* openNotebook(id, operation);
+      const record = Option.getOrThrow(yield* records.get(Documents, id));
+      if (expectedEtag !== undefined && expectedEtag !== record.etag) {
+        return yield* new Problems.PreconditionFailedProblem({
+          detail: "The document has changed since it was read.",
+          index: 0,
+          cell: null,
+          document: record,
+        });
+      }
+      return { records, record };
+    });
+
     return Rpcs.of({
       Events: (payload) => {
         if (payload.cursor === "") {
@@ -188,7 +211,12 @@ const handlers = Rpcs.toLayer(
         return readers.follow(streamName(payload.id), filters, open);
       },
       Create: Effect.fnUntraced(function* (payload) {
-        yield* catalog.Project({ id: payload.project });
+        const project = yield* catalog.Project({ id: payload.project });
+        if (!project.operations.includes("notebook.create")) {
+          return yield* new Problems.ForbiddenProblem({
+            detail: "This project does not allow notebook creation.",
+          });
+        }
         const id = payload.id;
         const records = yield* makeRecords(id);
         if (
@@ -227,8 +255,7 @@ const handlers = Rpcs.toLayer(
         return yield* records.clear;
       }),
       Edit: Effect.fnUntraced(function* (payload) {
-        const records = (yield* openNotebook(payload.id, "notebook.edit")).records;
-        const record = Option.getOrThrow(yield* records.get(Documents, payload.id));
+        const { records, record } = yield* openDocument("notebook.edit", payload);
         const applied = yield* Document.apply(
           Document.fromRecords(record, yield* records.all(Cells)),
           payload.changes,
@@ -245,16 +272,7 @@ const handlers = Rpcs.toLayer(
         return { document: applied.document.record, cells: applied.cells };
       }),
       Save: Effect.fnUntraced(function* (payload) {
-        const records = (yield* openNotebook(payload.id, "notebook.save")).records;
-        const record = Option.getOrThrow(yield* records.get(Documents, payload.id));
-        if (payload.expectedEtag !== undefined && payload.expectedEtag !== record.etag) {
-          return yield* new Problems.PreconditionFailedProblem({
-            detail: "The document has changed since it was read.",
-            index: 0,
-            cell: null,
-            document: record,
-          });
-        }
+        const { records, record } = yield* openDocument("notebook.save", payload);
         if (storage) {
           const snapshot = yield* records.open(undefined);
           yield* storage.save(payload.id, snapshot.events, {
@@ -296,3 +314,69 @@ export const layer = Layer.effect(
   Client,
   RpcTest.makeClient(Rpcs, { spanPrefix: "Notebook", disableFatalDefects: true }),
 ).pipe(Layer.provide(layerRpcHandlers));
+
+/** Pairs the accepted document with the source of every cell in display order. */
+export interface Revision {
+  /** Pass `etag` to `Edit` as `expectedEtag` to guard against concurrent edits. */
+  readonly document: typeof Schemas.Document.Type;
+  /** The cell at each index has the ID at the same index in `document.order`. */
+  readonly cells: ReadonlyArray<typeof Schemas.Cell.Type & { readonly code: string }>;
+}
+
+/**
+ * Streams the current revision followed by each complete document update.
+ *
+ * The first value includes all cells received before `ready`. Later values
+ * include all changes through the corresponding `document` event. Use
+ * {@link getRevision} for a single read. If a slow reader's queue fills, the
+ * stream ends after draining and a new subscription reads a fresh snapshot.
+ */
+export const revisions = (client: typeof Client.Service, id: NotebookId) =>
+  Stream.suspend(() => {
+    const cells = new Map<string, typeof Schemas.Cell.Type>();
+    let document: typeof Schemas.Document.Type | undefined;
+    let live = false;
+    return client.Events({ id, kinds: ["document", "cell"] }).pipe(
+      Stream.map((event): Revision | undefined => {
+        switch (event.event) {
+          case "cell":
+            cells.set(event.data.cell.id, event.data.cell);
+            return undefined;
+          case "cell.removed":
+            cells.delete(event.data.id);
+            return undefined;
+          case "document":
+            document = event.data.document;
+            if (!live) return undefined;
+            break;
+          case "ready":
+            live = true;
+            break;
+          default:
+            return undefined;
+        }
+        if (!document) throw new Error("Missing notebook document");
+        return {
+          document,
+          cells: document.order.map((id) => {
+            const cell = cells.get(id);
+            if (!cell || cell.code === null) throw new Error("Missing local cell source");
+            return { ...cell, code: cell.code };
+          }),
+        };
+      }),
+      Stream.filter((revision) => revision !== undefined),
+    );
+  });
+
+/**
+ * Reads the current accepted revision and closes the subscription.
+ *
+ * Use {@link revisions} to keep following the document as clients edit it.
+ */
+export const getRevision = Effect.fn("Notebook.getRevision")(function* (
+  client: typeof Client.Service,
+  id: NotebookId,
+) {
+  return yield* revisions(client, id).pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
+});

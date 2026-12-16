@@ -394,6 +394,42 @@ it.layer(layerClients.pipe(Layer.provideMerge(layerDatabase)), {
     }),
   );
 
+  it.effect("a reader sees a move and a source edit as one revision", () =>
+    Effect.gen(function* () {
+      const notebook = yield* Notebook.Client;
+      const id = yield* seed(notebook);
+      const reader = yield* Stream.toQueue(Notebook.revisions(notebook, id), { capacity: 1 });
+      const initial = yield* Queue.take(reader);
+      const edited = yield* notebook.Edit({
+        id,
+        key: "move-and-edit",
+        expectedEtag: initial.document.etag,
+        changes: decodeChanges(
+          { kind: "set_order", order: ["b", "a"], base_etag: "*" },
+          { kind: "replace_cell", cell: { id: "b", code: "b = 2" }, base_etag: "*" },
+        ),
+      });
+
+      const next = yield* Queue.take(reader);
+      Vitest.expect(next.document).toEqual(edited.document);
+      Vitest.expect(next.cells).toMatchObject([
+        { id: "b", code: "b = 2" },
+        { id: "a", code: "a = 1" },
+      ]);
+      Vitest.expect(yield* Notebook.getRevision(notebook, id)).toEqual(next);
+
+      const stale = yield* Effect.flip(
+        notebook.Edit({ ...add(id, "c", "stale"), expectedEtag: initial.document.etag }),
+      );
+      Vitest.expect(stale).toMatchObject({
+        _tag: "PreconditionFailedProblem",
+        document: edited.document,
+        cell: null,
+        index: 0,
+      });
+    }),
+  );
+
   it.effect("an edit that changes nothing writes nothing", () =>
     Effect.gen(function* () {
       const notebook = yield* Notebook.Client;
@@ -869,7 +905,7 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
     const execution = Schemas.ExecutionId.make("ex");
     const contents = {
       saved: true,
-      cells: [{ id: cell, code: "42" }],
+      cells: [{ id: cell, code: "42" }, { code: "x = 1" }],
       appConfig: { width: "full" },
       executions: [
         {
@@ -926,6 +962,13 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
       const initial = snapshots.first.find((event) => event.event === "document")?.data.document;
       Vitest.assert.isDefined(initial);
       Vitest.expect(initial.app_config).toEqual(contents.appConfig);
+      const generated = initial.order[1];
+      Vitest.expect(initial.order).toEqual([cell, Vitest.expect.any(String)]);
+      Vitest.expect(generated).not.toBe(cell);
+      Vitest.expect(snapshots.first).toContainEqual({
+        event: "execution",
+        data: { execution: contents.executions[0] },
+      });
       const edited = yield* notebook.Edit(add(id, "b", "edit"));
       Vitest.expect(edited.document.saved_etag).toBe(initial.etag);
       const snapshot = yield* readInitialEvents(notebook, { id });
@@ -937,7 +980,9 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
         document: { ...edited.document, saved_etag: edited.document.etag },
         cells: {},
       });
-      Vitest.expect(yield* since(notebook, id, before)).toBe("document v2 [a, b] (save)");
+      Vitest.expect(yield* since(notebook, id, before)).toBe(
+        `document v2 [a, ${generated}, b] (save)`,
+      );
       Vitest.expect(yield* notebook.Save(request)).toEqual(result);
       Vitest.expect(save).toHaveBeenCalledExactlyOnceWith(id, snapshot, {
         key: "save",

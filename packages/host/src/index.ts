@@ -1,15 +1,14 @@
 /**
- * Provides the experimental notebook host's client APIs.
+ * Shares notebook revisions across clients in one process.
  * @module
  *
- * Use `Catalog.Client` to find notebooks and `Notebook.Client` to edit them.
- * The notebook handlers use the catalog client to publish listing changes.
+ * Use `Catalog.Client` to find a notebook and `Notebook.revisions` to read it.
+ * An editor can keep a local draft. Other clients see its changes only after
+ * `Notebook.Client.Edit` accepts them.
  *
- * To keep notebooks across host restarts, supply a file path in place of `:memory:`.
- *
- * A host can list files with `Catalog.PutNotebook` before reading them.
- * Include `Layer.succeed(Notebook.Storage, storage)` below to load each
- * notebook on first access and write snapshots on save.
+ * A host can register a file with `Catalog.Client.PutNotebook` before reading it.
+ * Provide `Notebook.Storage` to load the file on first access and write snapshots
+ * on save. Later reads use SQLite, including when an editor reopens the file.
  *
  * @example
  * ```ts

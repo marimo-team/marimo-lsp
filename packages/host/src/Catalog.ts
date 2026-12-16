@@ -2,9 +2,9 @@
  * Lists the projects and notebooks available on a host.
  * @module
  *
- * Editors use `Events` and `Project` to discover notebooks. The notebook host
- * calls `PutNotebook` and `RemoveNotebook` after committing a change. A failed
- * call can leave a listing out of date.
+ * A listing gives clients the ID and available operations without loading
+ * any cells. The host publishes listing changes after committing a notebook
+ * change. A failed catalog update can leave a listing out of date.
  */
 import * as Experimental from "@marimo-team/host-protocol/experimental";
 import * as Host from "@marimo-team/host-protocol/Host";
@@ -105,6 +105,18 @@ export class Client extends Context.Service<
   RpcClient.RpcClient<RpcGroup.Rpcs<typeof Rpcs>>
 >()("@marimo/host/Catalog/Client") {}
 
+/**
+ * Sets the operations the host advertises when the catalog starts.
+ *
+ * The default project allows creation only if `notebook.create` is included
+ * when the project is created. Each notebook listing carries its own operations.
+ * For example, a host that leaves saves to an editor can advertise just
+ * `notebook.edit` on both the host and its listings.
+ */
+export class Operations extends Context.Service<Operations, readonly string[]>()(
+  "@marimo/host/Catalog/Operations",
+) {}
+
 const hostId = "host";
 
 // The ownership chain determines snapshot order.
@@ -128,7 +140,10 @@ export const layerRpcHandlers = Rpcs.toLayer(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* Records.setup;
-    const operations = ["notebook.create", ...defaultOperations];
+    const operations = Option.getOrElse(yield* Effect.serviceOption(Operations), () => [
+      "notebook.create",
+      ...defaultOperations,
+    ]);
 
     const readers = Readers.make<typeof Host.StreamEvent.Type>();
     const records = yield* Records.make("catalog", {
@@ -150,7 +165,7 @@ export const layerRpcHandlers = Rpcs.toLayer(
             root: null,
             status: "indexed",
             message: null,
-            operations: ["notebook.create"],
+            operations: operations.filter((op) => op === "notebook.create"),
           });
         }),
       ),
