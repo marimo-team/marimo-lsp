@@ -1,5 +1,4 @@
 import * as NodeFs from "node:fs";
-import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 
 import tailwindcss from "@tailwindcss/vite";
@@ -50,14 +49,14 @@ export default Vite.defineConfig({
     {
       name: "notebook-tools",
       applyToEnvironment: ({ name }) => name === "extension",
-      writeBundle() {
+      generateBundle() {
         const tools = import.meta.resolve("@marimo-team/tools");
-        const { outDir } = this.environment.config.build;
-        for (const name of ["worker-node.mjs", "marimo_wasm_bg.wasm"]) {
-          NodeFs.copyFileSync(
-            new URL(name, tools),
-            NodePath.join(outDir, name),
-          );
+        for (const fileName of ["worker-node.mjs", "marimo_wasm_bg.wasm"]) {
+          this.emitFile({
+            type: "asset",
+            fileName,
+            source: NodeFs.readFileSync(new URL(fileName, tools)),
+          });
         }
       },
     },
