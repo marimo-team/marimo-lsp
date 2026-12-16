@@ -150,11 +150,14 @@ const handlers = Rpcs.toLayer(
           return yield* new Problems.NotFoundProblem({ detail: `No notebook with id ${id}.` });
         }
         notebook = yield* catalog.Notebook({ id });
-        const source = yield* storage.load(id);
+        const source = yield* storage.load(notebook);
         const document = yield* Document.make(id, source.cells, source.appConfig);
         yield* records.put(Notebooks, notebook);
         for (const cell of HashMap.values(document.cells)) yield* records.put(Cells, cell);
-        yield* records.put(Documents, { ...document.record, saved_etag: document.record.etag });
+        yield* records.put(Documents, {
+          ...document.record,
+          saved_etag: source.saved ? document.record.etag : null,
+        });
         for (const execution of source.executions ?? []) yield* records.put(Executions, execution);
         for (const output of source.outputs ?? []) yield* records.put(Outputs, output);
         for (const entry of source.console ?? []) yield* records.put(Console, entry);

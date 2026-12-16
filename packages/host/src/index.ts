@@ -7,8 +7,9 @@
  *
  * To keep notebooks across host restarts, supply a file path in place of `:memory:`.
  *
- * To load and save notebooks in an external store, include
- * `Layer.succeed(Notebook.Storage, storage)` in the list of layers below.
+ * A host can list files with `Catalog.PutNotebook` before reading them.
+ * Include `Layer.succeed(Notebook.Storage, storage)` below to load each
+ * notebook on first access and write snapshots on save.
  *
  * @example
  * ```ts

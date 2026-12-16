@@ -17,6 +17,8 @@ type StreamEvent = typeof Experimental.Notebook.StreamEvent.Type;
 export interface Source {
   readonly cells: ReadonlyArray<typeof Schemas.CellInput.Type>;
   readonly appConfig?: typeof Schemas.Document.Type.app_config;
+  /** Set to false for a draft so `saved_etag` stays null until the first save. */
+  readonly saved: boolean;
   readonly executions?: ReadonlyArray<typeof Schemas.Execution.Type>;
   readonly outputs?: ReadonlyArray<typeof Schemas.Output.Type>;
   readonly console?: ReadonlyArray<typeof Schemas.Console.Type>;
@@ -26,11 +28,12 @@ interface Interface {
   /**
    * Reads a listed notebook the first time the host needs its contents.
    *
-   * The host computes versions and etags from the source. A failed load
-   * leaves the notebook unopened so the next request can try again.
+   * The listing supplies the project ID and path, if any. Once the host
+   * commits the initial revision, subsequent requests read from SQLite.
+   * If the load fails, the next request can try again.
    */
   readonly load: (
-    id: NotebookId,
+    listing: typeof Schemas.Notebook.Type,
   ) => Effect.Effect<Source, Problems.NotFoundProblem | Problems.InternalProblem>;
 
   /**
