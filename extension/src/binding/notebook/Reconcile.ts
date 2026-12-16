@@ -1,0 +1,187 @@
+/**
+ * Reconciles an editor's cells with a complete host revision.
+ * @module
+ *
+ * The base records the last agreed value of each cell and the cell order.
+ * It can differ from every revision the host has stored. If we submit A
+ * while another client edits B, the base advances for A alone. The editor
+ * still needs to receive B.
+ */
+import type * as Schemas from "@marimo-team/host-protocol/Schemas";
+import { Data, Equal, Result, Struct } from "effect";
+
+import { planCellEdit } from "../../host/notebook/planCellEdit.ts";
+
+type CellId = typeof Schemas.CellId.Type;
+
+/** The editable fields of a cell with a known identity and visible source. */
+export type Cell = Pick<typeof Schemas.Cell.Type, "id" | "name" | "config"> & {
+  readonly code: string;
+};
+
+type Cells = readonly Cell[];
+type CellConflict = "presence" | keyof ReturnType<typeof fields>;
+type Host = {
+  readonly document: Pick<typeof Schemas.Document.Type, "order_etag">;
+  readonly cells: readonly (Cell & Pick<typeof Schemas.Cell.Type, "etag">)[];
+};
+
+/**
+ * Describes one step toward agreement.
+ *
+ * On success, use `baseOnSuccess` for the next pass. On rejection, keep
+ * the previous base. Always read both sides again, since the user can
+ * keep typing and other clients can edit while a request is in flight.
+ */
+export type Decision = Data.TaggedEnum<{
+  /** Both sides already agree. */
+  Ready: { base: Cells };
+  /** Apply the differences to the observed editor, then verify the result. */
+  ApplyToEditor: { cells: Cells; baseOnSuccess: Cells };
+  /** Submit one edit. Wait for its reply and a host revision at least that recent. */
+  SubmitToHost: {
+    changes: readonly (typeof Schemas.Change.Type)[];
+    baseOnSuccess: Cells;
+  };
+  /** Preserve both sides. A null cell ID identifies an order conflict. */
+  Conflict: {
+    cellId: CellId | null;
+    field: "order" | CellConflict;
+  };
+}>;
+
+export const Decision = Data.taggedEnum<Decision>();
+
+// Host versions, etags and editor handles have no bearing on content equality.
+function editable({ id, code, name, config }: Cell): Cell {
+  return { id, code: code.replace(/\r\n?/g, "\n"), name, config };
+}
+
+function fields({ code, name, config }: Cell) {
+  return { code, name, ...config };
+}
+
+// Each field is a scalar. Treat the entire source as one field.
+function mergeFields<A extends object>(base: A, editor: A, host: A) {
+  const merged = { ...host };
+  for (const key of Struct.keys(base)) {
+    if (editor[key] === base[key]) continue;
+    if (host[key] !== base[key] && host[key] !== editor[key]) {
+      return Result.fail(key);
+    }
+    merged[key] = editor[key];
+  }
+  return Result.succeed(merged);
+}
+
+function mergeCell(
+  base: Cell | undefined,
+  editor: Cell | undefined,
+  host: Cell | undefined,
+): Result.Result<Cell | undefined, CellConflict> {
+  if (Equal.equals(editor, host) || Equal.equals(host, base)) {
+    return Result.succeed(editor);
+  }
+  if (Equal.equals(editor, base)) return Result.succeed(host);
+  // A deletion raced an edit, or both sides created different cells with one ID.
+  if (!base || !editor || !host) return Result.fail("presence");
+
+  const result = mergeFields(fields(base), fields(editor), fields(host));
+  return Result.map(result, ({ code, name, ...config }) => ({
+    id: base.id,
+    code,
+    name,
+    config,
+  }));
+}
+
+function mergeOrder(base: CellId[], editor: CellId[], host: CellId[]) {
+  if (Equal.equals(editor, host) || Equal.equals(host, base)) return editor;
+  if (Equal.equals(editor, base)) return host;
+
+  // Python can insert cells while the user moves or deletes their neighbours.
+  // Keep each insertion before the next surviving cell, or at the end.
+  const known = new Set(base);
+  const existing = host.filter((id) => known.has(id));
+  if (!Equal.equals(existing, base)) return undefined;
+  const retained = new Set(editor);
+  const before = new Map<CellId, CellId[]>();
+  let pending: CellId[] = [];
+  for (const id of host) {
+    if (!known.has(id)) {
+      if (retained.has(id)) return undefined;
+      pending.push(id);
+    } else if (retained.has(id) && pending.length) {
+      before.set(id, pending);
+      pending = [];
+    }
+  }
+  return [
+    ...editor.flatMap((id) => [...(before.get(id) ?? []), id]),
+    ...pending,
+  ];
+}
+
+function byId(cells: Cells) {
+  return new Map(cells.map((cell) => [cell.id, editable(cell)]));
+}
+
+/**
+ * Plans one operation from three snapshots in display order.
+ *
+ * Supply a unique ID per cell and preserve it across moves. The planner
+ * applies incoming changes first so a later replacement includes fields
+ * edited by another client. A conflict holds back the entire batch.
+ */
+export function plan(base: Cells, editor: Cells, host: Host): Decision {
+  const previous = byId(base);
+  const local = byId(editor);
+  const remote = byId(host.cells);
+  if (
+    previous.size !== base.length ||
+    local.size !== editor.length ||
+    remote.size !== host.cells.length
+  ) {
+    return Decision.Conflict({ cellId: null, field: "order" });
+  }
+  const merged = new Map<CellId, Cell>();
+  for (const id of new Set([
+    ...previous.keys(),
+    ...local.keys(),
+    ...remote.keys(),
+  ])) {
+    const result = mergeCell(previous.get(id), local.get(id), remote.get(id));
+    if (Result.isFailure(result)) {
+      return Decision.Conflict({ cellId: id, field: result.failure });
+    }
+    if (result.success) merged.set(id, result.success);
+  }
+
+  const order = mergeOrder(
+    [...previous.keys()],
+    [...local.keys()],
+    [...remote.keys()],
+  );
+  if (!order) return Decision.Conflict({ cellId: null, field: "order" });
+  const cells: Cell[] = [];
+  for (const id of order) {
+    const cell = merged.get(id);
+    if (!cell) return Decision.Conflict({ cellId: id, field: "presence" });
+    cells.push(cell);
+  }
+  if (!Equal.equals(cells, [...local.values()])) {
+    return Decision.ApplyToEditor({
+      cells,
+      baseOnSuccess: [...remote.values()],
+    });
+  }
+  const changes = planCellEdit(
+    host.cells,
+    cells,
+    host.document.order_etag,
+    new Set(remote.keys()),
+  );
+  return changes.length
+    ? Decision.SubmitToHost({ changes, baseOnSuccess: cells })
+    : Decision.Ready({ base: cells });
+}
