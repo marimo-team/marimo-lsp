@@ -83,6 +83,7 @@ patch = ["subprocess"]
 branch = true
 
 [tool.coverage.report]
+include = ["extension/resources/host/*"]
 show_missing = true
 skip_covered = false
 exclude_also = [
