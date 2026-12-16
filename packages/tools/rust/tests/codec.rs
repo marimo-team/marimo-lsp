@@ -65,6 +65,74 @@ def area():
 }
 
 #[test]
+fn reads_notebook_wrappers_by_python_syntax() {
+    let source = r#"import marimo as m
+app = m .App()
+
+with app .setup:
+    import math
+
+@ app.function
+def f():
+    return 1
+
+@app .cell(column=0x2)
+def _():
+    x = f()
+
+app ._unparsable_cell("y =", column=1_000)
+"#;
+    let notebook = call_ok("Decode", json!(source));
+    assert_eq!(notebook["setup"]["code"], "import math");
+    let cells = &notebook["cells"];
+    assert_eq!(cells[0]["name"], "*f");
+    assert_eq!(cells[0]["code"], "def f():\n    return 1");
+    assert_eq!(cells[1]["config"]["column"], 2);
+    assert_eq!(cells[2]["config"]["column"], 1000);
+    assert_eq!(cells[2]["code"], "y =");
+    assert_eq!(
+        call_ok("Decode", call_ok("Encode", notebook.clone())),
+        notebook
+    );
+}
+
+#[test]
+fn rejects_unsupported_cell_decorators_and_options() {
+    for decorator in [
+        "other.cell",
+        "app.function_extra",
+        "app.cell(True)",
+        "app.cell()()",
+        "app.cell(column=1j)",
+        "app.cell(column=1e999)",
+        "app.cell(column=2 + 3)",
+    ] {
+        let source =
+            format!("import marimo\napp = marimo.App()\n@{decorator}\ndef _():\n    x = 1\n");
+        assert_eq!(
+            call("Decode", json!(source))["_tag"],
+            "Failure",
+            "{decorator}"
+        );
+    }
+}
+
+#[test]
+fn markdown_preserves_prefixes_escapes_and_interpolation() {
+    let source = encode_cells(&[
+        r#"mo.md(Fr'α\n{{x}}')"#,
+        r#"mo.md(f'{x}')"#,
+        r#"mo.md('a' 'b')"#,
+    ]);
+    assert!(
+        source.contains("mo.md(Fr\"\"\"\n    α\\n{{x}}\n    \"\"\")"),
+        "{source}"
+    );
+    assert!(source.contains("mo.md(f'{x}')"));
+    assert!(source.contains("mo.md('a' 'b')"));
+}
+
+#[test]
 fn accepts_formatting_variations_in_the_main_guard() {
     for guard in [
         "if __name__ == '__main__':\n    app.run()",
@@ -95,6 +163,15 @@ fn rejects_main_guards_that_would_lose_code_on_save() {
         let source = format!("import marimo\napp = marimo.App()\n{guard}\n");
         assert_eq!(call("Decode", json!(source))["_tag"], "Failure", "{guard}");
     }
+}
+
+#[test]
+fn quotes_annotations_that_depend_on_cell_bindings() {
+    let source = encode_cells(&["a: list[int] = []\nb: list[Item] = []", "a, b"]);
+    assert!(
+        source.contains(r#"def _(a: list[int], b: "list[Item]"):"#),
+        "{source}"
+    );
 }
 
 #[test]

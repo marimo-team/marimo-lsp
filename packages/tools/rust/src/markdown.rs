@@ -1,11 +1,13 @@
 //! Format a standalone `mo.md` call without evaluating Python.
 
-use ruff_python_ast::{Expr, ExprCall, InterpolatedStringElement, Stmt};
+use ruff_python_ast::{
+    Expr, ExprCall, InterpolatedStringElement, Stmt, StringFlags, StringLikePart,
+};
 use ruff_python_parser::parse_module;
-use ruff_text_size::Ranged;
+use ruff_text_size::{Ranged, TextRange};
 
 /// Accepts a single literal argument, including an f-string without substitutions.
-fn markdown_literal(body: &[Stmt]) -> Option<(&ExprCall, &str)> {
+fn markdown_literal(body: &[Stmt]) -> Option<(&ExprCall, &str, StringLikePart<'_>)> {
     let [Stmt::Expr(stmt)] = body else {
         return None;
     };
@@ -17,20 +19,21 @@ fn markdown_literal(body: &[Stmt]) -> Option<(&ExprCall, &str)> {
     {
         return None;
     }
-    let text = match call.arguments.args.as_slice() {
-        [Expr::StringLiteral(s)] if !s.value.is_implicit_concatenated() => s.value.to_str(),
-        [Expr::FString(s)] if !s.value.is_implicit_concatenated() => {
-            let mut parts = s.value.elements();
-            let (Some(InterpolatedStringElement::Literal(literal)), None) =
-                (parts.next(), parts.next())
-            else {
+    let (text, part): (&str, StringLikePart) = match call.arguments.args.as_slice() {
+        [Expr::StringLiteral(s)] => {
+            let part = s.as_single_part_string()?;
+            (&part.value, part.into())
+        }
+        [Expr::FString(s)] => {
+            let part = s.as_single_part_fstring()?;
+            let [InterpolatedStringElement::Literal(literal)] = &*part.elements else {
                 return None;
             };
-            &literal.value
+            (&literal.value, part.into())
         }
         _ => return None,
     };
-    Some((call, text))
+    Some((call, text, part))
 }
 
 // marimo dedents the first line separately. Two trailing spaces are a hard break.
@@ -68,20 +71,15 @@ pub(crate) fn format_call(code: &str) -> Option<String> {
         return None;
     }
     let parsed = parse_module(code).ok()?;
-    let (call, original) = markdown_literal(&parsed.syntax().body)?;
+    let (call, original, part) = markdown_literal(&parsed.syntax().body)?;
     let original = dedent(original);
     if original.is_empty() {
         return None;
     }
-    let literal = &code[call.arguments.args[0].range()];
-    let (prefix, quoted) = literal.split_at(literal.find(['"', '\''])?);
-    let quote_len = if quoted.starts_with("\"\"\"") || quoted.starts_with("'''") {
-        3
-    } else {
-        1
-    };
-    let body = dedent(&quoted[quote_len..quoted.len() - quote_len]);
-    let quote = if body.contains("\"\"\"") && !quoted.starts_with("\"\"\"") {
+    let flags = part.flags();
+    let prefix = &code[TextRange::at(part.start(), flags.prefix().text_len())];
+    let body = dedent(&code[part.content_range()]);
+    let quote = if body.contains("\"\"\"") && flags.quote_str() != "\"\"\"" {
         "'''"
     } else {
         "\"\"\""
