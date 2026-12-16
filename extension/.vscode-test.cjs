@@ -56,7 +56,7 @@ const profiles = VsCodeTest.defineConfig([
 ]);
 const coveragePath = process.env.MARIMO_TEST_COVERAGE;
 if (coveragePath) {
-  module.exports = import("./scripts/build-extension.mjs").then(
+  module.exports = import("./scripts/build-coverage.mjs").then(
     async (Build) => {
       // Both hosts share one instrumented build and a fresh set of counters.
       const buildDir = await Build.buildForCoverage();

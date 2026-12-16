@@ -15,30 +15,23 @@
       "outputs": ["dist/**", "rust/target/bindings/**"],
       "outputLogs": "new-only"
     },
-    "vscode-marimo#build:renderer": {
-      "outputs": ["dist/renderer/**"],
+    "vscode-marimo#bundle": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"],
       "inputs": [
-        "src/renderer/**",
-        "src/widgets/Messages.ts",
+        "src/**",
         "scripts/run-turbo.mjs",
         "scripts/vite-plugin-virtual-stylesheet.mts",
         "tsconfig.json",
         "vite.config.ts",
         "package.json"
       ],
-      "env": ["NODE_ENV", "BUILD_NODE_VERSION", "MARIMO_FRONTEND_SOURCE_HASH"],
-      "outputLogs": "new-only"
-    },
-    "vscode-marimo#build:extension": {
-      "dependsOn": ["^build"],
-      "outputs": [
-        "dist/extension.js",
-        "dist/extension.js.map",
-        "dist/worker-node.mjs",
-        "dist/marimo_wasm_bg.wasm"
+      "env": [
+        "NODE_ENV",
+        "BUILD_NODE_VERSION",
+        "MARIMO_FRONTEND_SOURCE_HASH",
+        "MARIMO_TOOLS_DIGEST"
       ],
-      "inputs": ["src/**/*.ts", "scripts/build-extension.mjs", "tsconfig.json", "package.json"],
-      "env": ["BUILD_NODE_VERSION", "MARIMO_FRONTEND_SOURCE_HASH", "MARIMO_TOOLS_DIGEST"],
       "outputLogs": "new-only"
     }
   }
