@@ -2,6 +2,9 @@ name: Build notebook tools
 
 on:
   workflow_call:
+    outputs:
+      digest:
+        value: ${{ jobs.marimo-tools.outputs.digest }}
 
 jobs:
   marimo-tools:
@@ -9,33 +12,30 @@ jobs:
     runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
     permissions:
       contents: read
-    defaults:
-      run:
-        working-directory: packages/@marimo-team-tools
+    outputs:
+      digest: ${{ steps.upload.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
       - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
-        with:
-          package_json_file: packages/@marimo-team-tools/package.json
       - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
         with:
           node-version-file: .node-version
           cache: pnpm
-          cache-dependency-path: packages/@marimo-team-tools/pnpm-lock.yaml
 
-      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2
-        with:
-          tool: just
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: packages/@marimo-team-tools/rust
-          cache-directories: packages/@marimo-team-tools/.cache/wasm-tools
+          workspaces: packages/tools/rust
+          cache-directories: packages/tools/.cache/wasm-tools
 
-      - run: just setup
-      - run: just lint test
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      - run: pnpm --filter @marimo-team/tools install --frozen-lockfile
+      - run: pnpm run setup && pnpm run codegen --check && pnpm build
+        working-directory: packages/tools
+      - run: pnpm check && pnpm test
+        working-directory: packages/tools
+      - id: upload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: marimo-tools
-          path: packages/@marimo-team-tools/dist
+          path: packages/tools/dist
           if-no-files-found: error

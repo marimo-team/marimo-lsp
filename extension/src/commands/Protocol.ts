@@ -2,7 +2,9 @@
  * Declares the extension's commands and their VS Code menu entries.
  * @module
  *
- * Run `just codegen` to update contributes.commands and contributes.menus.
+ * Register the handler under the same command ID in ../binding/Commands.ts.
+ * The Command Palette can invoke it without the argument a menu supplies.
+ * Run `just codegen` to update the commands and menus in package.json.
  */
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";

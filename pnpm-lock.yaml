@@ -4,6 +4,18 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+catalogs:
+  default:
+    '@effect/platform-node':
+      specifier: 4.2.0
+      version: 4.2.0
+    effect:
+      specifier: 4.2.0
+      version: 4.2.0
+    vite-plus:
+      specifier: 1.4.0
+      version: 1.4.0
+
 overrides:
   '@effect/platform-node>@effect/platform-node-shared': 4.2.0
   '@marimo-team/host-protocol>effect': 4.2.0
@@ -14,8 +26,14 @@ importers:
 
   .:
     devDependencies:
+      turbo:
+        specifier: ^2.10.8
+        version: 2.11.10
+
+  extension:
+    devDependencies:
       '@effect/platform-node':
-        specifier: 4.2.0
+        specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.1))
       '@effect/tsgo':
         specifier: 0.63.0
@@ -28,13 +46,13 @@ importers:
         version: link:../.cache/marimo/frontend
       '@marimo-team/host-protocol':
         specifier: file:../.cache/marimo/packages/host-protocol
-        version: file:../.cache/marimo/packages/host-protocol
+        version: file:.cache/marimo/packages/host-protocol
       '@marimo-team/openapi':
         specifier: link:../.cache/marimo/packages/openapi
         version: link:../.cache/marimo/packages/openapi
       '@marimo-team/tools':
-        specifier: link:../packages/@marimo-team-tools
-        version: link:../packages/@marimo-team-tools
+        specifier: workspace:*
+        version: link:../packages/tools
       '@oxlint/plugins':
         specifier: ^1.77.0
         version: 1.90.0
@@ -90,7 +108,7 @@ importers:
         specifier: ^3.1.0
         version: 3.1.0(supports-color@8.1.1)
       effect:
-        specifier: 4.2.0
+        specifier: 'catalog:'
         version: 4.2.0
       esbuild:
         specifier: ^0.28.1
@@ -122,14 +140,14 @@ importers:
       react-dom:
         specifier: ^19.2.8
         version: 19.3.1(react@19.3.1)
-      turbo:
-        specifier: ^2.10.8
-        version: 2.11.10
+      smol-toml:
+        specifier: ^1.4.2
+        version: 1.9.1
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@1.4.0
         version: '@voidzero-dev/vite-plus-core@1.4.0(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.0)'
       vite-plus:
-        specifier: 1.4.0
+        specifier: 'catalog:'
         version: 1.4.0(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-istanbul@5.0.5)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(esbuild@0.28.2)(happy-dom@20.14.6)(jiti@2.7.0)(playwright@1.62.1)(typescript@6.0.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
@@ -140,6 +158,24 @@ importers:
       vscode-languageserver-types:
         specifier: 3.18.6
         version: 3.18.6
+
+  packages/tools:
+    devDependencies:
+      '@effect/platform-browser':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0)
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.1))
+      '@types/node':
+        specifier: 24.19.2
+        version: 24.19.2
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.0
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.4.0(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-istanbul@5.0.5)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(esbuild@0.28.2)(happy-dom@20.14.6)(jiti@2.7.0)(playwright@1.62.1)(typescript@6.0.3)(yaml@2.9.0)
 
 packages:
 
@@ -231,6 +267,11 @@ packages:
 
   '@blazediff/core@1.10.0':
     resolution: {integrity: sha512-AOQff0zgR7cGsZL+4E7hVkmujoPUpm0J9xzWGWZj5wCjd3gmxESXAPfKyuzs93VdpQNFhHlBhfOjrcZ+XTERtQ==}
+
+  '@effect/platform-browser@4.2.0':
+    resolution: {integrity: sha512-9rU28t5eEv7tJR+NMIZc6NlrCTtflaKtK2Jnfffkz7LU10Z0ZSI204q3O4R8lyLjRl3OmIyz7g+xXSoM1TcglQ==}
+    peerDependencies:
+      effect: ^4.2.0
 
   '@effect/platform-node-shared@4.2.0':
     resolution: {integrity: sha512-jDUwIMXXv+K0cGVg/3P/rFeDNbmPZw1gMwLBXIl8YWo4tExNtE2BI6fSpiFG2ivF8vQ80ee9IZZ0D2YMoTXIEg==}
@@ -476,8 +517,8 @@ packages:
   '@jsr/std__semver@1.0.8':
     resolution: {integrity: sha512-YhkykPU2Majz66e+rQbP0okYc7kKv+U32aguLPCXZZAL+vEVmBA+khHjPHhLBpWR073gzU3WHqGRgB7a/aXCjg==, tarball: https://npm.jsr.io/~/11/@jsr/std__semver/1.0.8.tgz}
 
-  '@marimo-team/host-protocol@file:../.cache/marimo/packages/host-protocol':
-    resolution: {directory: ../.cache/marimo/packages/host-protocol, type: directory}
+  '@marimo-team/host-protocol@file:.cache/marimo/packages/host-protocol':
+    resolution: {directory: .cache/marimo/packages/host-protocol, type: directory}
 
   '@opentelemetry/api@1.9.1':
     resolution: {integrity: sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q==}
@@ -2334,6 +2375,10 @@ packages:
     resolution: {integrity: sha512-2wcC/oGxHis/BoHkkPwldgiPSYcpZK3JU28WoMVv55yHJgcZ8rlXvuG9iZggz+sU1d4bRgIGASwyWqjxu3FM0g==}
     engines: {node: '>=18'}
 
+  smol-toml@1.9.1:
+    resolution: {integrity: sha512-j7WyPdf0CJoutMzMoPLF/bVXHtKZIT9Rb4eGeEbWw8X2t5oirjPgpL+OpaENZrILYaXqYwnVH+qgUwVbl+pUJQ==}
+    engines: {node: '>= 18'}
+
   source-map-js@1.2.2:
     resolution: {integrity: sha512-KGj/8Y43x35aZVDtt+J4mK1hoLGHULMYfSkODJNQjNDC3oW1PqPoxMwo0pLUsWM/UEGzON/NxeHywEfNXNP3Vw==}
     engines: {node: '>=0.10.0'}
@@ -2548,18 +2593,6 @@ packages:
     resolution: {integrity: sha512-si7QWI6zUMq56bESFvagtmzMdGOtoxfR+Sez11Mobfc7tm+VkUckk9bW2UeffTGVUbOksxmSw0AA2gs8g71NCQ==}
     engines: {node: '>=12'}
 
-  ws@8.22.0:
-    resolution: {integrity: sha512-Ydggc987+RO0AnWtZ/7Wq9FtNvcrL1b/RO0ud9mWjUPgDrsAAwQSF51sm2hm1XofbU/4jkpGEsLFsZZxU+1DOg==}
-    engines: {node: '>=10.0.0'}
-    peerDependencies:
-      bufferutil: ^4.0.1
-      utf-8-validate: '>=5.0.2'
-    peerDependenciesMeta:
-      bufferutil:
-        optional: true
-      utf-8-validate:
-        optional: true
-
   ws@8.23.1:
     resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
@@ -2715,6 +2748,10 @@ snapshots:
   '@bcoe/v8-coverage@1.0.2': {}
 
   '@blazediff/core@1.10.0': {}
+
+  '@effect/platform-browser@4.2.0(effect@4.2.0)':
+    dependencies:
+      effect: 4.2.0
 
   '@effect/platform-node-shared@4.2.0(effect@4.2.0)':
     dependencies:
@@ -2886,7 +2923,7 @@ snapshots:
 
   '@jsr/std__semver@1.0.8': {}
 
-  '@marimo-team/host-protocol@file:../.cache/marimo/packages/host-protocol':
+  '@marimo-team/host-protocol@file:.cache/marimo/packages/host-protocol':
     dependencies:
       effect: 4.2.0
 
@@ -3831,7 +3868,7 @@ snapshots:
       buffer-image-size: 0.6.4
       entities: 7.0.1
       whatwg-mimetype: 3.0.0
-      ws: 8.22.0
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -4369,6 +4406,8 @@ snapshots:
       mrmime: 2.0.1
       totalist: 3.0.1
 
+  smol-toml@1.9.1: {}
+
   source-map-js@1.2.2: {}
 
   std-env@4.3.0: {}
@@ -4597,8 +4636,6 @@ snapshots:
       ansi-styles: 6.2.3
       string-width: 5.1.2
       strip-ansi: 7.2.0
-
-  ws@8.22.0: {}
 
   ws@8.23.1: {}
 

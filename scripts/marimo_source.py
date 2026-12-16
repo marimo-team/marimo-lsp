@@ -88,21 +88,12 @@ def prepare(checkout: Path = CHECKOUT) -> None:
     git = _require_command("git")
     pnpm = _require_command("pnpm")
 
-    checkout.parent.mkdir(parents=True, exist_ok=True)
-    git_directory = checkout / ".git"
-    if checkout.exists() and not git_directory.is_dir():
+    if checkout.exists() and not (checkout / ".git").is_dir():
         msg = f"Refusing to replace non-Git path {checkout}"
         raise SourcePreparationError(msg)
-    if not git_directory.is_dir():
-        _run(
-            git,
-            "clone",
-            "--depth=1",
-            "--filter=blob:none",
-            "--no-checkout",
-            MARIMO_REPOSITORY,
-            str(checkout),
-        )
+    if not checkout.exists():
+        _run(git, "init", "--quiet", str(checkout))
+        _run(git, "remote", "add", "origin", MARIMO_REPOSITORY, cwd=checkout)
 
     origin = _run(git, "remote", "get-url", "origin", cwd=checkout, capture=True)
     if origin != MARIMO_REPOSITORY:
@@ -122,28 +113,24 @@ def prepare(checkout: Path = CHECKOUT) -> None:
         ),
         cwd=checkout,
     )
-    _run(git, "checkout", "--detach", "--force", "FETCH_HEAD", cwd=checkout)
-    _run(git, "reset", "--hard", "FETCH_HEAD", cwd=checkout)
-    _run(git, "clean", "-ffdx", cwd=checkout)
-
-    _run(pnpm, "install", "--frozen-lockfile", cwd=checkout)
     _run(
-        pnpm,
-        "--recursive",
-        "--filter",
-        "./packages/*",
-        "codegen",
-        cwd=checkout,
-    )
-    _run(
-        pnpm,
-        "--recursive",
-        "--filter",
-        "./packages/*",
-        "build",
-        cwd=checkout,
+        git, "checkout", "--detach", "--no-overwrite-ignore", "FETCH_HEAD", cwd=checkout
     )
     check(checkout)
+
+    # The frontend already includes the client. The extension also imports
+    # host-protocol directly. Only llm-info needs generated files after install.
+    _run(
+        pnpm,
+        "--filter",
+        "@marimo-team/frontend...",
+        "--filter",
+        "@marimo-team/host-protocol",
+        "install",
+        "--frozen-lockfile",
+        cwd=checkout,
+    )
+    _run(pnpm, "--filter", "@marimo-team/llm-info", "codegen", cwd=checkout)
 
 
 def main() -> None:

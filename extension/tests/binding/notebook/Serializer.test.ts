@@ -23,6 +23,8 @@ const token = {
   onCancellationRequested: () => ({ dispose() {} }),
 };
 
+// Add a notebook under tests/fixtures/notebooks as a .txt file. The pinned
+// marimo release supplies the expected output, so only the input belongs here.
 it.live(
   "matches marimo's saved source for fixtures and tutorials",
   Effect.fn(function* () {

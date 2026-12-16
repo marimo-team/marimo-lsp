@@ -1,0 +1,8 @@
+{
+  "name": "marimo-lsp",
+  "private": true,
+  "packageManager": "pnpm@11.18.0",
+  "devDependencies": {
+    "turbo": "^2.10.8"
+  }
+}

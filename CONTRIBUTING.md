@@ -1,98 +1,40 @@
 ## Quick Start
 
-1. Open this project in VS Code
-2. Press `F5` to launch a new VS Code window with the extension loaded
-3. Open a marimo notebook (or create a new one)
+Install [uv](https://docs.astral.sh/uv/), [pnpm](https://pnpm.io/),
+[just](https://just.systems/) and [rustup](https://rustup.rs/).
+Run `just setup` from the repository root, then open the folder in VS Code.
 
-## Development
+Press **F5** to build and launch the extension. The first build compiles
+the notebook tools to WebAssembly. To build without launching VS Code,
+run `just build`.
 
-Repository development requires [uv](https://docs.astral.sh/uv/),
-[pnpm](https://pnpm.io/), [just](https://just.systems/), and [rustup](https://rustup.rs/).
-The extension uses the local build of `@marimo-team/tools`. After changing
-the package, run `just build` in `packages/@marimo-team-tools`.
+## Where to make a change
 
-**Quickstart**
+- **Notebook files and analysis** belong in [the notebook tools](packages/tools/).
+  Opening, editing and saving a notebook must work without a Python kernel.
+  The [serializer test](extension/tests/binding/notebook/Serializer.test.ts)
+  checks that saved files match what marimo writes.
+- **Editor behavior** belongs in the [VS Code extension](extension/src/).
+  Start with the [command declarations](extension/src/commands/Protocol.ts)
+  for commands and menus. See the [Effect guide](docs/effect-guide.md)
+  for services and tests.
+- **Cell execution** runs in the [Python host](extension/resources/host/)
+  using the interpreter the user selected. It may have an older version
+  of marimo than the one bundled with the extension.
 
-```sh
-cd marimo-lsp
-just setup
-code .
-# Press `F5` in VS Code (or "Run and Debug" > "Run Extension" in the UI).
-```
+## Testing
 
-### Pre-commit Hooks
+Run `just lint` and `just test` from the repository root. For changes that
+depend on VS Code itself, also run `just test-vscode`.
 
-To install pre-commit hooks:
-
-```sh
-uvx pre-commit install
-```
-
-This will run linting and formatting checks automatically before each commit.
-
-### VS Code commands
-
-Edit [the command RPCs](extension/src/commands/Protocol.ts) to change a command
-or its menus. Use the full VS Code command ID (e.g. `marimo.debugCell`) as
-both the RPC tag and the handler key in `extension/src/binding/Commands.ts`.
-Attach VS Code metadata with `rpc.pipe(Command.contribute(metadata))`.
-It checks that the payload schema accepts the argument each menu supplies
-and allows `undefined` for the Command Palette.
-
-Run `just codegen` and commit the resulting changes to
-`extension/package.json`. CI checks that `contributes.commands` and
-`contributes.menus` match the RPC annotations. All other manifest fields
-remain hand-written.
-
-### Common Commands
-
-This project uses [just](https://just.systems/) for common development tasks.
-Run `just --list` to see all recipes, grouped into `lint`, `fix`, `test`,
-`build`, and `setup`. Highlights:
-
-| Command            | Action                                          |
-| ------------------ | ----------------------------------------------- |
-| `just lint`        | Lint + typecheck everything (py + ts)           |
-| `just fix`         | Autofix + format everything (py + ts)           |
-| `just test`        | Run all tests (`test-py` + `test-ts`)           |
-| `just test-vscode` | VS Code extension integration tests (slow)      |
-| `just coverage-ts` | Combine Vitest and VS Code extension coverage   |
-| `just build`       | Bundle the extension                            |
-
-Open `extension/coverage/typescript/lcov-report/index.html` to browse the combined report.
-The `typescript-vitest` and `typescript-vscode` directories under `coverage/`
-contain each suite’s results. The renderer runs in a separate webview and is excluded.
-
-Recipes that wrap pytest or vitest forward trailing args:
+You can run a single suite or file while iterating.
 
 ```sh
-just test-py -v                    # pytest with verbose output
-just test-py tests/test_foo.py     # specific test file
-just test-ts --watch               # vitest in watch mode
-```
-
-The `extension` profile runs the full VS Code suite with ty. The `pyrefly`
-profile repeats the notebook type checker test with Pyrefly. Use `--label`
-to select one profile. With `--run` alone, both profiles run the specified file.
-
-```sh
+just test-tools
+just test-py tests/test_notebook_host.py
+just test-ts tests/binding/notebook/Serializer.test.ts
 just test-vscode --label extension --run tests/vscode/ruff.test.cjs
-just test-vscode --label pyrefly
 ```
 
-## Architecture
-
-The VS Code extension uses the Rust and TypeScript package in
-`packages/@marimo-team-tools/` to read, write, and analyze notebooks. Running
-cells uses the Python host in `extension/resources/host/` in the selected
-interpreter. Start from these entry points:
-
-- VS Code extension: `extension/src/extension.ts`
-- Effect layer composition: `extension/src/Main.ts`
-
-Use the source tree to discover individual modules; their names and locations
-change as the architecture evolves.
-
-## Effect (Extension)
-
-See the [extension Effect guide](docs/effect-guide.md).
+Run `just --list` for all recipes. To install the optional Git hooks,
+run `uvx pre-commit install`.

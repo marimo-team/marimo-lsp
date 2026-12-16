@@ -1,6 +1,9 @@
 /**
  * Defines the notebook data and operations shared by TypeScript and Rust.
  * @module
+ *
+ * After changing a schema, run `just codegen`. Implement new operations
+ * on `Library` in rust/src/lib.rs. The generator owns the `RpcHandler` trait.
  */
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
