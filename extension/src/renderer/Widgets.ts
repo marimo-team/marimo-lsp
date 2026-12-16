@@ -16,13 +16,12 @@ export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const rpc = yield* Client.Service;
     const runPromise = yield* FiberSet.makeRuntimePromise();
+    const submit = <E>(request: Effect.Effect<void, E>) =>
+      runPromise(Effect.as(request, null));
     const disconnect = MarimoFrontend.connectWidgets({
-      sendFunctionRequest: (request) =>
-        runPromise(rpc.InvokeFunction(request).pipe(Effect.as(null))),
-      sendComponentValues: (request) =>
-        runPromise(rpc.SetUIElementValues(request).pipe(Effect.as(null))),
-      sendModelValue: (request) =>
-        runPromise(rpc.SendModelValue(request).pipe(Effect.as(null))),
+      sendFunctionRequest: (request) => submit(rpc.InvokeFunction(request)),
+      sendComponentValues: (request) => submit(rpc.SetUIElementValues(request)),
+      sendModelValue: (request) => submit(rpc.SendModelValue(request)),
     });
     yield* Effect.addFinalizer(() => Effect.sync(disconnect));
 

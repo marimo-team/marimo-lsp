@@ -9,23 +9,23 @@ import type * as vscode from "vscode-notebook-renderer";
 import * as MarimoFrontend from "#marimo-frontend";
 
 import * as Client from "./Client.ts";
-import type * as Protocol from "./Protocol.ts";
+import type * as Output from "./Output.ts";
 import * as Webview from "./Webview.ts";
 import * as Widgets from "./Widgets.ts";
 
 import frontendStyles from "#marimo-frontend/index.css?raw";
 import styles from "./styles.css?inline";
 
-const renderMedia = Effect.fn("Renderer.renderMedia")(function* (
-  element: HTMLDivElement,
-  items: Stream.Stream<Protocol.MediaItem>,
-) {
-  const output = MarimoFrontend.createOutput(element);
-  yield* Effect.addFinalizer(() => Effect.sync(output.dispose));
-  yield* Stream.runForEach(items, (item) =>
-    Effect.sync(() => output.render(item)),
-  );
-}, Effect.scoped);
+const renderMedia: Output.RenderMedia = Effect.fn("Renderer.renderMedia")(
+  function* (element, items) {
+    const output = MarimoFrontend.createOutput(element);
+    yield* Effect.addFinalizer(() => Effect.sync(output.dispose));
+    yield* Stream.runForEach(items, (item) =>
+      Effect.sync(() => output.render(item)),
+    );
+  },
+  Effect.scoped,
+);
 
 const mount = Effect.fn("Renderer.mount")(function* (
   context: vscode.RendererContext<unknown>,

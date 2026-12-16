@@ -135,11 +135,9 @@ export async function applyWidgetEvent(event: WidgetEvent): Promise<void> {
       UI_ELEMENT_REGISTRY.removeElementsByCell(event.cellId as CellId);
       return;
   }
-  /* oxlint-enable typescript/no-unsafe-type-assertion */
 
   // SAFETY: The kernel supplies the model ID and base64 buffers. marimo
   // validates the ID, decodes the buffers and only reads the buffer paths.
-  /* oxlint-disable typescript/no-unsafe-type-assertion */
   const send = (message: ModelLifecycle["message"]): Promise<void> =>
     handleWidgetMessage(WIDGET_REGISTRY, {
       model_id: event.modelId as ModelLifecycle["model_id"],
@@ -149,19 +147,16 @@ export async function applyWidgetEvent(event: WidgetEvent): Promise<void> {
   if (event._tag === "ModelClosed") {
     return send({ method: "close" });
   }
+  const buffers = event.buffers as Base64String[];
   if (event._tag === "ModelMessage") {
-    return send({
-      method: "custom",
-      content: event.content,
-      buffers: event.buffers as Base64String[],
-    });
+    return send({ method: "custom", content: event.content, buffers });
   }
 
   const message = {
     method: event._tag === "ModelOpened" ? "open" : "update",
     state: event.state,
     buffer_paths: event.bufferPaths as (string | number)[][],
-    buffers: event.buffers as Base64String[],
+    buffers,
     esm_spec: event.module,
   } satisfies ModelLifecycle["message"];
   /* oxlint-enable typescript/no-unsafe-type-assertion */

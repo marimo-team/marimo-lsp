@@ -15,7 +15,6 @@ const { NODE_ENV = "production" } = NodeProcess.env;
 if (!NodeProcess.argv.includes("--types-only")) {
   await Vite.build({
     root,
-    configFile: false,
     plugins: [tailwindcss()],
     resolve: { dedupe: ["react", "react-dom"] },
     define: {
@@ -23,7 +22,6 @@ if (!NodeProcess.argv.includes("--types-only")) {
       "import.meta.env.MODE": JSON.stringify("test"),
     },
     build: {
-      target: "chrome138",
       minify: false,
       sourcemap: NODE_ENV === "development" ? "inline" : false,
       lib: { entry: "index.ts", formats: ["es"], fileName: "index" },
