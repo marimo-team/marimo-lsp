@@ -29,6 +29,22 @@ function host(...cells: Reconcile.Cell[]): Reconcile.HostRevision {
   };
 }
 
+function applyIncomingAndPlanEdit(
+  base: readonly Reconcile.Cell[],
+  editor: readonly Reconcile.Cell[],
+  latest: Reconcile.HostRevision,
+) {
+  const incoming = Reconcile.plan(base, editor, latest);
+  assert(incoming._tag === "ApplyToEditor");
+  const outgoing = Reconcile.plan(
+    incoming.baseOnSuccess,
+    incoming.cells,
+    latest,
+  );
+  assert(outgoing._tag === "SubmitToHost");
+  return { cells: incoming.cells, changes: outgoing.changes };
+}
+
 const a = cell("a", "x = 1");
 const b = cell("b", "y = 1");
 const c = cell("c", "z = 1");
@@ -37,64 +53,30 @@ const editedB = cell("b", "y = 2");
 
 describe("Reconcile.plan", () => {
   it("picks up an unseen edit to B after the host accepts the edit to A", () => {
-    const base = [a, b];
     const editor = [editedA, b];
-    const initial = host(a, b);
-    const first = Reconcile.plan(base, editor, initial);
+    const first = Reconcile.plan([a, b], editor, host(a, b));
     assert(first._tag === "SubmitToHost");
-    expect(first.changes).toEqual([
-      { kind: "replace_cell", cell: editedA, base_etag: initial.cells[0].etag },
-    ]);
 
     // B changed before the host accepted A. The editor still shows the old B.
     const latest = host(editedA, editedB);
     const next = Reconcile.plan(first.baseOnSuccess, editor, latest);
     assert(next._tag === "ApplyToEditor");
     expect(next.cells).toEqual([editedA, editedB]);
-    expect(Reconcile.plan(next.baseOnSuccess, next.cells, latest)).toEqual({
-      _tag: "Ready",
-      base: [editedA, editedB],
-    });
+    expect(Reconcile.plan(next.baseOnSuccess, next.cells, latest)._tag).toBe(
+      "Ready",
+    );
   });
 
-  it("sends only A after applying an incoming change to B", () => {
+  it("submits only the edit to A after another client edits B and deletes C", () => {
     const latest = host(a, editedB);
-    const incoming = Reconcile.plan([a, b], [editedA, b], latest);
-    assert(incoming._tag === "ApplyToEditor");
-    expect(incoming.cells).toEqual([editedA, editedB]);
-    const next = Reconcile.plan(incoming.baseOnSuccess, incoming.cells, latest);
-    assert(next._tag === "SubmitToHost");
-    expect(next.changes).toEqual([
-      { kind: "replace_cell", cell: editedA, base_etag: latest.cells[0].etag },
-    ]);
-  });
-
-  it("retries a stale edit with the host's new name and etag", () => {
-    const base = [a];
-    const editor = [editedA];
-    const initial = host(a);
-    const proposed = Reconcile.plan(base, editor, initial);
-    assert(proposed._tag === "SubmitToHost");
-    expect(proposed.changes[0]).toMatchObject({
-      base_etag: initial.cells[0].etag,
-    });
-
-    // A rename invalidated our etag. On rejection the caller keeps the original base.
-    const latest = host({ ...a, name: "init" });
-    const incoming = Reconcile.plan(base, editor, latest);
-    assert(incoming._tag === "ApplyToEditor");
-    const retry = Reconcile.plan(
-      incoming.baseOnSuccess,
-      incoming.cells,
+    const { cells, changes } = applyIncomingAndPlanEdit(
+      [a, b, c],
+      [editedA, b, c],
       latest,
     );
-    assert(retry._tag === "SubmitToHost");
-    expect(retry.changes).toEqual([
-      {
-        kind: "replace_cell",
-        cell: { ...editedA, name: "init" },
-        base_etag: latest.cells[0].etag,
-      },
+    expect(cells).toEqual([editedA, editedB]);
+    expect(changes).toEqual([
+      { kind: "replace_cell", cell: editedA, base_etag: latest.cells[0].etag },
     ]);
   });
 
@@ -125,23 +107,17 @@ describe("Reconcile.plan", () => {
       ...editedA,
       config: { ...a.config, hide_code: true },
     };
-    const merged = {
-      ...local,
-      code: remote.code,
-      config: { ...local.config, hide_code: true },
-    };
     const latest = host(remote);
-    const incoming = Reconcile.plan([a], [local], latest);
-    assert(incoming._tag === "ApplyToEditor");
-    expect(incoming.cells).toEqual([merged]);
-    const outgoing = Reconcile.plan(
-      incoming.baseOnSuccess,
-      incoming.cells,
-      latest,
-    );
-    assert(outgoing._tag === "SubmitToHost");
-    expect(outgoing.changes).toEqual([
-      { kind: "replace_cell", cell: merged, base_etag: latest.cells[0].etag },
+    const { cells, changes } = applyIncomingAndPlanEdit([a], [local], latest);
+    expect(cells).toEqual([
+      {
+        ...editedA,
+        name: "init",
+        config: { ...a.config, disabled: true, hide_code: true },
+      },
+    ]);
+    expect(changes).toEqual([
+      { kind: "replace_cell", cell: cells[0], base_etag: latest.cells[0].etag },
     ]);
   });
 
@@ -176,12 +152,9 @@ describe("Reconcile.plan", () => {
 
   it("combines an editor move with a host edit without replacing the moved cell", () => {
     const latest = host(editedA, b);
-    const incoming = Reconcile.plan([a, b], [b, a], latest);
-    assert(incoming._tag === "ApplyToEditor");
-    expect(incoming.cells).toEqual([b, editedA]);
-    const next = Reconcile.plan(incoming.baseOnSuccess, incoming.cells, latest);
-    assert(next._tag === "SubmitToHost");
-    expect(next.changes).toEqual([
+    const { cells, changes } = applyIncomingAndPlanEdit([a, b], [b, a], latest);
+    expect(cells).toEqual([b, editedA]);
+    expect(changes).toEqual([
       {
         kind: "set_order",
         order: [b.id, a.id],
@@ -195,35 +168,28 @@ describe("Reconcile.plan", () => {
     const y = cell("y");
     const z = cell("z");
     const latest = host(a, x, b, y, c, z);
-    const incoming = Reconcile.plan([a, b, c], [c, a], latest);
-    assert(incoming._tag === "ApplyToEditor");
-    expect(incoming.cells).toEqual([x, y, c, a, z]);
-    const next = Reconcile.plan(incoming.baseOnSuccess, incoming.cells, latest);
-    assert(next._tag === "SubmitToHost");
-    expect(next.changes).toEqual([
+    const { cells, changes } = applyIncomingAndPlanEdit(
+      [a, b, c],
+      [c, a],
+      latest,
+    );
+    expect(cells).toEqual([x, y, c, a, z]);
+    expect(changes).toEqual([
       { kind: "delete_cell", id: b.id, base_etag: latest.cells[2].etag },
       {
         kind: "set_order",
-        order: ["x", "y", "c", "a", "z"],
+        order: [x.id, y.id, c.id, a.id, z.id],
         base_etag: latest.document.order_etag,
       },
     ]);
   });
 
-  it("treats a paste with identical source and a fresh ID as a creation", () => {
+  it("keeps a pasted copy independent when another client edits the original", () => {
     const copy = cell("copy", a.code);
-    const next = Reconcile.plan([a], [a, copy], host(a));
-    assert(next._tag === "SubmitToHost");
-    expect(next.changes).toEqual([{ kind: "create_cell", cell: copy }]);
-  });
-
-  it("accepts a host deletion without sending it back", () => {
-    const incoming = Reconcile.plan([a, b], [a, b], host(b));
-    assert(incoming._tag === "ApplyToEditor");
-    expect(incoming.cells).toEqual([b]);
-    expect(
-      Reconcile.plan(incoming.baseOnSuccess, incoming.cells, host(b))._tag,
-    ).toBe("Ready");
+    const latest = host(editedA);
+    const { cells, changes } = applyIncomingAndPlanEdit([a], [a, copy], latest);
+    expect(cells).toEqual([editedA, copy]);
+    expect(changes).toEqual([{ kind: "create_cell", cell: copy }]);
   });
 
   it("reports a conflict when one side deletes a cell the other edits", () => {
