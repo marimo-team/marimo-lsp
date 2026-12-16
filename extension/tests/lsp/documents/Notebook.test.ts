@@ -166,7 +166,6 @@ typeChecker.live(
       const waitForSync = session
         .waitForSync(editedCell)
         .pipe(Effect.flatMap(Effect.fromOption));
-      // Cold Pyodide startup can exceed the editor's request timeout.
       // Wait for ty to report the only error before requesting the source map.
       const report = yield* reports.pipe(
         Stream.filter((report) => report.diagnostics.length > 0),

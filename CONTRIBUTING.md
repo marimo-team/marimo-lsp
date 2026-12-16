@@ -82,9 +82,10 @@ just test-vscode --label pyrefly
 
 ## Architecture
 
-This repository contains Python under `src/marimo_lsp/` and a TypeScript VS
-Code extension under `extension/`. Start from these entry points
-when tracing the current architecture:
+The VS Code extension uses the Rust and TypeScript package in
+`packages/@marimo-team-tools/` to read, write, and analyze notebooks. Running
+cells uses the Python host in `extension/resources/host/` in the selected
+interpreter. Start from these entry points:
 
 - VS Code extension: `extension/src/extension.ts`
 - Effect layer composition: `extension/src/Main.ts`

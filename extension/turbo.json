@@ -29,27 +29,6 @@
       ],
       "outputLogs": "new-only"
     },
-    "build:wasm:worker": {
-      "outputs": ["dist/pyodideWorker.js", "dist/pyodideWorker.js.map"],
-      "inputs": ["src/wasm/**", "package.json"],
-      "env": ["BUILD_NODE_VERSION"],
-      "outputLogs": "new-only"
-    },
-    "build:wasm:bundle": {
-      "outputs": ["bundled/wasm/**"],
-      "inputs": [
-        "scripts/build-wasm.mjs",
-        "scripts/run-turbo.mjs",
-        "package.json"
-      ],
-      "env": [
-        "BUILD_NODE_VERSION",
-        "MARIMO_LSP_BUILD_PLATFORM",
-        "MARIMO_LSP_UV_VERSION",
-        "MARIMO_LSP_WASM_SOURCE_HASH"
-      ],
-      "outputLogs": "new-only"
-    },
     "check": {},
     "fix": {
       "cache": false

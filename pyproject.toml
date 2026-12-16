@@ -1,29 +1,20 @@
 [project]
 name = "marimo-lsp"
 version = "0.1.0"
-description = "Add your description here"
+description = "Development tools and kernel host tests for the marimo VS Code extension"
 readme = "README.md"
 requires-python = ">=3.13"
 authors = [{ name = "Trevor Manz", email = "trevor.j.manz@gmail.com" }]
-dependencies = [
-  "marimo-base==0.26.1",
-  "typing-extensions>=4.15.0",
-]
+dependencies = ["marimo-base==0.26.1"]
 
 [dependency-groups]
 dev = [
   "anywidget>=0.11.0",
-  "dirty-equals>=0.11.0",
-  "inline-snapshot>=0.35.0",
   "pytest-cov>=7.1.0",
   "pytest>=9.1.1",
   "ruff>=0.16.0",
   "ty>=1.4.0",
 ]
-
-[build-system]
-requires = ["uv_build>=0.12.0,<0.13.0"]
-build-backend = "uv_build"
 
 [tool.marimo-lsp]
 # Oldest marimo release supported in the user's kernel environment.
@@ -86,14 +77,13 @@ MJUe = "MJUe" # marimo's deterministic cell ID, used in tests
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
-[tool.inline-snapshot]
-format-command="ruff format --stdin-filename {filename}"
-
 [tool.coverage.run]
-source = ["src/marimo_lsp"]
+source = ["scripts", "extension/resources/host"]
+patch = ["subprocess"]
 branch = true
 
 [tool.coverage.report]
+include = ["extension/resources/host/*"]
 show_missing = true
 skip_covered = false
 exclude_also = [
