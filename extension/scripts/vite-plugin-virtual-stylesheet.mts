@@ -9,6 +9,7 @@ export default function (): Plugin {
   return {
     name: "virtual-stylesheet",
     apply: "build",
+    applyToEnvironment: ({ name }) => name === "client",
     enforce: "post",
     resolveId(id) {
       if (id === "virtual:stylesheet") {

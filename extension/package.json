@@ -14,8 +14,7 @@
   "scripts": {
     "check:marimo-source": "cd .. && uv run --no-project python -m scripts.marimo_source --check",
     "build": "pnpm check:marimo-source && node scripts/run-turbo.mjs",
-    "build:extension": "node scripts/build-extension.mjs",
-    "build:renderer": "vp build",
+    "bundle": "vp build",
     "pretest:extension": "pnpm build",
     "test:extension": "vscode-test",
     "codegen": "node scripts/codegen.mts"
@@ -43,7 +42,6 @@
     "@vscode/test-cli": "^0.0.12",
     "@vscode/test-electron": "^3.1.0",
     "effect": "catalog:",
-    "esbuild": "^0.28.1",
     "happy-dom": "^20.11.1",
     "jotai": "2.20.3",
     "mocha": "^11.8.0",
