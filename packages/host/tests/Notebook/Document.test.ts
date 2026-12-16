@@ -7,8 +7,8 @@ import { Effect, HashMap, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import * as Vitest from "vite-plus/test";
 
-import * as Document from "../src/Document.ts";
-import edits from "./fixtures/edits.json" with { type: "json" };
+import * as Document from "../../src/Notebook/Document.ts";
+import edits from "../fixtures/edits.json" with { type: "json" };
 
 const it = EffectVitest.makeMethods(Vitest.it);
 
@@ -86,7 +86,7 @@ it.layer(Digest.layerWebCrypto)((it) => {
         "uv",
         ["run", "--frozen", "python", "-m", "tests.notebook_edits"],
         {
-          cwd: new URL("../../../", import.meta.url),
+          cwd: new URL("../../../../", import.meta.url),
           input: JSON.stringify(edits),
           encoding: "utf8",
         },
