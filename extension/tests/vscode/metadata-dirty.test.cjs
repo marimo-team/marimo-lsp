@@ -8,55 +8,37 @@ const vscode = require("vscode");
 const { createTestContext } = require("./helpers.cjs");
 
 suite("metadata dirty tracking", () => {
-  test("deserialized runtime metadata stays clean while persisted metadata dirties", async function () {
+  test("changing a cell name dirties a freshly opened notebook", async function () {
     await using ctx = createTestContext();
     const notebook = await ctx.writeAndOpenNotebook();
-    const original = notebook.cellAt(0).metadata;
 
     NodeAssert.strictEqual(notebook.isDirty, false);
-    NodeAssert.strictEqual(
-      typeof original.id,
-      "string",
-      "deserialization should establish runtime identity without an edit",
-    );
 
-    const persistedEdit = new vscode.WorkspaceEdit();
-    persistedEdit.set(notebook.uri, [
+    const edit = new vscode.WorkspaceEdit();
+    edit.set(notebook.uri, [
       vscode.NotebookEdit.updateCellMetadata(0, {
-        ...original,
+        ...notebook.cellAt(0).metadata,
         name: "renamed_cell",
       }),
     ]);
-    NodeAssert.strictEqual(
-      await vscode.workspace.applyEdit(persistedEdit),
-      true,
-    );
-    NodeAssert.strictEqual(
-      notebook.isDirty,
-      true,
-      "changing persisted marimo metadata must dirty the notebook",
-    );
+    NodeAssert.strictEqual(await vscode.workspace.applyEdit(edit), true);
+    NodeAssert.strictEqual(notebook.isDirty, true);
   });
 
-  test("persisted notebook metadata dirties the document", async function () {
+  test("changing the notebook header dirties a freshly opened notebook", async function () {
     await using ctx = createTestContext();
     const notebook = await ctx.writeAndOpenNotebook();
-    const original = notebook.metadata;
 
     NodeAssert.strictEqual(notebook.isDirty, false);
 
     const edit = new vscode.WorkspaceEdit();
     edit.set(notebook.uri, [
       vscode.NotebookEdit.updateNotebookMetadata({
-        ...original,
+        ...notebook.metadata,
         header: "# updated header",
       }),
     ]);
     NodeAssert.strictEqual(await vscode.workspace.applyEdit(edit), true);
-    NodeAssert.strictEqual(
-      notebook.isDirty,
-      true,
-      "changing persisted notebook metadata must dirty the notebook",
-    );
+    NodeAssert.strictEqual(notebook.isDirty, true);
   });
 });

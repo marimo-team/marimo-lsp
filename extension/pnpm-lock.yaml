@@ -32,6 +32,9 @@ importers:
       '@marimo-team/openapi':
         specifier: link:../.cache/marimo/packages/openapi
         version: link:../.cache/marimo/packages/openapi
+      '@marimo-team/tools':
+        specifier: link:../packages/@marimo-team-tools
+        version: link:../packages/@marimo-team-tools
       '@oxlint/plugins':
         specifier: ^1.77.0
         version: 1.90.0

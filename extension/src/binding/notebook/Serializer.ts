@@ -3,25 +3,23 @@
  *
  * @module
  *
- * Opening a file gives each cell the ID that marimo assigns when it reads
- * that source. Saving preserves cell names and configuration, the app
- * configuration, and the file header. Outputs and reload markers stay in
- * the editor.
+ * Saving preserves cell names and configuration, the app configuration,
+ * and the file header. Cell identity belongs to the open notebook.
  */
+import * as MarimoTools from "@marimo-team/tools";
 import { Effect, Layer, Schema } from "effect";
 import type * as vscode from "vscode";
 
 import { LanguageId, NOTEBOOK_TYPE } from "../../constants.ts";
 import * as VsCode from "../../platform/VsCode.ts";
-import * as MarimoLibrary from "../../wasm/MarimoLibrary.ts";
 
-const decodeNotebook = Schema.decodeUnknownEffect(MarimoLibrary.Notebook);
+const decodeNotebook = Schema.decodeUnknownEffect(MarimoTools.Notebook);
 
 /** Registers the marimo notebook serializer for the lifetime of the scope. */
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const code = yield* VsCode.Service;
-    const client = yield* MarimoLibrary.Service;
+    const tools = yield* MarimoTools.Service;
     const decoder = new TextDecoder();
     const encoder = new TextEncoder();
     let loadId = 0;
@@ -29,22 +27,34 @@ export const layer = Layer.effectDiscard(
     const deserialize = Effect.fn("Serializer.deserialize")(function* (
       content: Uint8Array,
     ) {
-      const { cells, ...metadata } = yield* client.Decode(
+      const { setup, cells, ...metadata } = yield* tools.decode(
         decoder.decode(content),
       );
-      // A shared load ID lets the notebook recognize cells replaced by a file reload.
       const marimoLoadId = ++loadId;
-      const data = new code.NotebookData(
-        cells.map(({ code: source, ...cellMetadata }) => {
-          const cell = new code.NotebookCellData(
-            code.NotebookCellKind.Code,
-            source,
-            LanguageId.Python,
-          );
-          cell.metadata = { ...cellMetadata, marimoLoadId };
-          return cell;
-        }),
-      );
+      const inputs = cells.map(({ code: source, ...cellMetadata }) => {
+        const cell = new code.NotebookCellData(
+          code.NotebookCellKind.Code,
+          source,
+          LanguageId.Python,
+        );
+        cell.metadata = { ...cellMetadata, marimoLoadId };
+        return cell;
+      });
+      if (setup) {
+        const cell = new code.NotebookCellData(
+          code.NotebookCellKind.Code,
+          setup.code,
+          LanguageId.Python,
+        );
+        cell.metadata = {
+          isSetup: true,
+          name: "setup",
+          config: { hide_code: setup.hide_code ?? false },
+          marimoLoadId,
+        };
+        inputs.unshift(cell);
+      }
+      const data = new code.NotebookData(inputs);
       data.metadata = { ...metadata, marimoLoadId };
       return data;
     });
@@ -52,19 +62,26 @@ export const layer = Layer.effectDiscard(
     const serialize = Effect.fn("Serializer.serialize")(function* (
       data: vscode.NotebookData,
     ) {
+      // A regular cell can also be named "setup". Only the block gets this marker.
+      const setup = data.cells.find((cell) => cell.metadata?.isSetup);
       const notebook = yield* decodeNotebook({
         app_config: {},
         header: null,
         ...data.metadata,
-        cells: data.cells.map((cell, index) => ({
-          // Newly inserted cells need an ID for the codec. It is local to this
-          // save because marimo assigns IDs when it opens Python source.
-          id: `new${index}`,
-          ...cell.metadata,
-          code: cell.value,
-        })),
+        ...(setup && {
+          setup: {
+            code: setup.value,
+            hide_code: setup.metadata?.config?.hide_code ?? false,
+          },
+        }),
+        cells: data.cells
+          .filter((cell) => cell !== setup)
+          .map((cell) => ({
+            ...cell.metadata,
+            code: cell.value,
+          })),
       });
-      return encoder.encode(yield* client.Encode(notebook));
+      return encoder.encode(yield* tools.encode(notebook));
     });
 
     yield* code.workspace.registerNotebookSerializer(

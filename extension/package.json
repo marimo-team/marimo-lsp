@@ -37,6 +37,7 @@
     "@marimo-team/frontend": "link:../.cache/marimo/frontend",
     "@marimo-team/host-protocol": "file:../.cache/marimo/packages/host-protocol",
     "@marimo-team/openapi": "link:../.cache/marimo/packages/openapi",
+    "@marimo-team/tools": "link:../packages/@marimo-team-tools",
     "@oxlint/plugins": "^1.77.0",
     "@sentry/node": "^11.10.0",
     "@std/semver": "jsr:^1.0.8",

@@ -11,7 +11,8 @@ use super::generated::{
     CellConfig, DecodeReason, EncodeReason, Notebook, NotebookCell, Range, Setup,
 };
 use ruff_python_ast::{
-    Arguments, Decorator, Expr, PySourceType, Stmt,
+    Arguments, CmpOp, Decorator, Expr, PySourceType, Stmt, StmtIf,
+    name::UnqualifiedName,
     token::{TokenKind, Tokens},
 };
 use ruff_python_parser::{parse_module, parse_unchecked_source};
@@ -239,6 +240,28 @@ fn app_decorator(list: &[Decorator]) -> Result<&Decorator, String> {
         .ok_or_else(|| "Expected marimo decorator".into())
 }
 
+// Saving regenerates this block, so only accept a bare app.run() under the main guard.
+fn is_main_guard(branch: &StmtIf) -> bool {
+    let Expr::Compare(test) = &*branch.test else {
+        return false;
+    };
+    let [Expr::Name(name), Expr::StringLiteral(value)] = &*test.operands else {
+        return false;
+    };
+    let [Stmt::Expr(body)] = branch.body.as_slice() else {
+        return false;
+    };
+    let Expr::Call(call) = &*body.value else {
+        return false;
+    };
+    name.id.as_str() == "__name__"
+        && matches!(&*test.ops, [CmpOp::Eq])
+        && value.value.to_str() == "__main__"
+        && branch.elif_else_clauses.is_empty()
+        && call.arguments.is_empty()
+        && UnqualifiedName::from_expr(&call.func).is_some_and(|f| f.segments() == ["app", "run"])
+}
+
 // Parse the header separately so recovery from an unfinished cell cannot
 // hide invalid syntax in the part of the file marimo copies verbatim.
 fn validate_header(header: &str) -> Result<(), (Range, String)> {
@@ -425,13 +448,7 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
                 }
                 (name, code, config)
             }
-            Stmt::If(branch)
-                if &source[branch.test.range()] == "__name__ == \"__main__\""
-                    && matches!(branch.body.as_slice(), [s] if &source[s.range()] == "app.run()")
-                    && branch.elif_else_clauses.is_empty() =>
-            {
-                continue;
-            }
+            Stmt::If(branch) if is_main_guard(branch) => continue,
             _ => {
                 return Err(DecodeReason::UnsupportedStatement {
                     range: source_range(source, stmt.range()),

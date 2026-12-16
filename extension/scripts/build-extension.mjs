@@ -4,6 +4,7 @@
  */
 import * as NodeFs from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeUrl from "node:url";
 
 import * as esbuild from "esbuild";
 
@@ -16,6 +17,18 @@ const extension = {
   bundle: true,
 };
 
+function copyTools(directory) {
+  const tools = NodePath.dirname(
+    NodeUrl.fileURLToPath(import.meta.resolve("@marimo-team/tools")),
+  );
+  for (const name of ["worker-node.mjs", "marimo_wasm_bg.wasm"]) {
+    NodeFs.copyFileSync(
+      NodePath.join(tools, name),
+      NodePath.join(directory, name),
+    );
+  }
+}
+
 if (import.meta.main) {
   await esbuild.build({
     ...extension,
@@ -23,6 +36,7 @@ if (import.meta.main) {
     minify: true,
     sourcemap: true,
   });
+  copyTools("dist");
 }
 
 /** Builds a separate test extension without overwriting the distributable bundle. */
@@ -76,5 +90,6 @@ export async function buildForCoverage() {
       },
     ],
   });
+  copyTools(directory);
   return directory;
 }

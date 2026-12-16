@@ -65,6 +65,39 @@ def area():
 }
 
 #[test]
+fn accepts_formatting_variations_in_the_main_guard() {
+    for guard in [
+        "if __name__ == '__main__':\n    app.run()",
+        "if __name__==\"__main__\":\n    app.run()",
+        "if (__name__ == '__main__'):\n    app.run( )",
+    ] {
+        let source = format!(
+            "import marimo\napp = marimo.App()\n\n@app.cell\ndef _():\n    x = 1\n\n{guard}\n"
+        );
+        let notebook = call_ok("Decode", json!(source));
+        assert_eq!(notebook["cells"][0]["code"], "x = 1");
+        assert_eq!(
+            call_ok("Decode", call_ok("Encode", notebook.clone())),
+            notebook
+        );
+    }
+}
+
+#[test]
+fn rejects_main_guards_that_would_lose_code_on_save() {
+    for guard in [
+        "if __name__ != '__main__': app.run()",
+        "if __name__ == '__main__': app.run(port=1234)",
+        "if __name__ == '__main__': other.run()",
+        "if __name__ == '__main__': app.run(); cleanup()",
+        "if __name__ == '__main__': app.run()\nelse: cleanup()",
+    ] {
+        let source = format!("import marimo\napp = marimo.App()\n{guard}\n");
+        assert_eq!(call("Decode", json!(source))["_tag"], "Failure", "{guard}");
+    }
+}
+
+#[test]
 fn rebuilds_cell_arguments_and_returns_from_source() {
     let source = encode_cells(&["x = 1", "y = x + 1"]);
     assert!(source.contains("return (x,)"));

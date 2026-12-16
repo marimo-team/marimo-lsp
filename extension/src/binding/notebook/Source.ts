@@ -2,11 +2,11 @@
  * Offers to open marimo Python source in the notebook editor.
  * @module
  */
+import * as MarimoTools from "@marimo-team/tools";
 import { Effect, Layer, Schema, Stream } from "effect";
 
 import type { CommandRpc } from "../../commands/Protocol.ts";
 import * as VsCode from "../../platform/VsCode.ts";
-import * as MarimoLibrary from "../../wasm/MarimoLibrary.ts";
 
 const pythonFile = { scheme: "file", language: "python" };
 
@@ -18,7 +18,7 @@ const declaration = /^app[ \t]*(?::[^=\r\n]+)?=[ \t]*marimo\.App\(/m;
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const code = yield* VsCode.Service;
-    const library = yield* MarimoLibrary.Service;
+    const tools = yield* MarimoTools.Service;
     const sources = yield* VsCode.createContextKey(
       "marimo.notebookSources",
       Schema.Array(VsCode.Schema.Uri),
@@ -66,9 +66,7 @@ export const layer = Layer.effectDiscard(
         sources.set(uris).pipe(Effect.ignore({ log: true })),
       ),
       Stream.filter((uris) => uris.length > 0),
-      Stream.runForEach(() =>
-        library.preload.pipe(Effect.ignore({ log: true })),
-      ),
+      Stream.runForEach(() => tools.preload.pipe(Effect.ignore({ log: true }))),
       Effect.forkScoped,
     );
   }),

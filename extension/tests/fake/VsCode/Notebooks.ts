@@ -240,8 +240,24 @@ export class NotebookDocument implements vscode.NotebookDocument {
       version: cell.document.version + 1,
       getText: () => text,
     });
-    this.#version++;
+    return this.#cellChange(cell, { document: cell.document });
+  }
 
+  /** Replaces metadata without changing the cell's text document version. */
+  updateCellMetadata(index: number, metadata: vscode.NotebookCell["metadata"]) {
+    const cell = this.cellAt(index);
+    Object.assign(cell, { metadata });
+    return this.#cellChange(cell, { metadata });
+  }
+
+  #cellChange(
+    cell: vscode.NotebookCell,
+    change: {
+      document?: vscode.TextDocument;
+      metadata?: vscode.NotebookCell["metadata"];
+    },
+  ): vscode.NotebookDocumentChangeEvent {
+    this.#version++;
     return {
       notebook: this,
       metadata: undefined,
@@ -249,8 +265,8 @@ export class NotebookDocument implements vscode.NotebookDocument {
       cellChanges: [
         {
           cell,
-          document: cell.document,
-          metadata: undefined,
+          document: change.document,
+          metadata: change.metadata,
           outputs: undefined,
           executionSummary: undefined,
         },

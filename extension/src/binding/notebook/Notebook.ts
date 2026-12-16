@@ -9,7 +9,6 @@
  */
 import * as S from "@marimo-team/host-protocol/Schemas";
 import {
-  Context,
   Data,
   Deferred,
   Exit,
@@ -54,18 +53,6 @@ export interface Widgets extends WidgetClient<Kernel.Error> {
     Scope.Scope
   >;
 }
-
-const isCellId = Schema.is(S.CellId);
-
-/** Generates a UUID for each new cell unless the caller supplies a different ID generator. */
-export const CellIds = Context.Reference<{ readonly create: () => CellId }>(
-  "@marimo/Notebook/CellIds",
-  {
-    defaultValue: () => ({
-      create: () => S.CellId.make(SecureRandom.uuidV4Unsafe()),
-    }),
-  },
-);
 
 // Output and console entries can arrive before their execution.
 const ExecutionRecords = Schema.Struct({
@@ -146,18 +133,42 @@ const emptyKernelState: Omit<Model, "id" | "cells" | "metadata" | "retained"> =
 
 /** Reads the cells in editor order and reuses each unchanged cell's snapshot. */
 function readCells(
-  createId: () => CellId,
   document: vscode.NotebookDocument,
-  previous: readonly CellSnapshot[] | undefined,
   pendingCellIds: Set<CellId>,
+  previous: readonly CellSnapshot[] = [],
   reload?: number,
 ) {
-  const opening = previous === undefined;
-  previous ??= [];
   const sources = new Map(previous.map((source) => [source.cell, source]));
-  const assigned = new Set<CellId>();
-  const cells = document.getCells().map((cell) => {
-    const source = sources.get(cell);
+  const cells = document.getCells();
+  const setup = cells.find((cell) => cell.metadata.isSetup);
+  const reloaded = new Map<vscode.NotebookCell, CellId>();
+  if (reload !== undefined) {
+    // A file reload replaces editor cells. Match their source before assigning IDs.
+    const handles = new Set(cells);
+    const before = previous.filter(
+      ({ cell, id }) => !handles.has(cell) && id !== "setup",
+    );
+    const after = cells.filter(
+      (cell) =>
+        cell !== setup &&
+        !sources.has(cell) &&
+        cell.metadata.marimoLoadId === reload,
+    );
+    const matches = matchCells(
+      before.map(({ code }) => code),
+      after.map((cell) => cell.document.getText()),
+    );
+    matches.forEach((old, i) => {
+      if (old !== undefined) reloaded.set(after[i], before[old].id);
+    });
+  }
+
+  return cells.map((cell) => {
+    let source = sources.get(cell);
+    // Pasting a setup block can change which cell owns the reserved ID.
+    if (source && (source.id === "setup") !== (cell === setup)) {
+      source = undefined;
+    }
     if (
       source &&
       source.version === cell.document.version &&
@@ -166,19 +177,15 @@ function readCells(
       return source;
     }
 
-    // Reuse file IDs on open. A pasted cell can carry another cell's ID.
-    const candidate = cell.metadata.id;
-    let id: CellId;
-    if (source) {
-      id = source.id;
-    } else if (candidate === "setup" || pendingCellIds.delete(candidate)) {
-      id = S.CellId.make(candidate);
-    } else if (opening && isCellId(candidate) && !assigned.has(candidate)) {
-      id = candidate;
-    } else {
-      id = createId();
+    // A pasted cell can carry another cell's metadata. Only accept IDs
+    // supplied by the kernel while inserting its new cells.
+    let id = source?.id ?? reloaded.get(cell);
+    if (id === undefined) {
+      if (cell === setup) id = S.CellId.make("setup");
+      else if (pendingCellIds.delete(cell.metadata.id))
+        id = S.CellId.make(cell.metadata.id);
+      else id = S.CellId.make(SecureRandom.uuidV4Unsafe());
     }
-    assigned.add(id);
     return {
       id,
       cell: Equal.byReferenceUnsafe(cell),
@@ -187,47 +194,6 @@ function readCells(
       version: cell.document.version,
     };
   });
-  if (reload === undefined) {
-    return cells;
-  }
-
-  const handles = new Set(cells.map((source) => source.cell));
-  const removed = previous.filter((source) => !handles.has(source.cell));
-  const added = cells.filter(
-    (source) =>
-      !sources.has(source.cell) && source.metadata.marimoLoadId === reload,
-  );
-  const identities = matchReloadedCells(removed, added);
-  return cells.map((source) => {
-    const id = identities.get(source.cell);
-    return id === undefined ? source : { ...source, id };
-  });
-}
-
-/** Maps replacement VS Code cells to their previous IDs after the serializer reloads a file. */
-function matchReloadedCells(
-  removed: readonly CellSnapshot[],
-  added: readonly CellSnapshot[],
-) {
-  const replacements = new Map<vscode.NotebookCell, CellId>();
-  const oldSetup = removed.find((s) => s.metadata.id === "setup");
-  const newSetup = added.find((s) => s.metadata.id === "setup");
-  if (oldSetup && newSetup) {
-    replacements.set(newSetup.cell, oldSetup.id);
-  }
-
-  const before = removed.filter((s) => s.metadata.id !== "setup");
-  const after = added.filter((s) => s.metadata.id !== "setup");
-  const matches = matchCells(
-    before.map((s) => s.code),
-    after.map((s) => s.code),
-  );
-  matches.forEach((old, i) => {
-    if (old !== undefined) {
-      replacements.set(after[i].cell, before[old].id);
-    }
-  });
-  return replacements;
 }
 
 /**
@@ -469,7 +435,6 @@ const makeNotebookState = Effect.fnUntraced(function* (
   doc: vscode.NotebookDocument,
   notebookId: typeof S.NotebookId.Type,
 ) {
-  const cellIds = yield* CellIds;
   const { workspace } = yield* VsCode.Service;
   const pendingCellIds = new Set<CellId>();
 
@@ -478,7 +443,7 @@ const makeNotebookState = Effect.fnUntraced(function* (
       ...emptyKernelState,
       retained: emptyKernelState.results,
       id: notebookId,
-      cells: readCells(cellIds.create, doc, undefined, pendingCellIds),
+      cells: readCells(doc, pendingCellIds),
       metadata: doc.metadata,
     }),
   );
@@ -504,13 +469,7 @@ const makeNotebookState = Effect.fnUntraced(function* (
 
     editorVersion = doc.version;
     loadId = nextLoad;
-    const cells = readCells(
-      cellIds.create,
-      doc,
-      model.cells,
-      pendingCellIds,
-      reload,
-    );
+    const cells = readCells(doc, pendingCellIds, model.cells, reload);
     const ids = new Set(cells.map((cell) => cell.id));
     const removed = model.cells
       .filter((cell) => !ids.has(cell.id))
@@ -543,7 +502,12 @@ const makeNotebookState = Effect.fnUntraced(function* (
         group.push({
           value: cell.code,
           languageId: LanguageId.Python,
-          metadata: { id, name: cell.name, config: cell.config },
+          metadata: {
+            id,
+            isSetup: id === "setup",
+            name: cell.name,
+            config: cell.config,
+          },
         });
         groups.set(index, group);
         added.add(id);

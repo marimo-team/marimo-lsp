@@ -21,6 +21,7 @@ env:
 
 jobs:
   typescript-lint:
+    needs: marimo-tools
     name: TypeScript / Lint
     runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
     permissions:
@@ -87,6 +88,15 @@ jobs:
           pnpm --filter "@marimo-team/frontend..." --filter "@marimo-team/host-protocol" install --frozen-lockfile
           pnpm --filter "@marimo-team/llm-info" codegen
 
+      - &download-tools
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: marimo-tools
+          path: marimo-lsp/packages/@marimo-team-tools/dist
+      - &install-tools
+        run: pnpm install --frozen-lockfile
+        working-directory: marimo-lsp/packages/@marimo-team-tools
+
       - name: Check (lint + format)
         run: |
           cd marimo-lsp/extension
@@ -99,6 +109,7 @@ jobs:
           uv run python -m scripts.codegen --check
 
   typescript-test:
+    needs: marimo-tools
     name: TypeScript / ${{ matrix.suite == 'vscode' && 'VS Code' || 'Test' }} / ${{ matrix.os }}
     permissions:
       contents: read
@@ -140,6 +151,9 @@ jobs:
       - *cache-marimo-verification
       - *install-marimo
 
+      - *download-tools
+      - *install-tools
+
       - name: Install and build the extension
         working-directory: marimo-lsp/extension
         env:
@@ -178,35 +192,9 @@ jobs:
           retention-days: 14
 
   marimo-tools:
-    name: Marimo Tools / Test
-    runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
+    uses: ./.github/workflows/tools.yml
     permissions:
       contents: read
-    defaults:
-      run:
-        working-directory: packages/@marimo-team-tools
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
-        with:
-          package_json_file: packages/@marimo-team-tools/package.json
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-          cache-dependency-path: packages/@marimo-team-tools/pnpm-lock.yaml
-
-      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2
-        with:
-          tool: just
-      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: packages/@marimo-team-tools/rust
-          cache-directories: packages/@marimo-team-tools/.cache/wasm-tools
-
-      - run: just setup
-      - run: just lint test
 
   python-lint:
     name: Python / Lint
