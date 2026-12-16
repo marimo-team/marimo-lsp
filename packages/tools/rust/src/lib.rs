@@ -20,7 +20,9 @@
 //! let notebook = &mut reply["value"];
 //! assert_eq!(notebook["cells"][0]["code"], "x = 1");
 //! notebook["cells"][0]["code"] = json!("x = 2");
-//! let request = json!({"tag": "Encode", "payload": notebook});
+//! let request = json!({"tag": "Encode", "payload": {
+//!     "notebook": notebook, "generated_with": "0.26.1"
+//! }});
 //! let reply: Value = serde_json::from_str(&library.call(&request.to_string())?)?;
 //! assert!(reply["value"].as_str().unwrap().contains("x = 2"));
 //!
@@ -39,8 +41,8 @@ mod scope;
 
 use analysis::NotebookAnalyzer;
 use generated::{
-    AnalysisRequest, CellAnalysis, CellId, DecodeError, DuplicateCellId, EncodeError, Notebook,
-    RpcHandler,
+    AnalysisRequest, CellAnalysis, CellId, DecodeError, DuplicateCellId, EncodeError,
+    EncodeRequest, Notebook, RpcHandler,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -74,7 +76,7 @@ impl Library {
     /// | Tag | Payload | Result |
     /// | --- | --- | --- |
     /// | `Decode` | Python source | A notebook with `header`, `app_config`, optional `setup`, and `cells` |
-    /// | `Encode` | A notebook | Python source |
+    /// | `Encode` | A `notebook` and `generated_with` version string | Python source |
     /// | `Analyze` | A notebook `key`, optional `setup`, and `cells` | Analysis by cell ID |
     /// | `ReleaseAnalysis` | A notebook key | `null` |
     ///
@@ -123,8 +125,9 @@ impl RpcHandler for Library {
         notebook::decode(&source).map_err(|reason| DecodeError { reason })
     }
 
-    fn encode(&mut self, notebook: Notebook) -> Result<String, EncodeError> {
-        notebook::encode(&notebook).map_err(|reason| EncodeError { reason })
+    fn encode(&mut self, request: EncodeRequest) -> Result<String, EncodeError> {
+        notebook::encode(&request.notebook, &request.generated_with)
+            .map_err(|reason| EncodeError { reason })
     }
 
     fn analyze(
