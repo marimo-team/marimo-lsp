@@ -274,6 +274,33 @@ export class NotebookDocument implements vscode.NotebookDocument {
     };
   }
 
+  /** Moving a cell preserves its VS Code handle and text document. */
+  moveCell(from: number, to: number): vscode.NotebookDocumentChangeEvent {
+    const [cell] = this.#cells.splice(from, 1);
+    this.#cells.splice(to, 0, cell);
+    this.#cells.forEach((cell, index) => {
+      cell.index = index;
+    });
+    this.#version++;
+    return {
+      notebook: this,
+      metadata: undefined,
+      cellChanges: [],
+      contentChanges: [
+        {
+          range: new NotebookRange(from, from + 1),
+          removedCells: [cell],
+          addedCells: [],
+        },
+        {
+          range: new NotebookRange(to, to),
+          removedCells: [],
+          addedCells: [cell],
+        },
+      ],
+    };
+  }
+
   /** Inserts cells before the given index, or appends them at `cellCount`. */
   insertCells(index: number, cells: readonly vscode.NotebookCellData[]) {
     return this.replaceCells(cells, new NotebookRange(index, index));

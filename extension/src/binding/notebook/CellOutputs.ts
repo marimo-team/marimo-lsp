@@ -7,14 +7,14 @@
  * output visible until it produces output, clears it, or finishes. Cells
  * without executions keep their existing previews.
  */
+import { Session } from "@marimo-team/host";
 import type * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Effect, HashMap, Option, Stream } from "effect";
 import type * as vscode from "vscode";
 
 import type * as Notebooks from "../../platform/Notebooks.ts";
 import * as RendererProtocol from "../../renderer/Protocol.ts";
-import * as Notebook from "./Notebook.ts";
-import type { ExecutionResult } from "./Run.ts";
+import type * as Notebook from "./Notebook.ts";
 
 type Media = typeof Schemas.Media.Type;
 type CellId = typeof Schemas.CellId.Type;
@@ -29,8 +29,8 @@ function rendererItem(
 }
 
 interface CellDisplay {
-  lastResults?: readonly ExecutionResult[];
-  displayedResult?: ExecutionResult;
+  lastResults?: readonly Session.ExecutionResult[];
+  displayedResult?: Session.ExecutionResult;
   readonly execution: Notebooks.CellExecution;
 }
 
@@ -65,7 +65,7 @@ function mediaItem(
 /** Orders console entries, the result, diagnostics, and links to related cells for display. */
 function renderOutputs(
   output: Notebooks.CellOutput,
-  result: ExecutionResult,
+  result: Session.ExecutionResult,
   cache: WeakMap<object, vscode.NotebookCellOutput>,
 ) {
   const cellId = result.execution.cell_id;
@@ -178,11 +178,11 @@ function executionState(
 const updateCell = Effect.fnUntraced(function* (
   controller: Notebooks.Controller,
   display: CellDisplay,
-  results: readonly ExecutionResult[],
+  results: readonly Session.ExecutionResult[],
   cache: WeakMap<object, vscode.NotebookCellOutput>,
 ) {
-  let pending: ExecutionResult | undefined;
-  let completed: ExecutionResult | undefined;
+  let pending: Session.ExecutionResult | undefined;
+  let completed: Session.ExecutionResult | undefined;
   for (const result of results) {
     if (result.controllerId !== controller.id) {
       continue;
@@ -193,7 +193,7 @@ const updateCell = Effect.fnUntraced(function* (
       pending = result;
       continue;
     }
-    if (!Notebook.canRetainResult(result)) {
+    if (!Session.canRetainResult(result)) {
       continue;
     }
 

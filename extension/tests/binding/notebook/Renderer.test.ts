@@ -4,6 +4,7 @@ import * as MarimoTools from "@marimo-team/tools";
 import { Effect, Layer, Option, Stream } from "effect";
 import { FetchHttpClient } from "effect/http";
 
+import * as Host from "../../../src/binding/notebook/Host.ts";
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
 import * as Renderer from "../../../src/binding/notebook/Renderer.ts";
 import * as Kernel from "../../../src/host/notebook/Kernel.ts";
@@ -14,7 +15,9 @@ import * as EffectTest from "../../lib/EffectTest.ts";
 const rendererTests = (vscode = Fake.layer, http = FetchHttpClient.layer) =>
   EffectTest.make(
     Renderer.layer.pipe(
-      Layer.provideMerge(OpenNotebooks.layer),
+      Layer.provideMerge(
+        OpenNotebooks.layer.pipe(Layer.provideMerge(Host.layerWithSessions)),
+      ),
       Layer.provide([Kernel.layer, MarimoTools.layer]),
       Layer.provideMerge(vscode),
       Layer.provide([NodeServices.layer, http, ExtensionContext.layer]),
@@ -154,6 +157,7 @@ saveTests.effect(
   Effect.fn(function* () {
     const fake = yield* Fake.Service;
     const editor = Fake.makeNotebookEditor("/test/notebook.py");
+    yield* fake.openNotebook(editor.notebook);
     Vitest.expect(
       yield* call(editor, "SaveImage", {
         src: "data:image/svg+xml,%3Csvg%2F%3E",
@@ -172,6 +176,7 @@ it.effect(
   Effect.fn(function* () {
     const fake = yield* Fake.Service;
     const editor = Fake.makeNotebookEditor("/test/notebook.py");
+    yield* fake.openNotebook(editor.notebook);
     Vitest.expect(
       yield* call(editor, "SaveImage", {
         src: "data:image/png;base64,invalid!",
@@ -204,6 +209,7 @@ remoteTests.effect(
   Effect.fn(function* () {
     const fake = yield* Fake.Service;
     const editor = Fake.makeNotebookEditor("/test/notebook.py");
+    yield* fake.openNotebook(editor.notebook);
     const get = (src: string) => call(editor, "GetImageData", { src });
     const failure = { exit: { _tag: "Failure" } };
     Vitest.expect(yield* get("file:///test/notebook.py")).toMatchObject(

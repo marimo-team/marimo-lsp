@@ -1,5 +1,5 @@
 /**
- * Shares one notebook session among the editors for each open marimo document.
+ * Shares a document attachment across all VS Code editors showing the same notebook.
  *
  * @module
  */
@@ -8,8 +8,10 @@ import type * as Schemas from "@marimo-team/host-protocol/Schemas";
 import type { DuplicateCellId } from "@marimo-team/tools";
 import {
   Context,
+  Deferred,
   Effect,
   Equal,
+  Exit,
   Layer,
   type Scope,
   ScopedCache,
@@ -29,7 +31,7 @@ export interface Interface {
   /** Connects an editor to the widget state shared by all editors of its notebook. */
   readonly widgets: (
     editor: vscode.NotebookEditor,
-  ) => Effect.Effect<Notebook.Widgets>;
+  ) => Effect.Effect<Notebook.Widgets, Kernel.Error>;
   /** Lists the marimo documents open in this window, including untitled notebooks. */
   readonly list: Effect.Effect<readonly vscode.NotebookDocument[]>;
   /** Emits the open documents initially and when a notebook opens or closes. */
@@ -64,8 +66,9 @@ export interface Interface {
   /**
    * Streams the current model and subsequent changes until the document closes.
    *
-   * Readers share a session for the same document. Observation works before
-   * the first run and includes edits that have yet to be saved.
+   * Readers see unsaved edits before the first run. If both the notebook
+   * and its source have edits on first access, readers wait for the next
+   * successful attachment or the document to close.
    */
   readonly observe: (
     document: vscode.NotebookDocument,
@@ -84,7 +87,7 @@ export class Service extends Context.Service<Service, Interface>()(
   "@marimo/OpenNotebooks",
 ) {}
 
-/** Opens a session for each marimo document and releases it when VS Code closes the document. */
+/** Releases each attachment when its document closes. Host sessions survive until deactivation. */
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -92,19 +95,52 @@ export const layer = Layer.effect(
     const list = Effect.map(code.workspace.getNotebookDocuments, (documents) =>
       documents.filter((document) => document.notebookType === NOTEBOOK_TYPE),
     );
-    const sessions = yield* ScopedCache.make({
-      lookup: Effect.fnUntraced(function* (document: vscode.NotebookDocument) {
-        const notebook = yield* Notebook.make(document);
-        const analysis = yield* Analysis.share(document, notebook.changes);
-        return { ...notebook, analysis };
-      }),
-      capacity: Infinity,
+    const lookup = Effect.fnUntraced(function* (
+      document: vscode.NotebookDocument,
+    ) {
+      const notebook = yield* Notebook.attach(document);
+      const analysis = yield* Analysis.share(document, notebook.changes);
+      return { ...notebook, analysis };
     });
+    const attachments = yield* ScopedCache.makeWith({
+      lookup,
+      capacity: Infinity,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Infinity : 0),
+    });
+    // A conflict on first access can clear while the controller is still
+    // selected. Resume its readers on the next successful attachment.
+    type Attachment = Effect.Success<ReturnType<typeof lookup>>;
+    const waiting = new WeakMap<
+      vscode.NotebookDocument,
+      Deferred.Deferred<Attachment | undefined>
+    >();
+    const resolveWaiters = (
+      document: vscode.NotebookDocument,
+      attachment?: Attachment,
+    ) => {
+      const pending = waiting.get(document);
+      if (!pending) return Effect.void;
+      waiting.delete(document);
+      return Deferred.succeed(pending, attachment);
+    };
     // VS Code may reopen the same URI with a different document object.
-    const getSession = (document: vscode.NotebookDocument) =>
+    const getAttachment = (document: vscode.NotebookDocument) =>
       document.isClosed
         ? Effect.interrupt
-        : ScopedCache.get(sessions, Equal.byReferenceUnsafe(document));
+        : ScopedCache.get(attachments, Equal.byReferenceUnsafe(document)).pipe(
+            Effect.tap((attachment) => resolveWaiters(document, attachment)),
+          );
+    const awaitAttachment = Effect.fnUntraced(function* (
+      document: vscode.NotebookDocument,
+    ) {
+      if (document.isClosed) return undefined;
+      const pending =
+        waiting.get(document) ?? Deferred.makeUnsafe<Attachment | undefined>();
+      waiting.set(document, pending);
+      return yield* getAttachment(document).pipe(
+        Effect.catch(() => Deferred.await(pending)),
+      );
+    });
     const documents = yield* SubscriptionRef.make<
       readonly vscode.NotebookDocument[]
     >([]);
@@ -112,17 +148,24 @@ export const layer = Layer.effect(
       SubscriptionRef.set(documents, current),
     );
     yield* code.workspace.watchNotebooks(NOTEBOOK_TYPE, {
-      opened: (document) => Effect.andThen(getSession(document), refresh),
+      opened: (document) =>
+        getAttachment(document).pipe(
+          Effect.catch((error) => code.window.showErrorMessage(error.message)),
+          Effect.andThen(refresh),
+        ),
       changed: (document) =>
         Effect.flatMap(
-          getSession(document),
-          (session) => session.refreshFromEditor,
-        ),
+          getAttachment(document),
+          (attachment) => attachment.refreshFromEditor,
+        ).pipe(Effect.ignore({ log: true })),
       closed: (document) =>
         ScopedCache.invalidate(
-          sessions,
+          attachments,
           Equal.byReferenceUnsafe(document),
-        ).pipe(Effect.andThen(refresh)),
+        ).pipe(
+          Effect.andThen(() => resolveWaiters(document)),
+          Effect.andThen(refresh),
+        ),
     });
 
     const withRuntime = Effect.fn("OpenNotebooks.withRuntime")(function* <
@@ -141,48 +184,53 @@ export const layer = Layer.effect(
         });
       }
 
-      const notebook = yield* getSession(document);
+      const notebook = yield* getAttachment(document);
       return yield* notebook.withRuntime(target, use);
     });
 
-    const interrupt = Effect.fn("OpenNotebooks.interrupt")(function* (
-      document: vscode.NotebookDocument,
-    ) {
-      const notebook = yield* getSession(document);
-      yield* notebook.interrupt.pipe(Effect.ignore({ log: true }));
-    });
+    const interrupt = Effect.fn("OpenNotebooks.interrupt")(
+      function* (document: vscode.NotebookDocument) {
+        const notebook = yield* getAttachment(document);
+        yield* notebook.interrupt;
+      },
+      Effect.ignore({ log: true }),
+    );
 
     const restart = Effect.fn("OpenNotebooks.restart")(function* (
       document: vscode.NotebookDocument,
     ) {
-      const notebook = yield* getSession(document);
+      const notebook = yield* getAttachment(document);
       yield* notebook.restart;
     });
 
-    const stop = Effect.fn("OpenNotebooks.stop")(function* (
-      document: vscode.NotebookDocument,
-    ) {
-      const notebook = yield* getSession(document);
-      yield* notebook.stop.pipe(Effect.ignore({ log: true }));
-    });
+    const stop = Effect.fn("OpenNotebooks.stop")(
+      function* (document: vscode.NotebookDocument) {
+        const notebook = yield* getAttachment(document);
+        yield* notebook.stop;
+      },
+      Effect.ignore({ log: true }),
+    );
 
     const cancel = Effect.fn("OpenNotebooks.cancel")(function* (
       document: vscode.NotebookDocument,
       run: typeof Schemas.Run.Type,
     ) {
-      const notebook = yield* getSession(document);
+      const notebook = yield* getAttachment(document);
       return yield* notebook.cancel(run);
     });
 
     const observe = (document: vscode.NotebookDocument) =>
       Stream.unwrap(
-        getSession(document).pipe(Effect.map((notebook) => notebook.changes)),
+        Effect.map(
+          awaitAttachment(document),
+          (notebook) => notebook?.changes ?? Stream.empty,
+        ),
       );
 
     const widgets = Effect.fn("OpenNotebooks.widgets")(function* (
       editor: vscode.NotebookEditor,
     ) {
-      const notebook = yield* getSession(editor.notebook);
+      const notebook = yield* getAttachment(editor.notebook);
       return notebook.widgets(editor);
     });
 
@@ -197,7 +245,10 @@ export const layer = Layer.effect(
       observe,
       observeAnalysis: (document) =>
         Stream.unwrap(
-          getSession(document).pipe(Effect.map((session) => session.analysis)),
+          Effect.map(
+            awaitAttachment(document),
+            (attachment) => attachment?.analysis ?? Stream.empty,
+          ),
         ),
       widgets,
     });

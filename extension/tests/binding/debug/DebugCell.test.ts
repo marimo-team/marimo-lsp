@@ -14,6 +14,7 @@ import {
 
 import * as DebugCell from "../../../src/binding/debug/DebugCell.ts";
 import * as Controllers from "../../../src/binding/notebook/Controllers.ts";
+import * as Host from "../../../src/binding/notebook/Host.ts";
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
 import { LanguageId, NOTEBOOK_TYPE } from "../../../src/constants.ts";
 import * as Debug from "../../../src/platform/Debug.ts";
@@ -69,7 +70,9 @@ const debuggerLayer = Layer.unwrap(
 
 const it = EffectTest.make(
   Controllers.layer.pipe(
-    Layer.provideMerge(OpenNotebooks.layer),
+    Layer.provideMerge(
+      OpenNotebooks.layer.pipe(Layer.provideMerge(Host.layerWithSessions)),
+    ),
     Layer.provideMerge(debuggerLayer),
     Layer.provideMerge([TestEnvironment.layer, VsCodeTest.layer]),
   ),

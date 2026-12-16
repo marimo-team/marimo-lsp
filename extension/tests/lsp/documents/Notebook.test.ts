@@ -4,6 +4,7 @@ import { assert, expect } from "@effect/vitest";
 import { Effect, Fiber, FileSystem, Layer, Option, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 
+import * as Host from "../../../src/binding/notebook/Host.ts";
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
 import { LanguageId, NOTEBOOK_TYPE } from "../../../src/constants.ts";
 import * as Connection from "../../../src/lsp/client/Connection.ts";
@@ -19,7 +20,9 @@ import * as TestEnvironment from "../../lib/TestEnvironment.ts";
 
 const it = EffectTest.make(
   Notebook.layer.pipe(
-    Layer.provide(OpenNotebooks.layer),
+    Layer.provide(
+      OpenNotebooks.layer.pipe(Layer.provideMerge(Host.layerWithSessions)),
+    ),
     Layer.provideMerge([VsCodeTest.layer, TestEnvironment.layer]),
   ),
 );
@@ -113,7 +116,9 @@ it.live(
 
 const typeChecker = EffectTest.make(
   Notebook.layerForTypeCheckers.pipe(
-    Layer.provide(OpenNotebooks.layer),
+    Layer.provide(
+      OpenNotebooks.layer.pipe(Layer.provideMerge(Host.layerWithSessions)),
+    ),
     Layer.provideMerge([VsCodeTest.layer, TestEnvironment.layer]),
   ),
 );

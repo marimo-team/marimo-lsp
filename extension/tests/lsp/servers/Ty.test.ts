@@ -5,6 +5,7 @@ import { Effect, FileSystem, Layer, Option, Schedule, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type * as vscode from "vscode";
 
+import * as Host from "../../../src/binding/notebook/Host.ts";
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
 import * as Notebook from "../../../src/lsp/documents/Notebook.ts";
 import * as Ty from "../../../src/lsp/servers/Ty.ts";
@@ -34,6 +35,7 @@ const code = VsCodeTest.layerWith(
 
 const it = EffectTest.make(
   OpenNotebooks.layer.pipe(
+    Layer.provideMerge(Host.layerWithSessions),
     Layer.provideMerge([
       code,
       TestEnvironment.layer,

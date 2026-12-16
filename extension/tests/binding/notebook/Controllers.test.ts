@@ -2,6 +2,7 @@ import { expect } from "@effect/vitest";
 import { Context, Effect, Layer, Option, Queue, Stream } from "effect";
 
 import * as Controllers from "../../../src/binding/notebook/Controllers.ts";
+import * as Host from "../../../src/binding/notebook/Host.ts";
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
 import * as Environments from "../../../src/python/Environments.ts";
 import * as VsCodeTest from "../../fake/VsCode.ts";
@@ -10,6 +11,7 @@ import * as TestEnvironment from "../../lib/TestEnvironment.ts";
 
 const it = EffectTest.make(
   OpenNotebooks.layer.pipe(
+    Layer.provideMerge(Host.layerWithSessions),
     Layer.provideMerge([VsCodeTest.layer, TestEnvironment.layer]),
   ),
 );

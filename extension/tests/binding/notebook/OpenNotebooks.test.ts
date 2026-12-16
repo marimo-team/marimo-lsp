@@ -1,6 +1,7 @@
 import * as NodePath from "node:path";
 
 import { expect } from "@effect/vitest";
+import { Notebook } from "@marimo-team/host";
 import * as MarimoTools from "@marimo-team/tools";
 import {
   Deferred,
@@ -19,6 +20,7 @@ import { FetchHttpClient } from "effect/http";
 import type * as vscode from "vscode";
 
 import type * as Analysis from "../../../src/binding/notebook/Analysis.ts";
+import * as Host from "../../../src/binding/notebook/Host.ts";
 import {
   type Model,
   type RunTarget,
@@ -33,11 +35,13 @@ import * as TestEnvironment from "../../lib/TestEnvironment.ts";
 
 const it = EffectTest.make(
   OpenNotebooks.layer.pipe(
+    Layer.provideMerge(Host.layerWithSessions),
     Layer.provideMerge([VsCodeTest.layer, FakeKernel.layer, MarimoTools.layer]),
   ),
 );
 const host = EffectTest.make(
   OpenNotebooks.layer.pipe(
+    Layer.provideMerge(Host.layerWithSessions),
     Layer.provideMerge([VsCodeTest.layer, TestEnvironment.layer]),
   ),
 );
@@ -60,11 +64,13 @@ const makeDocument = Effect.fnUntraced(function* (...sources: string[]) {
     "notebook.py",
   );
   yield* fs.writeFileString(path, "import marimo\napp = marimo.App()\n");
-  return new VsCodeTest.NotebookDocument(
+  const document = new VsCodeTest.NotebookDocument(
     NOTEBOOK_TYPE,
     VsCodeTest.Uri.file(path),
     new VsCodeTest.NotebookData(sources.map(cell)),
   );
+  yield* (yield* VsCodeTest.Service).openNotebook(document);
+  return document;
 });
 
 function runCells(
@@ -85,7 +91,7 @@ function cellResults(state: Model) {
 }
 
 it.effect(
-  "lists open marimo documents and observes unsaved edits before a host exists",
+  "lists open marimo documents and observes unsaved edits before a kernel exists",
   Effect.fn(function* () {
     const code = yield* VsCodeTest.Service;
     const notebooks = yield* OpenNotebooks.Service;
@@ -178,6 +184,7 @@ host.live(
       new VsCodeTest.NotebookData([hidden]),
     );
     const notebook = yield* OpenNotebooks.Service;
+    yield* (yield* VsCodeTest.Service).openNotebook(document);
     const state = yield* notebook
       .observe(document)
       .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
@@ -264,7 +271,7 @@ host.live(
 );
 
 host.live(
-  "runs unsaved source, streams and replays results, and releases the host on close",
+  "runs unsaved source, streams and replays results, and detaches the editor on close",
   Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped();
@@ -367,6 +374,7 @@ it.effect(
   Effect.fn(function* () {
     const document = editorDocument("1", "2");
     const notebooks = yield* OpenNotebooks.Service;
+    yield* (yield* VsCodeTest.Service).openNotebook(document);
     const [first, second] = document.getCells();
     const snapshot = notebooks
       .observe(document)
@@ -399,6 +407,18 @@ it.effect(
     expect(
       (yield* Effect.result(notebooks.cancel(document, firstRun.receipt)))._tag,
     ).toBe("Failure");
+    const removed = before.cells[0].id;
+    yield* (yield* Notebook.Client).Edit({
+      id: after.id,
+      key: "remove-retained-cell",
+      changes: [{ kind: "delete_cell", id: removed, base_etag: "*" }],
+    });
+    const updated = yield* notebooks.observe(document).pipe(
+      Stream.filter((model) => !HashMap.has(model.results, removed)),
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+    );
+    expect(HashMap.has(updated.results, after.cells[1].id)).toBe(true);
   }),
 );
 
@@ -450,6 +470,19 @@ host.live(
     yield* notebook.interrupt(document);
     expect((yield* Fiber.join(pending)).message).toContain("interrupted");
     expect(yield* Deferred.await(outcome)).toBe("cancelled");
+    const events = yield* (yield* Notebook.Client)
+      .Events({
+        id: run.receipt.notebook_id,
+        run: run.receipt.id,
+        kinds: ["execution"],
+      })
+      .pipe(
+        Stream.takeUntil((event) => event.event === "ready"),
+        Stream.runCollect,
+      );
+    expect(
+      events.find((event) => event.event === "execution")?.data.execution.state,
+    ).toMatchObject({ status: "completed", outcome: { kind: "cancelled" } });
     document.replaceCells([cell("12345")]);
     const replacement = yield* runCells(notebook, document.getCells(), {
       python: { ...TestEnvironment.python, args: ["-u"] },
@@ -532,7 +565,11 @@ it.effect(
       expect(yield* run(secondWindowNotebooks, second)).toEqual(secondResult);
     }).pipe(
       Effect.provide(
-        OpenNotebooks.layer.pipe(Layer.provideMerge(VsCodeTest.layer)),
+        OpenNotebooks.layer.pipe(
+          Layer.provideMerge(Host.layerWithSessions),
+          Layer.provideMerge(VsCodeTest.layer),
+          Layer.fresh,
+        ),
       ),
     );
   }),
@@ -575,6 +612,7 @@ EffectTest.make(TestEnvironment.layer).live(
     );
     yield* Effect.gen(function* () {
       const binding = yield* OpenNotebooks.Service;
+      yield* (yield* VsCodeTest.Service).openNotebook(document);
       const first = document.cellAt(0);
       const scratch = yield* binding.withRuntime(document, target, (notebook) =>
         notebook.execute(`
@@ -612,7 +650,12 @@ async with cm.get_context() as ctx:
       expect(document.cellAt(1)).toBe(first);
       expect(yield* fs.readFileString(path)).toBe(source);
     }).pipe(
-      Effect.provide(OpenNotebooks.layer.pipe(Layer.provide(vsCodeLayer))),
+      Effect.provide(
+        OpenNotebooks.layer.pipe(
+          Layer.provideMerge(Host.layerWithSessions),
+          Layer.provideMerge(vsCodeLayer),
+        ),
+      ),
     );
   }),
   { timeout: 30_000, concurrent: true },
@@ -700,6 +743,7 @@ it.effect(
   "restarting the kernel releases resources owned by the previous runtime",
   Effect.fn(function* () {
     const document = editorDocument("42");
+    yield* (yield* VsCodeTest.Service).openNotebook(document);
     const notebooks = yield* OpenNotebooks.Service;
     const ready = yield* Deferred.make<void>();
     const released = yield* Deferred.make<void>();
@@ -721,5 +765,144 @@ it.effect(
     yield* notebooks.restart(document);
     expect(Exit.hasInterrupts(yield* Fiber.await(waiting))).toBe(true);
     expect(yield* Deferred.isDone(released)).toBe(true);
+  }),
+);
+
+host.live(
+  "runs a moved cell's latest edit and reattaches to the same revision and results",
+  Effect.fn(function* () {
+    const code = yield* VsCodeTest.Service;
+    const editors = yield* OpenNotebooks.Service;
+    const reader = yield* Notebook.Client;
+    const doc = yield* makeDocument("print(1)", "print(2)");
+    const initial = yield* editors
+      .observe(doc)
+      .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
+    const [first, moved] = initial.cells;
+    const id = initial.id;
+    const latest = Notebook.getRevision(reader, id);
+    const before = yield* latest;
+    expect(before.document.order).toEqual([first.id, moved.id]);
+    yield* code.notebookChange(doc.moveCell(1, 0));
+    // Submit before the workspace delivers the text change.
+    doc.editCell(0, "print(42)");
+    const run = yield* runCells(editors, [moved.cell]);
+    const accepted = yield* latest;
+    expect(accepted.document.order).toEqual([moved.id, first.id]);
+    expect(accepted.cells[0].code).toBe("print(42)");
+    yield* code.closeNotebook(doc);
+    const result = yield* Run.completed(run.changes);
+    expect(result.executions[0].execution).toMatchObject({
+      cell_id: moved.id,
+      code_fingerprint: accepted.cells[0].code_fingerprint,
+    });
+    expect((yield* latest).document).toEqual(accepted.document);
+    const events = yield* reader.Events({ id, run: run.receipt.id }).pipe(
+      Stream.takeUntil((event) => event.event === "ready"),
+      Stream.runCollect,
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "execution",
+        data: { execution: result.executions[0].execution },
+      }),
+    );
+    expect(
+      events.some(
+        (event) =>
+          event.event === "console" &&
+          event.data.console.content.kind === "text" &&
+          event.data.console.content.text.includes("42"),
+      ),
+    ).toBe(true);
+
+    const reopened = new VsCodeTest.NotebookDocument(
+      NOTEBOOK_TYPE,
+      doc.uri,
+      new VsCodeTest.NotebookData([cell("print(42)"), cell("print(3)")]),
+    );
+    yield* code.openNotebook(reopened);
+    const attached = yield* editors
+      .observe(reopened)
+      .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
+    expect(attached.cells.map(({ id }) => id)).toEqual(accepted.document.order);
+    expect(HashMap.getUnsafe(attached.results, moved.id)[0].execution).toEqual(
+      result.executions[0].execution,
+    );
+    expect((yield* latest).cells[1].code).toBe("print(3)");
+    const next = yield* runCells(editors, [reopened.cellAt(0)]);
+    expect(next.receipt.runtime_id).toBe(run.receipt.runtime_id);
+    yield* Run.completed(next.changes);
+  }),
+  { timeout: 30_000, concurrent: true },
+);
+
+it.effect(
+  "resumes observers when a conflict on first access is resolved",
+  Effect.fn(function* () {
+    const code = yield* VsCodeTest.Service;
+    const editors = yield* OpenNotebooks.Service;
+    const doc = editorDocument("1");
+    const text = VsCodeTest.createTestTextDocument(doc.uri, "python", "2");
+    Object.assign(doc, { isDirty: true });
+    Object.assign(text, { isDirty: true });
+    yield* code.setActiveTextEditor(
+      Option.some(VsCodeTest.createTestTextEditor(text)),
+    );
+    yield* code.openNotebook(doc);
+    const reader = yield* editors
+      .observe(doc)
+      .pipe(
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption),
+        Effect.forkScoped,
+      );
+    expect(
+      (yield* Effect.flip(runCells(editors, doc.getCells()))).message,
+    ).toContain("both have unsaved edits");
+    Object.assign(text, { isDirty: false });
+    yield* code.notebookChange(doc.editCell(0, "3"));
+    expect((yield* Fiber.join(reader)).cells[0].code).toBe("3");
+  }),
+);
+
+it.effect(
+  "keeps a stale editor draft out of the kernel and preserves another client's edit on reopen",
+  Effect.fn(function* () {
+    const code = yield* VsCodeTest.Service;
+    const editors = yield* OpenNotebooks.Service;
+    const client = yield* Notebook.Client;
+    const doc = editorDocument("1");
+    yield* code.openNotebook(doc);
+    const { id, cells } = yield* editors
+      .observe(doc)
+      .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
+    const latest = Notebook.getRevision(client, id);
+    const remote = yield* client.Edit({
+      id,
+      key: "remote",
+      changes: [
+        {
+          kind: "replace_cell",
+          cell: { id: cells[0].id, code: "2" },
+          base_etag: (yield* latest).cells[0].etag,
+        },
+      ],
+    });
+    doc.editCell(0, "3");
+    expect(
+      (yield* Effect.flip(runCells(editors, doc.getCells()))).message,
+    ).toContain("another client");
+    expect((yield* latest).document).toEqual(remote.document);
+    yield* code.closeNotebook(doc);
+    const reopened = editorDocument("1");
+    yield* code.openNotebook(reopened);
+    expect(
+      (yield* Effect.flip(runCells(editors, reopened.getCells()))).message,
+    ).toContain("another client");
+    expect((yield* latest).cells[0].code).toBe("2");
+    reopened.editCell(0, "2");
+    const run = yield* runCells(editors, reopened.getCells());
+    expect(run.sources[0].id).toBe(cells[0].id);
   }),
 );

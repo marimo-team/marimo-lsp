@@ -6,6 +6,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type * as vscode from "vscode";
 
 import * as LanguageServers from "../../../src/binding/LanguageServers.ts";
+import * as Host from "../../../src/binding/notebook/Host.ts";
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
 import * as Environments from "../../../src/python/Environments.ts";
 import * as VsCodeTest from "../../fake/VsCode.ts";
@@ -54,6 +55,7 @@ const code = VsCodeTest.layerWith(
 
 const it = EffectTest.make(
   OpenNotebooks.layer.pipe(
+    Layer.provideMerge(Host.layerWithSessions),
     Layer.provideMerge([
       code,
       TestEnvironment.layer,

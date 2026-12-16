@@ -616,6 +616,63 @@ if __name__ == "__main__":
     assert.equal(outputText(freshCell).trim(), pid);
   });
 
+  test("moves a cell, immediately runs its edit, and reopens the same host cell", async function () {
+    this.timeout(90_000);
+    await using ctx = createTestContext();
+    const uri = await ctx.writeTempFile();
+    await fs.writeFile(
+      uri.fsPath,
+      [
+        "import marimo",
+        "app = marimo.App()",
+        "",
+        "@app.cell",
+        "def _():",
+        "    print(1)",
+        "    return",
+        "",
+        "@app.cell",
+        "def _():",
+        "    from marimo._runtime.context import get_context as _context",
+        "    print(_context().cell_id, 20)",
+        "    return",
+        "",
+      ].join("\n"),
+    );
+    const doc = await vscode.workspace.openNotebookDocument(uri);
+    const editor = await selectKernel(doc);
+    const moved = doc.cellAt(1);
+    assert.equal(await runCell(moved), true);
+    const id = outputText(moved).trim().split(" ")[0];
+    assert.ok(id);
+    editor.selection = new vscode.NotebookRange(1, 2);
+    await vscode.commands.executeCommand("notebook.cell.moveUp");
+    assert.equal(doc.cellAt(0), moved);
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(
+      moved.document.uri,
+      moved.document.lineAt(1).range,
+      "print(_context().cell_id, 42)",
+    );
+    assert.ok(await vscode.workspace.applyEdit(edit));
+    assert.equal(await runCell(moved), true);
+    assert.equal(outputText(moved).trim(), `${id} 42`);
+    assert.ok(await doc.save());
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+    // VS Code can retain an open document after its last editor closes.
+    await waitUntil(
+      () =>
+        !vscode.window.visibleNotebookEditors.some(
+          (editor) => editor.notebook === doc,
+        ),
+    );
+    const reopened = await vscode.workspace.openNotebookDocument(uri);
+    await selectKernel(reopened);
+    await waitUntil(() => outputText(reopened.cellAt(0)).trim() === `${id} 42`);
+    assert.equal(await runCell(reopened.cellAt(0)), true);
+    assert.equal(outputText(reopened.cellAt(0)).trim(), `${id} 42`);
+  });
+
   test("displays a dependent cell's output when only its upstream cell is run", async function () {
     this.timeout(90_000);
     await using ctx = createTestContext();

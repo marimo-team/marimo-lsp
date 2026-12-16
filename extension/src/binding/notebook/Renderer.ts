@@ -11,6 +11,7 @@ import type { Kernel } from "@marimo-team/host";
 import {
   Effect,
   Equal,
+  Exit,
   Latch,
   Layer,
   Option,
@@ -161,9 +162,10 @@ export const layer = Layer.effectDiscard(
     const messages = yield* messaging.subscribeMessages;
     const closedNotebooks = yield* code.workspace.subscribeNotebookCloses;
 
-    const connections = yield* ScopedCache.make({
+    const connections = yield* ScopedCache.makeWith({
       capacity: Infinity,
       lookup: (editor: vscode.NotebookEditor) => connect(editor, messaging),
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Infinity : 0),
     });
 
     yield* closedNotebooks.pipe(
@@ -181,52 +183,58 @@ export const layer = Layer.effectDiscard(
 
     yield* messages.pipe(
       Stream.runForEach(
-        Effect.fnUntraced(function* ({ editor, message }) {
-          if (
-            editor.notebook.notebookType !== NOTEBOOK_TYPE ||
-            editor.notebook.isClosed
-          ) {
-            return;
-          }
-
-          const decoded = decodeClientFrame(message);
-          if (Option.isNone(decoded)) {
-            return;
-          }
-
-          const frame = decoded.value;
-          const key = Equal.byReferenceUnsafe(editor);
-          if (frame._tag === "Interrupt") {
-            // Only the active watch can close this connection. An old webview
-            // may still send its final interrupt after a reload.
-            const current = yield* ScopedCache.getOption(connections, key);
-            if (Option.isNone(current)) {
+        Effect.fnUntraced(
+          function* ({ editor, message }) {
+            if (
+              editor.notebook.notebookType !== NOTEBOOK_TYPE ||
+              editor.notebook.isClosed
+            ) {
               return;
             }
 
-            if (Option.contains(current.value.watchId, frame.requestId)) {
-              yield* ScopedCache.invalidate(connections, key);
-            } else {
-              yield* Queue.offer(current.value.frames, frame);
+            const decoded = decodeClientFrame(message);
+            if (Option.isNone(decoded)) {
+              return;
             }
-            return;
-          }
 
-          const startsWatch = frame.tag === RendererProtocol.WatchWidgets._tag;
-          if (startsWatch) {
-            // Keep any requests that arrived before the first watch.
-            yield* ScopedCache.invalidateWhen(connections, key, (connection) =>
-              Option.isSome(connection.watchId),
-            );
-          }
+            const frame = decoded.value;
+            const key = Equal.byReferenceUnsafe(editor);
+            if (frame._tag === "Interrupt") {
+              // Only the active watch can close this connection. An old webview
+              // may still send its final interrupt after a reload.
+              const current = yield* ScopedCache.getOption(connections, key);
+              if (Option.isNone(current)) {
+                return;
+              }
 
-          const connection = yield* ScopedCache.get(connections, key);
-          if (startsWatch) {
-            connection.watchId = Option.some(frame.id);
-          }
+              if (Option.contains(current.value.watchId, frame.requestId)) {
+                yield* ScopedCache.invalidate(connections, key);
+              } else {
+                yield* Queue.offer(current.value.frames, frame);
+              }
+              return;
+            }
 
-          yield* Queue.offer(connection.frames, frame);
-        }),
+            const startsWatch =
+              frame.tag === RendererProtocol.WatchWidgets._tag;
+            if (startsWatch) {
+              // Keep any requests that arrived before the first watch.
+              yield* ScopedCache.invalidateWhen(
+                connections,
+                key,
+                (connection) => Option.isSome(connection.watchId),
+              );
+            }
+
+            const connection = yield* ScopedCache.get(connections, key);
+            if (startsWatch) {
+              connection.watchId = Option.some(frame.id);
+            }
+
+            yield* Queue.offer(connection.frames, frame);
+          },
+          Effect.ignore({ log: true }),
+        ),
       ),
       Effect.forkScoped,
     );

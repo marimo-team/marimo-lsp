@@ -2,8 +2,18 @@ import { expect, it } from "@effect/vitest";
 import { Kernel } from "@marimo-team/host";
 import * as S from "@marimo-team/host-protocol/Schemas";
 import type { WidgetEvent } from "@marimo-team/host/Widgets";
-import { Deferred, Effect, HashMap, Option, Queue, Stream } from "effect";
+import * as MarimoTools from "@marimo-team/tools";
+import {
+  Deferred,
+  Effect,
+  HashMap,
+  Layer,
+  Option,
+  Queue,
+  Stream,
+} from "effect";
 
+import * as Host from "../../../src/binding/notebook/Host.ts";
 import * as Notebook from "../../../src/binding/notebook/Notebook.ts";
 import { NOTEBOOK_TYPE } from "../../../src/constants.ts";
 import * as FakeKernel from "../../fake/Kernel.ts";
@@ -17,10 +27,15 @@ it.effect("pasting a cell gives it a new ID and preserves the original", () =>
     const doc = makeDoc();
     const cell = new Fake.NotebookCellData(2, "1", "python");
     doc.insertCells(0, [cell]);
-    const notebook = yield* Notebook.make(doc).pipe(
-      Effect.provideService(Kernel.Service, {
-        open: () => Effect.die("Unexpected kernel launch"),
-      }),
+    yield* (yield* Fake.Service).openNotebook(doc);
+    const notebook = yield* Notebook.attach(doc).pipe(
+      Effect.provide(
+        yield* Layer.build(
+          Host.layerWithSessions.pipe(
+            Layer.provide([MarimoTools.layer, FakeKernel.layer]),
+          ),
+        ),
+      ),
     );
     const current = notebook.changes.pipe(
       Stream.runHead,
@@ -51,8 +66,18 @@ const startNotebook = Effect.fnUntraced(function* (
       ),
   });
 
-  const notebook = yield* Notebook.make(doc).pipe(
-    Effect.provideService(Kernel.Service, kernels),
+  yield* (yield* Fake.Service).openNotebook(doc);
+  const notebook = yield* Notebook.attach(doc).pipe(
+    Effect.provide(
+      yield* Layer.build(
+        Host.layerWithSessions.pipe(
+          Layer.provide([
+            MarimoTools.layer,
+            Layer.succeed(Kernel.Service, kernels),
+          ]),
+        ),
+      ),
+    ),
   );
   yield* notebook.withRuntime(
     { python: { executable: "python", args: [] } },
@@ -60,6 +85,7 @@ const startNotebook = Effect.fnUntraced(function* (
   );
 
   return {
+    refresh: notebook.refreshFromEditor,
     changes: notebook.changes,
     widgets: notebook.widgets,
     kernelEvents,
@@ -185,6 +211,7 @@ it.effect("applies a code-mode batch once the editor accepts it", () =>
       ),
     };
 
+    const rejected = yield* Deferred.make<void>();
     let attempts = 0;
     const editor = Fake.layerWith(
       {},
@@ -193,7 +220,7 @@ it.effect("applies a code-mode batch once the editor accepts it", () =>
           insertNotebookCells: (document, insertions) =>
             Effect.suspend(() =>
               ++attempts === 1
-                ? Effect.succeed(false)
+                ? Deferred.succeed(rejected, undefined).pipe(Effect.as(false))
                 : Fake.insertNotebookCells(document, insertions),
             ),
         },
@@ -226,9 +253,11 @@ it.effect("applies a code-mode batch once the editor accepts it", () =>
     const initial = yield* current;
 
     yield* send;
-    expect(yield* current).toBe(initial);
+    yield* Deferred.await(rejected);
+    expect((yield* current).cells).toBe(initial.cells);
 
     yield* send;
+    yield* notebook.refresh;
     expect((yield* current).cells.map((cell) => cell.id)).toEqual([id, other]);
 
     yield* send;

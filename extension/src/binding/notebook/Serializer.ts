@@ -4,7 +4,7 @@
  * @module
  *
  * Saving preserves cell names and configuration, the app configuration,
- * and the file header. Cell identity belongs to the open notebook.
+ * and the file header. The host keeps cell IDs across editor lifetimes.
  */
 import * as MarimoTools from "@marimo-team/tools";
 import { Effect, Layer, Schema } from "effect";
