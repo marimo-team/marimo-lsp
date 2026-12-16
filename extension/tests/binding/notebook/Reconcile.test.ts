@@ -1,38 +1,14 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import { CellId, Etag } from "@marimo-team/host-protocol/Schemas";
+import { HashMap } from "effect";
 
 import * as Reconcile from "../../../src/binding/notebook/Reconcile.ts";
-
-function cell(id: string, code = id): Reconcile.Cell {
-  return {
-    id: CellId.make(id),
-    code,
-    name: "_",
-    config: {
-      column: null,
-      disabled: false,
-      hide_code: false,
-      expand_output: false,
-    },
-  };
-}
-
-function host(...cells: Reconcile.Cell[]): Reconcile.HostRevision {
-  return {
-    document: {
-      order_etag: Etag.make(JSON.stringify(cells.map(({ id }) => id))),
-    },
-    cells: cells.map((cell) => ({
-      ...cell,
-      etag: Etag.make(JSON.stringify(cell)),
-    })),
-  };
-}
+import type { Revision } from "../../../src/host/notebook/Revision.ts";
+import { cell, host } from "../../lib/Revision.ts";
 
 function applyIncomingAndPlanEdit(
   base: readonly Reconcile.Cell[],
   editor: readonly Reconcile.Cell[],
-  latest: Reconcile.HostRevision,
+  latest: Revision,
 ) {
   const incoming = Reconcile.plan(base, editor, latest);
   assert(incoming._tag === "ApplyToEditor");
@@ -54,6 +30,29 @@ const editedA = cell("a", "x = 2");
 const editedB = cell("b", "y = 2");
 
 describe("Reconcile.plan", () => {
+  it("keeps the draft intact when the host withholds a cell's source", () => {
+    const latest = host(a);
+    const cells = HashMap.modify(latest.cells, a.id, (record) => ({
+      ...record,
+      code: null,
+    }));
+
+    expect(Reconcile.plan([a], [editedA], { ...latest, cells })).toEqual({
+      _tag: "Conflict",
+      reason: Reconcile.Conflict.SourceUnavailable({ cellId: a.id }),
+    });
+  });
+
+  it("never treats a missing cell record as a deletion", () => {
+    const latest = host(a, b);
+    const cells = HashMap.remove(latest.cells, a.id);
+
+    expect(Reconcile.plan([a, b], [a, b], { ...latest, cells })).toEqual({
+      _tag: "Conflict",
+      reason: Reconcile.Conflict.Order(),
+    });
+  });
+
   it("picks up an unseen edit to B after the host accepts the edit to A", () => {
     const editor = [editedA, b];
     const submitted = Reconcile.plan([a, b], editor, host(a, b));
@@ -78,7 +77,11 @@ describe("Reconcile.plan", () => {
 
     expect(cells).toEqual([editedA, editedB]);
     expect(changes).toEqual([
-      { kind: "replace_cell", cell: editedA, base_etag: latest.cells[0].etag },
+      {
+        kind: "replace_cell",
+        cell: editedA,
+        base_etag: HashMap.getUnsafe(latest.cells, a.id).etag,
+      },
     ]);
   });
 
@@ -95,7 +98,7 @@ describe("Reconcile.plan", () => {
         {
           kind: "replace_cell",
           cell: current,
-          base_etag: accepted.cells[0].etag,
+          base_etag: HashMap.getUnsafe(accepted.cells, a.id).etag,
         },
       ]);
     }
@@ -124,7 +127,11 @@ describe("Reconcile.plan", () => {
       },
     ]);
     expect(changes).toEqual([
-      { kind: "replace_cell", cell: cells[0], base_etag: latest.cells[0].etag },
+      {
+        kind: "replace_cell",
+        cell: cells[0],
+        base_etag: HashMap.getUnsafe(latest.cells, a.id).etag,
+      },
     ]);
   });
 
@@ -185,7 +192,11 @@ describe("Reconcile.plan", () => {
 
     expect(cells).toEqual([x, y, c, a, z]);
     expect(changes).toEqual([
-      { kind: "delete_cell", id: b.id, base_etag: latest.cells[2].etag },
+      {
+        kind: "delete_cell",
+        id: b.id,
+        base_etag: HashMap.getUnsafe(latest.cells, b.id).etag,
+      },
       {
         kind: "set_order",
         order: [x.id, y.id, c.id, a.id, z.id],

@@ -3,11 +3,12 @@
  * @module
  */
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
-import { Equal, Schema } from "effect";
+import { Equal, HashMap, Option, Schema } from "effect";
+
+import type { Revision } from "./Revision.ts";
 
 type CellId = typeof Schemas.CellId.Type;
 type Change = typeof Schemas.Change.Type;
-type Etag = typeof Schemas.Etag.Type;
 
 /** A cell supplied by the editor with an optional name and configuration. */
 export const LocalCell = Schema.Struct({
@@ -15,14 +16,6 @@ export const LocalCell = Schema.Struct({
   id: Schemas.CellId,
 });
 export type LocalCell = typeof LocalCell.Type;
-
-/** The host must expose the source of every cell being compared. */
-type HostCell = Pick<
-  typeof Schemas.Cell.Type,
-  "id" | "etag" | "name" | "config"
-> & {
-  readonly code: string;
-};
 
 /**
  * Returns the changes to submit together in one `Edit` request.
@@ -32,19 +25,16 @@ type HostCell = Pick<
  * After reconciliation, the caller has considered every host cell and
  * can pass all host IDs.
  *
- * @param host Cells in display order from one host revision.
+ * @param host A complete host revision with visible cell source.
  * @param editor Proposed cells in display order.
- * @param orderEtag The `order_etag` from the same revision as `host`.
  * @param knownIds Cell IDs the caller can safely delete by omission.
  * @returns The ordered changes, or an empty array if no edit is needed.
  */
 export function planCellEdit(
-  host: readonly HostCell[],
+  host: Revision,
   editor: readonly LocalCell[],
-  orderEtag: Etag,
   knownIds: ReadonlySet<CellId>,
 ): readonly Change[] {
-  const hostById = new Map(host.map((cell) => [cell.id, cell]));
   const changes: Change[] = [];
   const createdIds: CellId[] = [];
   const editorOrder: CellId[] = [];
@@ -65,7 +55,7 @@ export function planCellEdit(
       },
     };
 
-    const previous = hostById.get(id);
+    const previous = Option.getOrUndefined(HashMap.get(host.cells, id));
     if (!previous) {
       changes.push({ kind: "create_cell", cell });
       createdIds.push(id);
@@ -84,8 +74,9 @@ export function planCellEdit(
   const editorIds = new Set(editorOrder);
   const remaining: CellId[] = [];
 
-  for (const { id, etag } of host) {
+  for (const id of host.document.order) {
     if (knownIds.has(id) && !editorIds.has(id)) {
+      const { etag } = HashMap.getUnsafe(host.cells, id);
       changes.push({ kind: "delete_cell", id, base_etag: etag });
     } else {
       remaining.push(id);
@@ -95,7 +86,11 @@ export function planCellEdit(
   // The host appends new cells. Only send set_order if a move is still needed.
   const order = insertHostCells(editorOrder, remaining);
   if (!Equal.equals([...remaining, ...createdIds], order)) {
-    changes.push({ kind: "set_order", order, base_etag: orderEtag });
+    changes.push({
+      kind: "set_order",
+      order,
+      base_etag: host.document.order_etag,
+    });
   }
 
   return changes;

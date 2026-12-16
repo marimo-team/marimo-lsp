@@ -33,6 +33,7 @@ import type * as WidgetHost from "../../widgets/Host.ts";
 import type { WidgetEvent } from "../../widgets/Messages.ts";
 import * as Launcher from "../Launcher.ts";
 import { planCellEdit, LocalCell } from "./planCellEdit.ts";
+import { readCell, type Revision } from "./Revision.ts";
 
 type CellId = typeof Schemas.CellId.Type;
 type Run = typeof Schemas.Run.Type;
@@ -117,20 +118,15 @@ export interface Options {
   readonly notebookId: typeof Schemas.NotebookId.Type;
 }
 
-interface ConfirmedRevision {
-  readonly document: typeof Schemas.Document.Type;
-  readonly cells: HashMap.HashMap<CellId, typeof Schemas.Cell.Type>;
-}
-
 /** Tracks the revision Python has confirmed for the kernel's next run. */
 interface KernelDocument {
   readonly live: boolean;
   readonly runtime: Option.Option<typeof Schemas.Runtime.Type>;
   readonly staged: {
     readonly document: Option.Option<typeof Schemas.Document.Type>;
-    readonly cells: ConfirmedRevision["cells"];
+    readonly cells: Revision["cells"];
   };
-  readonly confirmed: Option.Option<ConfirmedRevision>;
+  readonly confirmed: Option.Option<Revision>;
 }
 
 const emptyDocument: KernelDocument = {
@@ -243,7 +239,7 @@ const connect = Effect.fnUntraced(function* (options: Options) {
   });
   let kernelDocument = emptyDocument;
   let cursor: string | undefined;
-  let observed: ConfirmedRevision | undefined;
+  let observed: Revision | undefined;
   const declared = new Set<CellId>();
 
   const edits = yield* Queue.unbounded<CodeModeChange>();
@@ -296,11 +292,8 @@ const connect = Effect.fnUntraced(function* (options: Options) {
                 continue;
               }
 
-              const { name, config, code } = HashMap.getUnsafe(
-                revision.cells,
-                id,
-              );
-              created.set(id, { id, name, config, code: code ?? "" });
+              const cell = readCell(revision, id);
+              if (cell) created.set(id, cell);
             }
 
             if (created.size) {
@@ -464,16 +457,16 @@ const connect = Effect.fnUntraced(function* (options: Options) {
 
     let confirmed = yield* waitForRevision(version);
     for (let writes = 0; ; writes++) {
-      const previous = confirmed.document.order.map((id) => {
-        const cell = HashMap.getUnsafe(confirmed.cells, id);
-        return { ...cell, code: cell.code ?? "" };
-      });
-      const changes = planCellEdit(
-        previous,
-        cells,
-        confirmed.document.order_etag,
-        declared,
+      const missing = confirmed.document.order.find(
+        (id) => !readCell(confirmed, id),
       );
+      if (missing !== undefined) {
+        return yield* new Error({
+          message: `The kernel did not provide the source for cell ${missing}.`,
+        });
+      }
+
+      const changes = planCellEdit(confirmed, cells, declared);
       if (!changes.length) {
         break;
       }
