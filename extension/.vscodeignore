@@ -2,6 +2,7 @@
 .vscode-test/**
 .vscode-test.cjs
 src/**
+bundle/**
 node_modules/**
 scripts/**
 coverage/**

@@ -11,10 +11,6 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "allowImportingTsExtensions": true,
-    "jsx": "react-jsx",
-    "erasableSyntaxOnly": true,
-    "paths": {
-      "@/*": ["./node_modules/@marimo-team/frontend/src/*"]
-    }
+    "erasableSyntaxOnly": true
   }
 }

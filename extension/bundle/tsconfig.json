@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["index.ts", "src/marimo-frontend.tsx", "build.mts"],
+  "compilerOptions": {
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "jsx": "react-jsx",
+    "types": ["vite-plus/client", "node"],
+    "paths": {
+      "@/*": ["../node_modules/@marimo-team/frontend/src/*"]
+    }
+  }
+}
