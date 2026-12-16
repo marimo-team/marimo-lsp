@@ -10,9 +10,17 @@ import * as VsCode from "../../platform/VsCode.ts";
 
 const pythonFile = { scheme: "file", language: "python" };
 
-// Match a top-level assignment, including `app: marimo.App = marimo.App(...)`.
-// The serializer handles parsing if the user opens the notebook.
-const declaration = /^app[ \t]*(?::[^=\r\n]+)?=[ \t]*marimo\.App\(/m;
+// The serializer handles full Python parsing when the user opens the notebook.
+const declaration =
+  /^app[ \t]*(?::[^=\r\n]+)?=[ \t(]*(\p{ID_Continue}+)[ \t)]*\.[ \t]*App[ \t]*\(/mu;
+const aliasedImport = /^import[ \t]+marimo[ \t]+as[ \t]+(\p{ID_Continue}+)/mu;
+
+function findDeclaration(text: string) {
+  const match = declaration.exec(text);
+  if (!match || match[1] === "marimo") return match;
+  const alias = aliasedImport.exec(text.slice(0, match.index));
+  return alias?.[1] === match[1] ? match : null;
+}
 
 /** Shows a CodeLens at the app declaration and a title action for each matching editor. */
 export const layer = Layer.effectDiscard(
@@ -26,7 +34,7 @@ export const layer = Layer.effectDiscard(
 
     yield* code.languages.registerCodeLensProvider(pythonFile, {
       provideCodeLenses(document) {
-        const match = declaration.exec(document.getText());
+        const match = findDeclaration(document.getText());
         if (!match) {
           return [];
         }
@@ -56,7 +64,7 @@ export const layer = Layer.effectDiscard(
             (document) =>
               document.languageId === pythonFile.language &&
               document.uri.scheme === pythonFile.scheme &&
-              declaration.test(document.getText()),
+              findDeclaration(document.getText()),
           )
           // VS Code translates URI objects to the correct scheme on remote hosts.
           .map((document) => document.uri),

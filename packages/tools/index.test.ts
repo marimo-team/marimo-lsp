@@ -53,7 +53,8 @@ for (const [name, layer] of [
         const notebook = yield* tools.decode(source);
         expect(notebook.setup?.code).toBe("import math");
         expect(notebook.cells[0]).not.toHaveProperty("id");
-        const saved = yield* tools.encode(notebook);
+        const saved = yield* tools.encode(notebook, { generatedWith: "1.2.3" });
+        expect(saved).toContain('__generated_with = "1.2.3"');
         expect(yield* tools.decode(saved)).toEqual(notebook);
       }).pipe(Effect.provide(layer)),
     ));
@@ -75,7 +76,7 @@ for (const [name, layer] of [
 
         const notebook = { cells: [], header: null, app_config: { width: {} } };
         const option = yield* tools
-          .encode(notebook)
+          .encode(notebook, { generatedWith: "1.2.3" })
           .pipe(
             Effect.catchReason("MarimoTools.EncodeError", "UnsupportedAppOption", ({ name }) =>
               Effect.succeed(name),

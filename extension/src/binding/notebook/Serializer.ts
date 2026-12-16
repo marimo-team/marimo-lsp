@@ -10,7 +10,11 @@ import * as MarimoTools from "@marimo-team/tools";
 import { Effect, Layer, Schema } from "effect";
 import type * as vscode from "vscode";
 
-import { LanguageId, NOTEBOOK_TYPE } from "../../constants.ts";
+import {
+  BUNDLED_MARIMO_VERSION,
+  LanguageId,
+  NOTEBOOK_TYPE,
+} from "../../constants.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 
 const decodeNotebook = Schema.decodeUnknownEffect(MarimoTools.Notebook);
@@ -81,7 +85,10 @@ export const layer = Layer.effectDiscard(
             code: cell.value,
           })),
       });
-      return encoder.encode(yield* tools.encode(notebook));
+      const source = yield* tools.encode(notebook, {
+        generatedWith: BUNDLED_MARIMO_VERSION,
+      });
+      return encoder.encode(source);
     });
 
     yield* code.workspace.registerNotebookSerializer(

@@ -34,13 +34,19 @@ it.effect(
       Effect.gen(function* () {
         yield* Layer.build(source);
         yield* show("/script.py", "import marimo");
+        yield* show("/other.py", "import marimo as m\napp = other.App()");
+        yield* show("/comment.py", "# import marimo as m\napp = m.App()");
         expect(yield* Ref.get(preloaded)).toBe(false);
 
         const app = yield* show("/app.py", "app = marimo.App()");
         expect(yield* Ref.get(preloaded)).toBe(true);
+        const alias = yield* show(
+          "/alias.py",
+          "import marimo as m\napp = m .App()",
+        );
         expect((yield* code.snapshot).executions.at(-1)?.args).toEqual([
           "marimo.notebookSources",
-          [app],
+          [app, alias],
         ]);
       }),
     );

@@ -62,11 +62,13 @@ export interface Interface {
   /**
    * Writes a notebook to a Python source string.
    *
+   * `generatedWith` supplies the marimo version written to `__generated_with`.
    * The writer infers cell parameters and return values from dependencies.
    * It can change formatting and omit unrecognized app options.
    */
   readonly encode: (
     notebook: Notebook,
+    options: { readonly generatedWith: string },
   ) => Effect.Effect<string, EncodeError | RpcClientError.RpcClientError>;
 
   /**
@@ -109,7 +111,8 @@ function clientLayer<R>(
       return Service.of({
         preload: Effect.asVoid(client),
         decode: (source) => Effect.flatMap(client, (rpc) => rpc.Decode(source)),
-        encode: (notebook) => Effect.flatMap(client, (rpc) => rpc.Encode(notebook)),
+        encode: (notebook, { generatedWith }) =>
+          Effect.flatMap(client, (rpc) => rpc.Encode({ notebook, generated_with: generatedWith })),
         makeAnalyzer,
       });
     }),

@@ -11,18 +11,15 @@ use super::generated::{
     CellConfig, DecodeReason, EncodeReason, Notebook, NotebookCell, Range, Setup,
 };
 use ruff_python_ast::{
-    Arguments, CmpOp, Decorator, Expr, PySourceType, Stmt, StmtIf,
-    name::UnqualifiedName,
+    Arguments, CmpOp, Decorator, Expr, Number, PySourceType, Stmt, StmtIf,
+    helpers::{is_docstring_stmt, map_callable},
     token::{TokenKind, Tokens},
 };
-use ruff_python_parser::{parse_module, parse_unchecked_source};
+use ruff_python_parser::{parse_expression, parse_module, parse_unchecked_source};
 use ruff_source_file::LineIndex;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-
-/// Notebook format targeted by the writer and its compatibility tests.
-const MARIMO_VERSION: &str = "0.26.1";
 
 // Successful reads need no line index for the entire file.
 fn source_range(source: &str, span: TextRange) -> Range {
@@ -51,25 +48,28 @@ fn is_app_override(key: &str, value: &Value) -> bool {
 }
 
 /// Reads a literal app or cell option without evaluating Python expressions.
-fn parse_option(source: &str, expr: &Expr) -> Result<Value, String> {
+fn parse_option(expr: &Expr) -> Result<Value, String> {
     match expr {
         Expr::StringLiteral(s) => Ok(s.value.to_str().into()),
         Expr::BooleanLiteral(b) => Ok(b.value.into()),
         Expr::NoneLiteral(_) => Ok(Value::Null),
-        Expr::NumberLiteral(n) => {
-            serde_json::from_str(&source[n.range()]).map_err(|_| "Expected a number".into())
+        Expr::NumberLiteral(n) => match &n.value {
+            Number::Int(i) => i.as_u64().map(Value::from),
+            Number::Float(f) => serde_json::Number::from_f64(*f).map(Value::Number),
+            Number::Complex { .. } => None,
         }
+        .ok_or_else(|| "Expected a number".into()),
         Expr::List(list) => list
             .elts
             .iter()
-            .map(|e| parse_option(source, e))
+            .map(parse_option)
             .collect::<Result<_, _>>()
             .map(Value::Array),
         _ => Err("Expected a literal option".into()),
     }
 }
 
-fn parse_keywords(source: &str, args: &Arguments) -> Result<BTreeMap<String, Value>, String> {
+fn parse_keywords(args: &Arguments) -> Result<BTreeMap<String, Value>, String> {
     args.keywords
         .iter()
         .map(|keyword| {
@@ -77,23 +77,20 @@ fn parse_keywords(source: &str, args: &Arguments) -> Result<BTreeMap<String, Val
                 .arg
                 .as_ref()
                 .ok_or("Unsupported keyword expansion")?;
-            Ok((key.to_string(), parse_option(source, &keyword.value)?))
+            Ok((key.to_string(), parse_option(&keyword.value)?))
         })
         .collect()
 }
 
 /// Reads cell options from a decorator or an `app.setup` context manager.
-fn parse_cell_config(source: &str, expr: &Expr, expected: &str) -> Result<CellConfig, String> {
-    let (func, options) = match expr {
+fn parse_cell_config(expr: &Expr) -> Result<CellConfig, String> {
+    match expr {
         Expr::Call(call) if call.arguments.args.is_empty() => {
-            (&*call.func, parse_keywords(source, &call.arguments)?)
+            cell_config(parse_keywords(&call.arguments)?)
         }
-        _ => (expr, BTreeMap::new()),
-    };
-    if &source[func.range()] != expected {
-        return Err(format!("Expected {expected}"));
+        Expr::Call(_) => Err("Expected keyword arguments".into()),
+        _ => cell_config(BTreeMap::new()),
     }
-    cell_config(options)
 }
 
 fn cell_config(mut options: BTreeMap<String, Value>) -> Result<CellConfig, String> {
@@ -228,15 +225,14 @@ fn dedent_cell(lines: &str, tokens: &Tokens, offset: usize) -> String {
     result
 }
 
-fn app_decorator(list: &[Decorator]) -> Result<&Decorator, String> {
+fn member<'a>(expr: &'a Expr, owner: &str) -> Option<&'a str> {
+    let attr = expr.as_attribute_expr()?;
+    (attr.value.as_name_expr()?.id == owner).then_some(attr.attr.as_str())
+}
+
+fn app_decorator(list: &[Decorator]) -> Result<(&Decorator, &str), String> {
     list.iter()
-        .find(|d| {
-            let Expr::Attribute(attr) = ruff_python_ast::helpers::map_callable(&d.expression)
-            else {
-                return false;
-            };
-            matches!(&*attr.value, Expr::Name(name) if name.id.as_str() == "app")
-        })
+        .find_map(|d| Some((d, member(map_callable(&d.expression), "app")?)))
         .ok_or_else(|| "Expected marimo decorator".into())
 }
 
@@ -259,7 +255,7 @@ fn is_main_guard(branch: &StmtIf) -> bool {
         && value.value.to_str() == "__main__"
         && branch.elif_else_clauses.is_empty()
         && call.arguments.is_empty()
-        && UnqualifiedName::from_expr(&call.func).is_some_and(|f| f.segments() == ["app", "run"])
+        && member(&call.func, "app") == Some("run")
 }
 
 // Parse the header separately so recovery from an unfinished cell cannot
@@ -275,7 +271,7 @@ fn validate_header(header: &str) -> Result<(), (Range, String)> {
         )
     })?;
     for stmt in &parsed.syntax().body {
-        if !matches!(stmt, Stmt::Expr(expr) if expr.value.is_string_literal_expr()) {
+        if !is_docstring_stmt(stmt) {
             return Err((
                 source_range(header, stmt.range()),
                 "Notebook headers may contain only comments and standalone string literals".into(),
@@ -340,16 +336,14 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
         let can_start_setup = setup.is_none() && cells.is_empty();
         let (name, code, config) = match stmt {
             Stmt::Assign(assignment)
-                if assignment.targets.len() == 1
-                    && &source[assignment.targets[0].range()] == "__generated_with"
-                    && matches!(&*assignment.value, Expr::StringLiteral(_)) =>
+                if matches!(assignment.targets.as_slice(), [Expr::Name(name)] if name.id == "__generated_with")
+                    && assignment.value.is_string_literal_expr() =>
             {
                 continue;
             }
             Stmt::Assign(assignment)
                 if app_config.is_none()
-                    && assignment.targets.len() == 1
-                    && &source[assignment.targets[0].range()] == "app" =>
+                    && matches!(assignment.targets.as_slice(), [Expr::Name(name)] if name.id == "app") =>
             {
                 let invalid_app = |detail| DecodeReason::InvalidApp {
                     range: source_range(source, assignment.value.range()),
@@ -360,68 +354,74 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
                     .as_call_expr()
                     .filter(|call| {
                         call.arguments.args.is_empty()
-                            && source[call.func.range()] == format!("{marimo_name}.App")
+                            && member(&call.func, marimo_name) == Some("App")
                     })
                     .ok_or_else(|| invalid_app("Expected marimo.App()".into()))?;
-                let mut options = parse_keywords(source, &call.arguments).map_err(invalid_app)?;
+                let mut options = parse_keywords(&call.arguments).map_err(invalid_app)?;
                 options.retain(|k, v| is_app_override(k, v));
                 app_config = Some(options);
                 continue;
             }
             _ if app_config.is_none() => return Err(DecodeReason::MissingApp),
             Stmt::With(with_stmt) if can_start_setup && with_stmt.items.len() == 1 => {
-                let expr = &with_stmt.items[0].context_expr;
-                let mut code = cell_body(source, tree.tokens(), expr.end(), end, &with_stmt.body)
+                let item = &with_stmt.items[0];
+                let expr = &item.context_expr;
+                if member(map_callable(expr), "app") != Some("setup") {
+                    return Err(invalid_cell("Expected app.setup".into()));
+                }
+                let mut code = cell_body(source, tree.tokens(), item.end(), end, &with_stmt.body)
                     .map_err(invalid_cell)?;
                 if matches!(with_stmt.body.as_slice(), [Stmt::Pass(_)])
                     && let Some(comments) = code.strip_suffix("pass")
                 {
                     code.truncate(comments.trim_end().len());
                 }
-                let config = parse_cell_config(source, expr, "app.setup").map_err(invalid_cell)?;
+                let config = parse_cell_config(expr).map_err(invalid_cell)?;
                 setup = Some(setup_block(code, config)?);
                 continue;
             }
             Stmt::FunctionDef(function) => {
-                let decorator = app_decorator(&function.decorator_list).map_err(invalid_cell)?;
+                let (decorator, kind) =
+                    app_decorator(&function.decorator_list).map_err(invalid_cell)?;
+                let config = parse_cell_config(&decorator.expression).map_err(invalid_cell)?;
                 // Reusable definitions include their own signature. A leading
                 // '*' distinguishes them from a cell with the same name.
-                if source[decorator.range()].starts_with("@app.function") {
-                    (
+                match kind {
+                    "function" => (
                         format!("*{}", function.name),
                         source[decorator.end().to_usize()..end].trim().into(),
-                        parse_cell_config(source, &decorator.expression, "app.function")
-                            .map_err(invalid_cell)?,
-                    )
-                } else {
-                    let signature_end = function
-                        .returns
-                        .as_ref()
-                        .map_or(function.parameters.end(), |annotation| annotation.end());
-                    let code = cell_body(source, tree.tokens(), signature_end, end, &function.body)
-                        .map_err(invalid_cell)?;
-                    (
-                        function.name.to_string(),
-                        code,
-                        parse_cell_config(source, &decorator.expression, "app.cell")
-                            .map_err(invalid_cell)?,
-                    )
+                        config,
+                    ),
+                    "cell" => {
+                        let signature_end = function
+                            .returns
+                            .as_ref()
+                            .map_or(function.parameters.end(), |annotation| annotation.end());
+                        let code =
+                            cell_body(source, tree.tokens(), signature_end, end, &function.body)
+                                .map_err(invalid_cell)?;
+                        (function.name.to_string(), code, config)
+                    }
+                    _ => return Err(invalid_cell("Expected app.cell or app.function".into())),
                 }
             }
             Stmt::ClassDef(class) => {
-                let decorator = app_decorator(&class.decorator_list).map_err(invalid_cell)?;
+                let (decorator, "class_definition") =
+                    app_decorator(&class.decorator_list).map_err(invalid_cell)?
+                else {
+                    return Err(invalid_cell("Expected app.class_definition".into()));
+                };
                 (
                     format!("*{}", class.name),
                     source[decorator.end().to_usize()..end].trim().into(),
-                    parse_cell_config(source, &decorator.expression, "app.class_definition")
-                        .map_err(invalid_cell)?,
+                    parse_cell_config(&decorator.expression).map_err(invalid_cell)?,
                 )
             }
             Stmt::Expr(expr) => {
                 let call = expr
                     .value
                     .as_call_expr()
-                    .filter(|c| &source[c.func.range()] == "app._unparsable_cell")
+                    .filter(|c| member(&c.func, "app") == Some("_unparsable_cell"))
                     .ok_or_else(|| DecodeReason::UnsupportedStatement {
                         range: source_range(source, stmt.range()),
                     })?;
@@ -434,7 +434,7 @@ pub(crate) fn decode(source: &str) -> Result<Notebook, DecodeReason> {
                     .map_or("", |s| s.value.to_str());
                 let parsed = parse_unchecked_source(text, PySourceType::Python);
                 let code = dedent_cell(text, parsed.tokens(), 0).trim().to_owned();
-                let mut options = parse_keywords(source, &call.arguments).map_err(invalid_cell)?;
+                let mut options = parse_keywords(&call.arguments).map_err(invalid_cell)?;
                 let name = match options.remove("name") {
                     Some(Value::String(name)) => name,
                     None => "_".into(),
@@ -660,15 +660,12 @@ fn format_cell(
 
 /// Quotes a type annotation if a name in it is unavailable at module scope.
 fn format_annotation(annotation: &str, module: &ModuleBindings) -> String {
-    let Ok(parsed) = parse_module(annotation) else {
-        return annotation.to_owned();
-    };
-    let [Stmt::Expr(stmt)] = parsed.syntax().body.as_slice() else {
+    let Ok(parsed) = parse_expression(annotation) else {
         return annotation.to_owned();
     };
     let mut literals = vec![];
     let mut needs_quotes = false;
-    ruff_python_ast::helpers::any_over_expr(&stmt.value, |expr| {
+    ruff_python_ast::helpers::any_over_expr(parsed.expr(), |expr| {
         match expr {
             Expr::Name(name) if !module.resolves_annotation_name(&name.id) => needs_quotes = true,
             Expr::StringLiteral(s) => literals.push((s.range(), s.value.to_str().to_owned())),
@@ -727,7 +724,7 @@ fn format_option(value: &Value) -> Option<String> {
 ///
 /// Returns an [`EncodeReason`] for an invalid header, an unsupported app option,
 /// an ambiguous setup placeholder, or a syntax error in the generated script.
-pub(crate) fn encode(notebook: &Notebook) -> Result<String, EncodeReason> {
+pub(crate) fn encode(notebook: &Notebook, generated_with: &str) -> Result<String, EncodeReason> {
     let mut args = vec![];
     for key in APP_KEYS {
         if let Some(value) = notebook
@@ -748,7 +745,8 @@ pub(crate) fn encode(notebook: &Notebook) -> Result<String, EncodeReason> {
         String::new()
     };
     let mut source = format!(
-        "{header}import marimo\n\n__generated_with = \"{MARIMO_VERSION}\"\n{}",
+        "{header}import marimo\n\n__generated_with = {}\n{}",
+        Value::from(generated_with),
         format_arguments("app = marimo.App", &args, "")
     );
     let setup_facts = notebook
