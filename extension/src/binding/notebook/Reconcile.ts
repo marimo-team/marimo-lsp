@@ -1,11 +1,13 @@
 /**
- * Reconciles an editor's cells with a complete host revision.
+ * Reconciles an editor's draft with the latest notebook revision it has seen.
  * @module
  *
- * The base records the last agreed value of each field and the cell order.
- * It can differ from every revision the host has stored. If we submit A
- * while another client edits B, the base advances for A alone. The editor
- * still needs to receive B.
+ * Each editor keeps its own base. It records the last value the editor
+ * and host agreed on for each field and for the cell order.
+ *
+ * For example, another client might edit cell B while this editor submits
+ * a change to cell A. Once the host accepts A, advance the base for A
+ * alone. Keeping the old value of B lets `plan` detect the incoming edit.
  */
 import type * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Data, Equal, Result, Struct } from "effect";
@@ -17,9 +19,15 @@ import {
 
 type CellId = typeof Schemas.CellId.Type;
 type CellConfig = typeof Schemas.CellConfig.Type;
+type Change = typeof Schemas.Change.Type;
 type Etag = typeof Schemas.Etag.Type;
 
-/** The editable fields of a cell with a known identity and visible source. */
+/**
+ * A cell with visible source and all configuration defaults filled in.
+ *
+ * Keep the ID when moving a cell. Give a pasted copy a new ID even when
+ * its source matches the original.
+ */
 export interface Cell {
   readonly id: CellId;
   readonly code: string;
@@ -31,7 +39,12 @@ interface HostCell extends Cell {
   readonly etag: Etag;
 }
 
-/** Cells in display order and the etags needed to edit that same revision. */
+/**
+ * All cells in display order and the etags from the same host revision.
+ *
+ * A replacement or deletion checks the cell's etag. A reorder checks
+ * `order_etag`, so an unrelated source edit can still succeed.
+ */
 export interface HostRevision {
   readonly document: { readonly order_etag: Etag };
   readonly cells: readonly HostCell[];
@@ -40,51 +53,56 @@ export interface HostRevision {
 type Cells = readonly Cell[];
 type CellField = "code" | "name" | keyof CellConfig;
 
-/** Identifies what the editor and host could not merge. */
+/** Describes the first change the planner could not merge safely. */
 export type Conflict = Data.TaggedEnum<{
-  /** The cell order is ambiguous or a snapshot contains duplicate IDs. */
+  /** The two orders cannot be combined or a snapshot contains duplicate IDs. */
   Order: {};
-  /** One side deleted a cell the other edited, or both created different cells with the same ID. */
+  /** A deletion overlaps an edit, or two different cells were created with the same ID. */
   Presence: { cellId: CellId };
-  /** Both sides changed the same field to different values. */
+  /** Both sides chose different values for the same field. */
   Field: { cellId: CellId; field: CellField };
 }>;
 
+/** Use `Conflict.$match` to explain why reconciliation stopped. */
 export const Conflict = Data.taggedEnum<Conflict>();
 
 /**
- * Describes one step toward agreement.
+ * The next action for the editor to take.
  *
- * On success, use `baseOnSuccess` for the next pass. On rejection, keep
- * the previous base. Always read both sides again, since the user can
- * keep typing and other clients can edit while a request is in flight.
+ * Use `baseOnSuccess` only after the requested edit succeeds. If either
+ * side rejects the edit, keep the previous base. In both cases, read the
+ * draft and host revision again before calling `plan`.
  */
 export type Decision = Data.TaggedEnum<{
-  /** Both sides already agree. */
+  /** Both sides agree. Keep `base` for the next edit. */
   Ready: { base: Cells };
-  /** Apply the differences to the observed editor, then verify the result. */
+  /**
+   * Apply the merged cells to the draft if it is still current.
+   * The next base contains the host values so local edits remain pending.
+   */
   ApplyToEditor: { cells: Cells; baseOnSuccess: Cells };
-  /** Submit one edit. Wait for its reply and a host revision at least that recent. */
-  SubmitToHost: {
-    changes: readonly (typeof Schemas.Change.Type)[];
-    baseOnSuccess: Cells;
-  };
-  /** Preserve both sides until the conflict is resolved. */
+  /**
+   * Submit all changes in one `Edit` request. After acceptance, wait until
+   * the host stream reaches at least the version in the reply.
+   */
+  SubmitToHost: { changes: readonly Change[]; baseOnSuccess: Cells };
+  /** Leave both sides and the base unchanged until the conflict is resolved. */
   Conflict: { reason: Conflict };
 }>;
 
+/** Use `Decision.$match` to handle every outcome of `plan`. */
 export const Decision = Data.taggedEnum<Decision>();
 
-// Host versions, etags and editor handles have no bearing on content equality.
-function editable({ id, code, name, config }: Cell): Cell {
+// Compare only editable content. Host etags and editor handles can differ.
+function normalizeCell({ id, code, name, config }: Cell): Cell {
   return { id, code: code.replace(/\r\n?/g, "\n"), name, config };
 }
 
-function fields({ code, name, config }: Cell) {
+// Source is one field. Each configuration setting can change independently.
+function cellFields({ code, name, config }: Cell) {
   return { code, name, ...config };
 }
 
-// Each field is a scalar. Treat the entire source as one field.
 function mergeFields<A extends object>(base: A, editor: A, host: A) {
   const merged = { ...host };
   for (const key of Struct.keys(base)) {
@@ -111,7 +129,11 @@ function mergeCell(
     return Result.fail(Conflict.Presence({ cellId }));
   }
 
-  const result = mergeFields(fields(base), fields(editor), fields(host));
+  const result = mergeFields(
+    cellFields(base),
+    cellFields(editor),
+    cellFields(host),
+  );
   if (Result.isFailure(result)) {
     return Result.fail(Conflict.Field({ cellId, field: result.failure }));
   }
@@ -119,92 +141,92 @@ function mergeCell(
   return Result.succeed({ id: cellId, code, name, config });
 }
 
-function mergeOrder(base: CellId[], editor: CellId[], host: CellId[]) {
+function mergeOrder(
+  base: readonly CellId[],
+  editor: readonly CellId[],
+  host: readonly CellId[],
+) {
   if (Equal.equals(editor, host) || Equal.equals(host, base)) return editor;
   if (Equal.equals(editor, base)) return host;
 
   // We can preserve editor moves and deletions if the host only inserted cells.
-  const known = new Set(base);
-  const existing = host.filter((id) => known.has(id));
+  const baseIds = new Set(base);
+  const editorIds = new Set(editor);
+  const existing = host.filter((id) => baseIds.has(id));
   if (!Equal.equals(existing, base)) return undefined;
-  const retained = new Set(editor);
-  const remaining: CellId[] = [];
-  for (const id of host) {
-    if (known.has(id)) {
-      if (retained.has(id)) remaining.push(id);
-    } else {
-      if (retained.has(id)) return undefined;
-      remaining.push(id);
-    }
-  }
+
+  // If both sides inserted the same ID, they may disagree on its position.
+  if (host.some((id) => !baseIds.has(id) && editorIds.has(id)))
+    return undefined;
+  const remaining = host.filter((id) => !baseIds.has(id) || editorIds.has(id));
   return insertHostCells(editor, remaining);
 }
 
-function byId(cells: Cells) {
-  return new Map(cells.map((cell) => [cell.id, editable(cell)]));
+function indexCells(cells: Cells) {
+  return new Map(cells.map((cell) => [cell.id, normalizeCell(cell)]));
 }
 
 /**
- * Plans one operation from three snapshots in display order.
+ * Plans one step by comparing the draft and host revision with their common base.
  *
- * Supply a unique ID per cell and preserve it across moves. The planner
- * applies incoming changes first so a later replacement includes fields
- * edited by another client. A conflict holds back the entire batch.
+ * Apply incoming changes first so a later cell replacement includes
+ * fields edited by other clients. A conflict stops the entire edit.
+ *
+ * @param base The last agreed cells in display order.
+ * @param editor The current draft in display order, including unsaved edits.
+ * @param host The latest complete revision observed by this editor.
  */
 export function plan(base: Cells, editor: Cells, host: HostRevision): Decision {
-  const previous = byId(base);
-  const local = byId(editor);
-  const remote = byId(host.cells);
+  const baseById = indexCells(base);
+  const editorById = indexCells(editor);
+  const hostById = indexCells(host.cells);
   if (
-    previous.size !== base.length ||
-    local.size !== editor.length ||
-    remote.size !== host.cells.length
+    baseById.size !== base.length ||
+    editorById.size !== editor.length ||
+    hostById.size !== host.cells.length
   ) {
     return Decision.Conflict({ reason: Conflict.Order() });
   }
-  const merged = new Map<CellId, Cell>();
-  for (const id of new Set([
-    ...previous.keys(),
-    ...local.keys(),
-    ...remote.keys(),
-  ])) {
+  const baseOrder = [...baseById.keys()];
+  const editorOrder = [...editorById.keys()];
+  const hostOrder = [...hostById.keys()];
+  const ids = new Set([...baseOrder, ...editorOrder, ...hostOrder]);
+  const mergedById = new Map<CellId, Cell>();
+  for (const id of ids) {
     const result = mergeCell(
       id,
-      previous.get(id),
-      local.get(id),
-      remote.get(id),
+      baseById.get(id),
+      editorById.get(id),
+      hostById.get(id),
     );
     if (Result.isFailure(result)) {
       return Decision.Conflict({ reason: result.failure });
     }
-    if (result.success) merged.set(id, result.success);
+    if (result.success) mergedById.set(id, result.success);
   }
 
-  const order = mergeOrder(
-    [...previous.keys()],
-    [...local.keys()],
-    [...remote.keys()],
-  );
+  const order = mergeOrder(baseOrder, editorOrder, hostOrder);
   if (!order) return Decision.Conflict({ reason: Conflict.Order() });
   const cells: Cell[] = [];
   for (const id of order) {
-    const cell = merged.get(id);
+    const cell = mergedById.get(id);
     if (!cell) {
       return Decision.Conflict({ reason: Conflict.Presence({ cellId: id }) });
     }
     cells.push(cell);
   }
-  if (!Equal.equals(cells, [...local.values()])) {
+  if (!Equal.equals(cells, [...editorById.values()])) {
     return Decision.ApplyToEditor({
       cells,
-      baseOnSuccess: [...remote.values()],
+      baseOnSuccess: [...hostById.values()],
     });
   }
+  // We considered every host cell above, so any omission is a deletion.
   const changes = planCellEdit(
     host.cells,
     cells,
     host.document.order_etag,
-    new Set(remote.keys()),
+    new Set(hostOrder),
   );
   return changes.length
     ? Decision.SubmitToHost({ changes, baseOnSuccess: cells })

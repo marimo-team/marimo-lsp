@@ -19,7 +19,9 @@ function cell(id: string, code = id): Reconcile.Cell {
 
 function host(...cells: Reconcile.Cell[]): Reconcile.HostRevision {
   return {
-    document: { order_etag: Etag.make(JSON.stringify(cells.map((c) => c.id))) },
+    document: {
+      order_etag: Etag.make(JSON.stringify(cells.map(({ id }) => id))),
+    },
     cells: cells.map((cell) => ({
       ...cell,
       etag: Etag.make(JSON.stringify(cell)),
@@ -34,7 +36,7 @@ const editedA = cell("a", "x = 2");
 const editedB = cell("b", "y = 2");
 
 describe("Reconcile.plan", () => {
-  it("receives another client's edit to B after the host accepts A", () => {
+  it("picks up an unseen edit to B after the host accepts the edit to A", () => {
     const base = [a, b];
     const editor = [editedA, b];
     const initial = host(a, b);
@@ -67,7 +69,36 @@ describe("Reconcile.plan", () => {
     ]);
   });
 
-  it("preserves typing or undo while an edit is in flight", () => {
+  it("retries a stale edit with the host's new name and etag", () => {
+    const base = [a];
+    const editor = [editedA];
+    const initial = host(a);
+    const proposed = Reconcile.plan(base, editor, initial);
+    assert(proposed._tag === "SubmitToHost");
+    expect(proposed.changes[0]).toMatchObject({
+      base_etag: initial.cells[0].etag,
+    });
+
+    // A rename invalidated our etag. On rejection the caller keeps the original base.
+    const latest = host({ ...a, name: "init" });
+    const incoming = Reconcile.plan(base, editor, latest);
+    assert(incoming._tag === "ApplyToEditor");
+    const retry = Reconcile.plan(
+      incoming.baseOnSuccess,
+      incoming.cells,
+      latest,
+    );
+    assert(retry._tag === "SubmitToHost");
+    expect(retry.changes).toEqual([
+      {
+        kind: "replace_cell",
+        cell: { ...editedA, name: "init" },
+        base_etag: latest.cells[0].etag,
+      },
+    ]);
+  });
+
+  it("preserves typing and undo while waiting for the host to accept an edit", () => {
     const sent = Reconcile.plan([a], [editedA], host(a));
     assert(sent._tag === "SubmitToHost");
     const accepted = host(editedA);
@@ -195,7 +226,7 @@ describe("Reconcile.plan", () => {
     ).toBe("Ready");
   });
 
-  it("reports a deletion racing an edit in either direction", () => {
+  it("reports a conflict when one side deletes a cell the other edits", () => {
     const conflict = {
       _tag: "Conflict",
       reason: Reconcile.Conflict.Presence({ cellId: a.id }),
@@ -206,6 +237,13 @@ describe("Reconcile.plan", () => {
 
   it("reports incompatible moves", () => {
     expect(Reconcile.plan([a, b, c], [b, a, c], host(a, c, b))).toEqual({
+      _tag: "Conflict",
+      reason: Reconcile.Conflict.Order(),
+    });
+  });
+
+  it("reports a conflict when both sides insert the same cell at different positions", () => {
+    expect(Reconcile.plan([a], [a, b], host(b, a))).toEqual({
       _tag: "Conflict",
       reason: Reconcile.Conflict.Order(),
     });
