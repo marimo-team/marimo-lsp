@@ -21,23 +21,25 @@ const decodeRequest = Schema.decodeUnknownSync(Schema.toCodecJson(Schemas.EditRe
 
 const decodeChanges = (body: unknown) => decodeRequest(body).changes;
 
-const cellsInOrder = ({ record, cells }: Document.Document) =>
-  record.order.map((id) => HashMap.getUnsafe(cells, id));
+const cellsInOrder = (document: Document.Document) =>
+  document.record.order.map((id) => HashMap.getUnsafe(document.cells, id));
 
 it.layer(Digest.layerWebCrypto)((it) => {
-  it.effect("an empty document starts at its saved revision", () =>
+  it.effect("an empty document starts unsaved", () =>
     Effect.gen(function* () {
       const empty = yield* Document.make(notebookId);
       Vitest.expect(empty.record.etag).toBe("33568a03de7e627e");
-      Vitest.expect(empty.record.saved_etag).toBe(empty.record.etag);
+      Vitest.expect(empty.record.saved_etag).toBeNull();
     }),
   );
 
   it.effect("normalizes line endings before deriving etags", () =>
     Effect.gen(function* () {
-      const [unix, windows] = yield* Effect.all([
-        Document.make(notebookId, [{ id: Schemas.CellId.make("a"), code: "x = 1\ny = 2\n" }]),
-        Document.make(notebookId, [{ id: Schemas.CellId.make("a"), code: "x = 1\r\ny = 2\r" }]),
+      const unix = yield* Document.make(notebookId, [
+        { id: Schemas.CellId.make("a"), code: "x = 1\ny = 2\n" },
+      ]);
+      const windows = yield* Document.make(notebookId, [
+        { id: Schemas.CellId.make("a"), code: "x = 1\r\ny = 2\r" },
       ]);
       Vitest.expect(windows).toEqual(unix);
     }),
@@ -63,13 +65,13 @@ it.layer(Digest.layerWebCrypto)((it) => {
         { id: Schemas.CellId.make("c"), code: "x = 2" },
       ]);
 
-      const [a, b, c] = cellsInOrder(document).map((cell) => cell.code_fingerprint);
+      const fingerprints = cellsInOrder(document).map((cell) => cell.code_fingerprint);
 
-      Vitest.expect(a).toBe(
+      Vitest.expect(fingerprints[0]).toBe(
         "source-sha256:8ff436def1451285599a1b1ad70800493b8dcafde2912e1a38345633054e4c26",
       );
-      Vitest.expect(b).toBe(a);
-      Vitest.expect(c).not.toBe(a);
+      Vitest.expect(fingerprints[1]).toBe(fingerprints[0]);
+      Vitest.expect(fingerprints[2]).not.toBe(fingerprints[0]);
     }),
   );
 
@@ -130,20 +132,19 @@ it.layer(Digest.layerWebCrypto)((it) => {
           return;
         }
 
-        const { document, cells: touched, writes } = result.success;
-        Vitest.expect(document.record.saved_etag).toBe(document.record.etag);
+        const applied = result.success;
         // The response is a map. Its keys must match exactly, in any order.
-        Vitest.expect(Object.keys(touched).sort()).toEqual(
+        Vitest.expect(Object.keys(applied.cells).sort()).toEqual(
           Object.keys(outcome.touched ?? {}).sort(),
         );
         // Compare only the fields shared by both hosts. Each host computes
         // source fingerprints differently and tracks saved revisions locally.
         Vitest.expect({
           status: 200,
-          record: document.record,
-          cells: cellsInOrder(document),
-          touched,
-          writes,
+          record: applied.document.record,
+          cells: cellsInOrder(applied.document),
+          touched: applied.cells,
+          writes: applied.writes,
         }).toMatchObject(outcome);
       }),
     );

@@ -5,8 +5,10 @@
  * Use `Catalog.Client` to find notebooks and `Notebook.Client` to edit them.
  * The notebook handlers use the catalog client to publish listing changes.
  *
- * The example uses an in-memory database. To keep notebooks across host
- * restarts, supply a file path instead of `:memory:`.
+ * To keep notebooks across host restarts, supply a file path in place of `:memory:`.
+ *
+ * To load and save notebooks in an external store, include
+ * `Layer.succeed(Notebook.Storage, storage)` in the list of layers below.
  *
  * @example
  * ```ts

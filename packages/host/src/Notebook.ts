@@ -18,9 +18,9 @@ import {
   Duration,
   Effect,
   Function,
+  HashMap,
   Layer,
   Option,
-  Order,
   PrimaryKey,
   Schema,
   Semaphore,
@@ -33,8 +33,13 @@ import { SqlClient } from "effect/sql";
 import * as Catalog from "./Catalog.ts";
 import * as Document from "./Document.ts";
 import * as Id from "./Id.ts";
+import * as Json from "./Json.ts";
+import { defaultOperations } from "./Notebook/Operations.ts";
+import { Storage } from "./Notebook/Storage.ts";
 import * as Readers from "./Readers.ts";
 import * as Records from "./Records.ts";
+
+export { type Source, Storage } from "./Notebook/Storage.ts";
 
 /**
  * Returns the original reply when a client retries a successful write.
@@ -63,7 +68,8 @@ export const Rpcs = RpcGroup.make(
    * Creates an empty notebook in an existing project.
    *
    * Derive `id` from the creation key with `Notebook.idOf`. Once the retry
-   * window expires, creating an existing ID fails with `ConflictProblem`.
+   * window expires, reusing the ID fails with `ConflictProblem` even if the
+   * original notebook was deleted.
    */
   Rpc.make("Create", {
     payload: {
@@ -91,18 +97,19 @@ export const Rpcs = RpcGroup.make(
     },
     primaryKey: (payload) => payload.key,
     success: Schemas.Notebook,
-    error: Problems.NotFoundProblem,
+    error: Problems.Common,
   }),
   // notebook.delete
   /**
    * Deletes the notebook's records and asks the catalog to remove its listing.
    *
    * The notebook's cursors expire and open streams end after their queues drain.
+   * Deleting the records leaves any external file intact.
    */
   Rpc.make("Delete", {
     payload: { id: Schemas.NotebookId, key: Schema.String },
     primaryKey: (payload) => payload.key,
-    error: Problems.NotFoundProblem,
+    error: Problems.Common,
   }),
   // notebook.edit
   /**
@@ -123,10 +130,29 @@ export const Rpcs = RpcGroup.make(
     },
     primaryKey: (payload) => payload.key,
     success: Schemas.EditResponse,
+    error: Schema.Union([...Problems.Common.members, Problems.PreconditionFailedProblem]),
+  }),
+  // notebook.save
+  /**
+   * Marks the current document revision as saved without changing its version.
+   *
+   * A new notebook has a null `saved_etag` until its first save. If the host
+   * provides storage, it writes the snapshot before updating `saved_etag`.
+   */
+  Rpc.make("Save", {
+    payload: {
+      id: Schemas.NotebookId,
+      key: Schema.String,
+      /** The host rejects the save before writing if the current etag differs. */
+      expectedEtag: Schema.optional(Schemas.Etag),
+      ...Schemas.SaveRequest.fields,
+    },
+    primaryKey: (payload) => payload.key,
+    success: Schemas.EditResponse,
     error: Schema.Union([
-      Problems.NotFoundProblem,
+      ...Problems.Common.members,
       Problems.PreconditionFailedProblem,
-      Problems.InvalidRequestProblem,
+      Problems.DecisionRequiredProblem,
     ]),
   }),
 )
@@ -155,7 +181,7 @@ export const Rpcs = RpcGroup.make(
         identity: Schema.optional(Schema.String),
       },
       success: Experimental.Notebook.StreamEvent,
-      error: Schema.Union([Problems.NotFoundProblem, Problems.InvalidRequestProblem]),
+      error: Problems.Common,
       stream: true,
     }),
   );
@@ -192,14 +218,23 @@ const Documents = Records.kind("document", Schemas.Document, {
   id: (document) => document.notebook_id,
 });
 const Cells = Records.kind("cell", Schemas.Cell, { id: (cell) => cell.id });
+const Executions = Records.kind("execution", Schemas.Execution, {
+  id: (execution) => execution.id,
+  run: (execution) => execution.run_id ?? undefined,
+});
+const Outputs = Records.kind("output", Schemas.Output, {
+  id: (output) => output.id,
+  owner: (output) => ({ kind: "execution", id: output.execution_id }),
+});
+const Console = Records.kind("console", Schemas.Console, {
+  id: (entry) => entry.id,
+  owner: (entry) => ({ kind: "execution", id: entry.execution_id }),
+});
 
 type NotebookId = typeof Schemas.NotebookId.Type;
 type StreamEvent = typeof Experimental.Notebook.StreamEvent.Type;
 
-const operations = ["notebook.update", "notebook.delete", "notebook.edit"];
-
-const notFound = (id: NotebookId) =>
-  new Problems.NotFoundProblem({ detail: `No notebook with id ${id}.` });
+const streamName = (id: NotebookId) => `notebook/${id}`;
 
 const retryWindowMs = Duration.toMillis(Duration.minutes(5));
 const maxKeyLength = 256;
@@ -215,12 +250,6 @@ export const idOf = Effect.fn("Notebook.idOf")(function* (key: string) {
   const bytes = yield* digest.digest(Digest.sha256, encoder.encode(`notebook\n${key}`));
   return Schemas.NotebookId.make(Id.from("nb", bytes));
 });
-
-// Property order may change when another client retries the same request.
-const sortObjectKeys = (_key: string, value: unknown) => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
-  return Object.fromEntries(Object.entries(value).sort((a, b) => Order.String(a[0], b[0])));
-};
 
 /** Builds one JSON codec per RPC for storing and replaying successful replies. */
 const getReplyCodec = Function.memoize((rpc: Rpc.AnyWithProps) => {
@@ -274,7 +303,7 @@ const layerOnce = Layer.effect(
         const codec = getReplyCodec(options.rpc);
         const requestHash = yield* digest.digestHex(
           Digest.sha256,
-          encoder.encode(JSON.stringify([options.rpc._tag, options.payload], sortObjectKeys)),
+          encoder.encode(JSON.stringify([options.rpc._tag, options.payload], Json.sortKeys)),
         );
         return yield* sql
           .withTransaction(
@@ -311,7 +340,13 @@ const handlers = Rpcs.toLayer(
   Effect.gen(function* () {
     yield* Records.setup;
     const catalog = yield* Catalog.Client;
+    const storage = Option.getOrUndefined(yield* Effect.serviceOption(Storage));
     const sql = yield* SqlClient.SqlClient;
+    // A catalog removal can lag or fail. Remember deleted IDs so that a
+    // stale listing can never cause another load, even after a restart.
+    yield* Effect.orDie(
+      sql`CREATE TABLE IF NOT EXISTS host_deleted_notebooks (id TEXT PRIMARY KEY)`,
+    );
     const readers = Readers.make<StreamEvent>();
 
     // The notebook has already committed when Records publishes its events.
@@ -322,12 +357,15 @@ const handlers = Rpcs.toLayer(
       );
 
     const makeRecords = (id: NotebookId) =>
-      Records.make(`notebook/${id}`, {
+      Records.make(streamName(id), {
         events: Experimental.Notebook.StreamEvent,
         publish: Effect.fnUntraced(function* (written) {
-          yield* readers.publish(written);
           const event = written.event;
           const request = event.data.request_id;
+          // Initial records already appear in the opening snapshot. Queuing
+          // them as live updates can exhaust the reader's buffer.
+          if (request === undefined) return;
+          yield* readers.publish(written);
           if (event.event === "notebook") {
             yield* notifyCatalog(catalog.PutNotebook({ notebook: event.data.notebook, request }));
           } else if (event.event === "notebook.removed") {
@@ -337,34 +375,68 @@ const handlers = Rpcs.toLayer(
         }),
       });
 
+    const isDeleted = Effect.fnUntraced(function* (id: NotebookId) {
+      const rows = yield* Effect.orDie(sql`SELECT 1 FROM host_deleted_notebooks WHERE id = ${id}`);
+      return rows.length > 0;
+    });
+
+    // The caller's transaction serializes first access with edits and other
+    // readers. A failed load leaves no partial snapshot behind.
+    const openNotebook = Effect.fnUntraced(function* (
+      id: NotebookId,
+      operation?: (typeof defaultOperations)[number],
+    ) {
+      const records = yield* makeRecords(id);
+      let notebook = Option.getOrUndefined(yield* records.get(Notebooks, id));
+      if (!notebook) {
+        if (!storage || (yield* isDeleted(id))) {
+          return yield* new Problems.NotFoundProblem({ detail: `No notebook with id ${id}.` });
+        }
+        notebook = yield* catalog.Notebook({ id });
+        const source = yield* storage.load(id);
+        const document = yield* Document.make(id, source.cells, source.appConfig);
+        yield* records.put(Notebooks, notebook);
+        for (const cell of HashMap.values(document.cells)) yield* records.put(Cells, cell);
+        yield* records.put(Documents, { ...document.record, saved_etag: document.record.etag });
+        for (const execution of source.executions ?? []) yield* records.put(Executions, execution);
+        for (const output of source.outputs ?? []) yield* records.put(Outputs, output);
+        for (const entry of source.console ?? []) yield* records.put(Console, entry);
+      }
+      if (operation && !notebook.operations.includes(operation)) {
+        return yield* new Problems.ForbiddenProblem({
+          detail: `Notebook ${id} does not allow ${operation}.`,
+        });
+      }
+      return { records, notebook };
+    });
+
     return Rpcs.of({
-      Events: (payload) =>
-        Stream.unwrap(
-          Effect.gen(function* () {
-            if (payload.cursor === "") {
-              return yield* new Problems.InvalidRequestProblem({
-                detail: "The cursor cannot be empty.",
-              });
-            }
-            const records = yield* makeRecords(payload.id);
-            const filters = { kinds: payload.kinds, run: payload.run };
-            // A delete must either precede the whole read or reach the live reader.
-            const open = records.get(Notebooks, payload.id).pipe(
-              Effect.filterOrFail(Option.isSome, () => notFound(payload.id)),
-              Effect.andThen(records.open(payload.cursor, filters)),
-              sql.withTransaction,
-              Effect.catchTag("SqlError", Effect.die),
-            );
-            return readers.follow(records.stream, filters, open);
-          }),
-        ),
+      Events: (payload) => {
+        if (payload.cursor === "") {
+          return Stream.fail(
+            new Problems.InvalidRequestProblem({ detail: "The cursor cannot be empty." }),
+          );
+        }
+        const filters = { kinds: payload.kinds, run: payload.run };
+        // A delete must either precede the whole read or reach the live reader.
+        const open = openNotebook(payload.id).pipe(
+          Effect.flatMap((opened) => opened.records.open(payload.cursor, filters)),
+          sql.withTransaction,
+          Effect.catchTag("SqlError", Effect.die),
+        );
+        return readers.follow(streamName(payload.id), filters, open);
+      },
       Create: Effect.fnUntraced(function* (payload) {
         yield* catalog.Project({ id: payload.project });
         const id = payload.id;
         const records = yield* makeRecords(id);
-        if (Option.isSome(yield* records.get(Notebooks, id))) {
+        if (
+          Option.isSome(yield* records.get(Notebooks, id)) ||
+          (yield* isDeleted(id)) ||
+          (yield* Effect.isSuccess(catalog.Notebook({ id })))
+        ) {
           return yield* new Problems.ConflictProblem({
-            detail: `Notebook ${id} already exists.`,
+            detail: `Notebook ID ${id} is already in use.`,
           });
         }
         const document = yield* Document.make(id);
@@ -373,7 +445,7 @@ const handlers = Rpcs.toLayer(
           project_id: payload.project,
           path: null,
           name: payload.name,
-          operations,
+          operations: defaultOperations,
           modified_at: null,
         };
         yield* records.put(Notebooks, notebook, payload.key);
@@ -381,26 +453,23 @@ const handlers = Rpcs.toLayer(
         return notebook;
       }),
       Rename: Effect.fnUntraced(function* (payload) {
-        const records = yield* makeRecords(payload.id);
-        const current = yield* records.get(Notebooks, payload.id);
-        if (Option.isNone(current)) return yield* notFound(payload.id);
-        if (current.value.name === payload.name) return current.value;
-        const notebook = { ...current.value, name: payload.name };
-        yield* records.put(Notebooks, notebook, payload.key);
+        const opened = yield* openNotebook(payload.id, "notebook.update");
+        if (opened.notebook.name === payload.name) return opened.notebook;
+        const notebook = { ...opened.notebook, name: payload.name };
+        yield* opened.records.put(Notebooks, notebook, payload.key);
         return notebook;
       }),
       Delete: Effect.fnUntraced(function* (payload) {
-        const records = yield* makeRecords(payload.id);
-        const removed = yield* records.remove(Notebooks, payload.id, payload.key);
-        if (!removed) return yield* notFound(payload.id);
+        const records = (yield* openNotebook(payload.id, "notebook.delete")).records;
+        yield* records.remove(Notebooks, payload.id, payload.key);
+        yield* Effect.orDie(sql`INSERT INTO host_deleted_notebooks (id) VALUES (${payload.id})`);
         return yield* records.clear;
       }),
       Edit: Effect.fnUntraced(function* (payload) {
-        const records = yield* makeRecords(payload.id);
-        const record = yield* records.get(Documents, payload.id);
-        if (Option.isNone(record)) return yield* notFound(payload.id);
+        const records = (yield* openNotebook(payload.id, "notebook.edit")).records;
+        const record = Option.getOrThrow(yield* records.get(Documents, payload.id));
         const applied = yield* Document.apply(
-          Document.fromRecords(record.value, yield* records.all(Cells)),
+          Document.fromRecords(record, yield* records.all(Cells)),
           payload.changes,
         );
         yield* Effect.forEach(
@@ -413,6 +482,28 @@ const handlers = Rpcs.toLayer(
           { discard: true },
         );
         return { document: applied.document.record, cells: applied.cells };
+      }),
+      Save: Effect.fnUntraced(function* (payload) {
+        const records = (yield* openNotebook(payload.id, "notebook.save")).records;
+        const record = Option.getOrThrow(yield* records.get(Documents, payload.id));
+        if (payload.expectedEtag !== undefined && payload.expectedEtag !== record.etag) {
+          return yield* new Problems.PreconditionFailedProblem({
+            detail: "The document has changed since it was read.",
+            index: 0,
+            cell: null,
+            document: record,
+          });
+        }
+        if (storage) {
+          const snapshot = yield* records.open(undefined);
+          yield* storage.save(payload.id, snapshot.events, {
+            key: payload.key,
+            decisions: payload.decisions,
+          });
+        }
+        const document = { ...record, saved_etag: record.etag };
+        if (record.etag !== record.saved_etag) yield* records.put(Documents, document, payload.key);
+        return { document, cells: {} };
       }),
     });
   }),
