@@ -48,7 +48,6 @@
     "@vscode/test-electron": "^3.1.0",
     "effect": "catalog:",
     "happy-dom": "^20.11.1",
-    "jotai": "2.20.3",
     "mocha": "^11.8.0",
     "playwright-core": "1.62.1",
     "posthog-node": "^5.47.9",

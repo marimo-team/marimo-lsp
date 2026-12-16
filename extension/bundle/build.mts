@@ -17,7 +17,7 @@ if (!NodeProcess.argv.includes("--types-only")) {
     root,
     configFile: false,
     plugins: [tailwindcss()],
-    resolve: { dedupe: ["react", "react-dom", "jotai"], tsconfigPaths: true },
+    resolve: { dedupe: ["react", "react-dom"] },
     define: {
       "process.env.NODE_ENV": JSON.stringify(NODE_ENV),
       "import.meta.env.MODE": JSON.stringify("test"),
