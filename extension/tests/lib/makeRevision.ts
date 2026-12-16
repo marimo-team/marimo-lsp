@@ -4,21 +4,8 @@ import { HashMap } from "effect";
 import type { Cell } from "../../src/binding/notebook/Reconcile.ts";
 import type { Revision } from "../../src/host/notebook/planCellEdit.ts";
 
-export function cell(id: string, code = id): Cell {
-  return {
-    id: Schemas.CellId.make(id),
-    code,
-    name: "_",
-    config: {
-      column: null,
-      disabled: false,
-      hide_code: false,
-      expand_output: false,
-    },
-  };
-}
-
-export function host(...cells: Cell[]): Revision {
+/** Builds a test revision with etags that change with cell content and order. */
+export function makeRevision(...cells: Cell[]): Revision {
   const notebookId = Schemas.NotebookId.make("test");
   const order = cells.map(({ id }) => id);
 
