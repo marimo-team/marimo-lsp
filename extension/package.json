@@ -167,6 +167,12 @@
         "title": "Open as marimo notebook",
         "category": "marimo",
         "icon": "images/small-icon.png"
+      },
+      {
+        "command": "marimo.restartLanguageServers",
+        "title": "Restart Language Servers",
+        "category": "marimo",
+        "icon": "$(refresh)"
       }
     ],
     "menus": {
