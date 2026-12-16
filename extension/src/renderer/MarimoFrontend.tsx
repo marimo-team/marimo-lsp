@@ -166,7 +166,8 @@ async function applyWidgetEvent(event: WidgetEvent): Promise<void> {
     case "ModelUpdated":
     case "ModelClosed":
     case "ModelMessage":
-      return applyModelEvent(event);
+      await applyModelEvent(event);
+      return;
 
     case "FunctionResult": {
       // The kernel echoes the request ID that marimo's frontend generated.

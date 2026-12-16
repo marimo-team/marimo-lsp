@@ -12,72 +12,34 @@
         "tsconfig.json",
         "vite.config.ts"
       ],
-      "outputs": [
-        "dist/**",
-        "rust/target/bindings/**"
-      ],
+      "outputs": ["dist/**", "rust/target/bindings/**"],
       "outputLogs": "new-only"
     },
     "vscode-marimo#build:renderer": {
-      "outputs": [
-        "dist/renderer/**"
-      ],
+      "outputs": ["dist/renderer/**"],
       "inputs": [
         "src/renderer/**",
         "src/widgets/Messages.ts",
         "scripts/run-turbo.mjs",
         "scripts/vite-plugin-virtual-stylesheet.mts",
         "tsconfig.json",
-        "vite.config.mts",
+        "vite.config.ts",
         "package.json"
       ],
-      "env": [
-        "NODE_ENV",
-        "BUILD_NODE_VERSION",
-        "MARIMO_FRONTEND_SOURCE_HASH"
-      ],
+      "env": ["NODE_ENV", "BUILD_NODE_VERSION", "MARIMO_FRONTEND_SOURCE_HASH"],
       "outputLogs": "new-only"
     },
     "vscode-marimo#build:extension": {
-      "dependsOn": [
-        "^build"
-      ],
+      "dependsOn": ["^build"],
       "outputs": [
         "dist/extension.js",
         "dist/extension.js.map",
         "dist/worker-node.mjs",
         "dist/marimo_wasm_bg.wasm"
       ],
-      "inputs": [
-        "src/**/*.ts",
-        "scripts/build-extension.mjs",
-        "tsconfig.json",
-        "package.json"
-      ],
-      "env": [
-        "BUILD_NODE_VERSION",
-        "MARIMO_FRONTEND_SOURCE_HASH",
-        "MARIMO_TOOLS_DIGEST"
-      ],
+      "inputs": ["src/**/*.ts", "scripts/build-extension.mjs", "tsconfig.json", "package.json"],
+      "env": ["BUILD_NODE_VERSION", "MARIMO_FRONTEND_SOURCE_HASH", "MARIMO_TOOLS_DIGEST"],
       "outputLogs": "new-only"
-    },
-    "vscode-marimo#check": {
-      "dependsOn": [
-        "^build"
-      ],
-      "cache": false
-    },
-    "@marimo-team/tools#check": {
-      "dependsOn": [
-        "build"
-      ],
-      "cache": false
-    },
-    "@marimo-team/tools#test": {
-      "dependsOn": [
-        "build"
-      ],
-      "cache": false
     }
   }
 }

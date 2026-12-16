@@ -120,18 +120,17 @@ const SourceIssue = { range: Range, detail: Schema.String };
  * Match `reason._tag` to recover. When present, `reason.range` points into
  * the original source using zero-based lines and UTF-16 columns.
  */
-export class DecodeError extends Schema.TaggedError<DecodeError>("DecodeError")(
-  "MarimoTools.DecodeError",
-  {
-    reason: Schema.TaggedUnion({
-      InvalidHeader: SourceIssue,
-      MissingApp: {},
-      InvalidApp: SourceIssue,
-      UnsupportedStatement: { range: Range },
-      InvalidCell: SourceIssue,
-    }).annotate({ identifier: "DecodeReason" }),
-  },
-) {
+export class DecodeError extends Schema.TaggedError<DecodeError, { readonly brand: unique symbol }>(
+  "DecodeError",
+)("MarimoTools.DecodeError", {
+  reason: Schema.TaggedUnion({
+    InvalidHeader: SourceIssue,
+    MissingApp: {},
+    InvalidApp: SourceIssue,
+    UnsupportedStatement: { range: Range },
+    InvalidCell: SourceIssue,
+  }).annotate({ identifier: "DecodeReason" }),
+}) {
   override get message(): string {
     switch (this.reason._tag) {
       case "MissingApp":
@@ -150,17 +149,16 @@ export class DecodeError extends Schema.TaggedError<DecodeError>("DecodeError")(
  * `InvalidHeader` points into the supplied header. `AmbiguousSetup` means
  * marimo would reopen an unfinished first cell named `setup` as a setup block.
  */
-export class EncodeError extends Schema.TaggedError<EncodeError>("EncodeError")(
-  "MarimoTools.EncodeError",
-  {
-    reason: Schema.TaggedUnion({
-      InvalidHeader: SourceIssue,
-      UnsupportedAppOption: { name: Schema.String },
-      AmbiguousSetup: {},
-      InvalidGeneratedSource: { detail: Schema.String },
-    }).annotate({ identifier: "EncodeReason" }),
-  },
-) {
+export class EncodeError extends Schema.TaggedError<EncodeError, { readonly brand: unique symbol }>(
+  "EncodeError",
+)("MarimoTools.EncodeError", {
+  reason: Schema.TaggedUnion({
+    InvalidHeader: SourceIssue,
+    UnsupportedAppOption: { name: Schema.String },
+    AmbiguousSetup: {},
+    InvalidGeneratedSource: { detail: Schema.String },
+  }).annotate({ identifier: "EncodeReason" }),
+}) {
   override get message(): string {
     switch (this.reason._tag) {
       case "UnsupportedAppOption":
@@ -174,10 +172,10 @@ export class EncodeError extends Schema.TaggedError<EncodeError>("EncodeError")(
 }
 
 /** Reports the cell ID that appeared twice in an update. */
-export class DuplicateCellId extends Schema.TaggedError<DuplicateCellId>("DuplicateCellId")(
-  "MarimoTools.DuplicateCellId",
-  { id: CellId },
-) {
+export class DuplicateCellId extends Schema.TaggedError<
+  DuplicateCellId,
+  { readonly brand: unique symbol }
+>("DuplicateCellId")("MarimoTools.DuplicateCellId", { id: CellId }) {
   override get message(): string {
     return `Duplicate cell ID "${this.id}"`;
   }

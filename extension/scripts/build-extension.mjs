@@ -42,7 +42,7 @@ if (import.meta.main) {
 /** Builds a separate test extension without overwriting the distributable bundle. */
 export async function buildForCoverage() {
   const Instrument = await import("@vitest/istanbul-lib-instrument");
-  const vite = await import("vite");
+  const Vite = await import("vite-plus");
   const directory = NodeFs.mkdtempSync(
     NodePath.resolve(".vscode-test/coverage-"),
   );
@@ -81,7 +81,7 @@ export async function buildForCoverage() {
             }
             // Use the same TypeScript transform as Vitest so the counter locations match.
             const source = NodeFs.readFileSync(file, "utf8");
-            const { code, map } = await vite.transformWithOxc(source, file, {
+            const { code, map } = await Vite.transformWithOxc(source, file, {
               define: { "process.env.NODE_ENV": '"test"' },
             });
             return { contents: instrumenter.instrumentSync(code, file, map) };
