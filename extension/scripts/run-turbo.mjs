@@ -1,9 +1,15 @@
 // @ts-check
-// Include local edits in the pinned marimo checkout in Turbo's cache key.
-import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+/**
+ * Includes local changes to marimo in Turbo's cache key.
+ * @module
+ *
+ * Turbo skips the ignored checkout in .cache/marimo. The pinned commit
+ * alone would give an edited frontend the same key as a clean one.
+ */
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFs from "node:fs";
+import * as NodePath from "node:path";
 
 const checkout = "../.cache/marimo";
 const paths = [
@@ -17,10 +23,13 @@ const paths = [
 
 /** @param {string[]} args */
 function git(...args) {
-  return execFileSync("git", args, { cwd: checkout, maxBuffer: Infinity });
+  return NodeChildProcess.execFileSync("git", args, {
+    cwd: checkout,
+    maxBuffer: Infinity,
+  });
 }
 
-const hash = createHash("sha256");
+const hash = NodeCrypto.createHash("sha256");
 hash
   .update(git("rev-parse", ...paths.map((path) => `HEAD:${path}`)))
   .update("\0");
@@ -37,16 +46,16 @@ const untracked = git(
 );
 for (const path of untracked.toString().split("\0").filter(Boolean).sort()) {
   hash.update(path).update("\0");
-  hash.update(readFileSync(join(checkout, path))).update("\0");
+  hash.update(NodeFs.readFileSync(NodePath.join(checkout, path))).update("\0");
 }
 
-// Clear stale renderer chunks before Turbo restores the current build.
-rmSync("dist/renderer", { recursive: true, force: true });
+// Turbo restores cached files but leaves chunks from older builds in place.
+NodeFs.rmSync("dist/renderer", { recursive: true, force: true });
 
 const tasks = ["run", "build:renderer", "build:extension"];
 // CI already downloaded the tested tools build. Its artifact digest keys the bundle.
 if (process.env.MARIMO_TOOLS_DIGEST) tasks.push("--only");
-execFileSync("turbo", tasks, {
+NodeChildProcess.execFileSync("turbo", tasks, {
   env: {
     ...process.env,
     BUILD_NODE_VERSION: process.version,

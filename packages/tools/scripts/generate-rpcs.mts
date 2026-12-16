@@ -2,17 +2,16 @@
  * Generates Rust request types and handlers from the notebook RPC schemas.
  * @module
  */
-import { execFileSync } from "node:child_process";
+import * as NodeChildProcess from "node:child_process";
 
 import { type Schema, SchemaRepresentation } from "effect";
 
-import { writeGenerated } from "../../../scripts/generated.mts";
-import { Rpcs } from "../src/internal/Rpcs.ts";
+import * as Generated from "../../../scripts/generated.mts";
+import * as Protocol from "../src/internal/Rpcs.ts";
 
 type WireType = SchemaRepresentation.Representation;
 const declarations = new Map<string, string>();
 
-/** Maps the encoded schema to the Rust type used by Serde. */
 function rustType(type: WireType): string {
   switch (type._tag) {
     case "String":
@@ -61,7 +60,7 @@ function renderFields(type: SchemaRepresentation.Objects, visibility: "pub " | "
       continue;
     }
     let value = rustType(field.type);
-    // Nullable values serialize as null. Absent optional fields stay absent.
+    // Both cases use Option in Rust. Only an optional key may disappear from JSON.
     if (field.isOptional && !value.startsWith("Option<")) {
       fields.push('#[serde(skip_serializing_if = "Option::is_none")]');
       value = `Option<${value}>`;
@@ -71,7 +70,6 @@ function renderFields(type: SchemaRepresentation.Objects, visibility: "pub " | "
   return { tag, fields: fields.join("\n") };
 }
 
-/** Tagged unions become internally tagged Serde enums, including variants with no fields. */
 function renderDeclaration(name: string, type: WireType) {
   const derive = "#[derive(Clone, Debug, Deserialize, Serialize)]";
   if (type._tag === "Union" && type.types.every((t) => t._tag === "Objects")) {
@@ -95,7 +93,6 @@ ${fields}
 }`;
 }
 
-/** Emits each named type once, even when several operations share it. */
 function renderType(schema: Schema.Top) {
   const { representation, references } = SchemaRepresentation.toRepresentation(schema.ast, {
     referencePolicy: ({ identifier }) => identifier?.replace(/Encoded$/, ""),
@@ -110,7 +107,7 @@ const variants: string[] = [];
 const methods: string[] = [];
 const dispatchArms: string[] = [];
 
-for (const rpc of Rpcs.requests.values()) {
+for (const rpc of Protocol.Rpcs.requests.values()) {
   const tag = rpc._tag;
   const handler = tag.replace(/(?!^)([A-Z])/g, "_$1").toLowerCase();
   const payload = renderType(rpc.payloadSchema);
@@ -158,7 +155,10 @@ fn dispatch(&mut self, request: &str) -> serde_json::Result<String> {
 }
 `;
 
-writeGenerated(
+Generated.write(
   "rust/src/generated.rs",
-  execFileSync("rustfmt", ["--edition", "2024"], { input: source, encoding: "utf8" }),
+  NodeChildProcess.execFileSync("rustfmt", ["--edition", "2024"], {
+    input: source,
+    encoding: "utf8",
+  }),
 );

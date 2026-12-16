@@ -1,9 +1,16 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import * as NodeFs from "node:fs";
 
-/** Write a generated file or report drift without modifying it in check mode. */
-export function writeGenerated(path: string, source: string) {
+/**
+ * Writes a generated file, or reports stale output under `--check`.
+ *
+ * A checkout with CRLF line endings should pass the same check as one with LF.
+ */
+export function write(path: string, source: string) {
   const text = source.replaceAll("\r\n", "\n");
-  if (existsSync(path) && readFileSync(path, "utf8").replaceAll("\r\n", "\n") === text) {
+  if (
+    NodeFs.existsSync(path) &&
+    NodeFs.readFileSync(path, "utf8").replaceAll("\r\n", "\n") === text
+  ) {
     return;
   }
 
@@ -12,5 +19,5 @@ export function writeGenerated(path: string, source: string) {
     process.exitCode = 1;
     return;
   }
-  writeFileSync(path, text);
+  NodeFs.writeFileSync(path, text);
 }

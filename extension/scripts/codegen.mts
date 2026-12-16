@@ -2,14 +2,14 @@
  * Generates extension constants and VS Code contributions.
  * @module
  */
-import { readFileSync } from "node:fs";
+import * as NodeFs from "node:fs";
 
 import { Context, Schema } from "effect";
-import { parse } from "smol-toml";
+import * as Toml from "smol-toml";
 
-import { writeGenerated } from "../../scripts/generated.mts";
+import * as Generated from "../../scripts/generated.mts";
 import * as Command from "../src/commands/Command.ts";
-import { Rpcs } from "../src/commands/Protocol.ts";
+import * as Protocol from "../src/commands/Protocol.ts";
 
 const commands = [];
 const menus: Record<
@@ -17,7 +17,7 @@ const menus: Record<
   Array<{ command: string; when: string; group: string }>
 > = {};
 
-for (const [command, rpc] of Rpcs.requests) {
+for (const [command, rpc] of Protocol.Rpcs.requests) {
   const {
     title,
     menus: locations,
@@ -29,9 +29,9 @@ for (const [command, rpc] of Rpcs.requests) {
   }
 }
 
-const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+const manifest = JSON.parse(NodeFs.readFileSync("package.json", "utf8"));
 Object.assign(manifest.contributes, { commands, menus });
-writeGenerated("package.json", JSON.stringify(manifest, null, 2) + "\n");
+Generated.write("package.json", JSON.stringify(manifest, null, 2) + "\n");
 
 const { type } = manifest.contributes.notebooks[0];
 const project = Schema.decodeUnknownSync(
@@ -40,10 +40,10 @@ const project = Schema.decodeUnknownSync(
       "marimo-lsp": Schema.Struct({ "minimum-kernel-version": Schema.String }),
     }),
   }),
-)(parse(readFileSync("../pyproject.toml", "utf8")));
+)(Toml.parse(NodeFs.readFileSync("../pyproject.toml", "utf8")));
 const version = project.tool["marimo-lsp"]["minimum-kernel-version"];
 
-writeGenerated(
+Generated.write(
   "src/constants.ts",
   `// AUTO-GENERATED FILE — DO NOT EDIT.
 //

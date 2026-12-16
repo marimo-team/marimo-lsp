@@ -27,6 +27,7 @@
         "src/widgets/Messages.ts",
         "scripts/run-turbo.mjs",
         "scripts/vite-plugin-virtual-stylesheet.mts",
+        "tsconfig.json",
         "vite.config.mts",
         "package.json"
       ],
@@ -50,6 +51,7 @@
       "inputs": [
         "src/**/*.ts",
         "scripts/build-extension.mjs",
+        "tsconfig.json",
         "package.json"
       ],
       "env": [
