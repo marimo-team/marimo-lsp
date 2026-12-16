@@ -21,25 +21,19 @@ env:
 
 jobs:
   marimo-tools:
+    name: WASM
+    with:
+      verify: false
     uses: ./.github/workflows/tools.yml
     permissions:
       contents: read
 
-  checks:
-    name: ${{ matrix.platform }}
+  typescript-check:
     needs: marimo-tools
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: Linux
-            runner: ${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}
-          - platform: Windows
-            runner: ${{ vars.CI_RUNNER_WINDOWS || 'windows-latest' }}
-    runs-on: ${{ matrix.runner }}
+    name: TypeScript / Check
+    runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
     permissions:
       contents: read
-      id-token: write # Doppler OIDC
     steps:
       - &checkout-lsp
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -47,12 +41,14 @@ jobs:
       - &setup-uv
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
 
-      - name: Read marimo version
+      - &marimo-version
+        name: Read marimo version
         id: marimo-version
         shell: bash
         run: echo "ref=$(uv run --no-project python -m scripts.marimo_version show)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - &checkout-marimo
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           repository: marimo-team/marimo
           ref: ${{ steps.marimo-version.outputs.ref }}
@@ -62,9 +58,11 @@ jobs:
             packages
             patches
 
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+      - &setup-pnpm
+        uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
 
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
+      - &setup-node
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
         with:
           node-version-file: .node-version
           cache: "pnpm"
@@ -75,7 +73,8 @@ jobs:
             pnpm-workspace.yaml
 
       # setup-node caches the store. pnpm keeps its policy checks separately.
-      - name: Cache pnpm lockfile verification
+      - &cache-marimo-verification
+        name: Cache pnpm lockfile verification
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ runner.temp }}/pnpm-cache/lockfile-verified.jsonl
@@ -83,7 +82,8 @@ jobs:
 
       # Install runs prepare for client and host-protocol. Only llm-info
       # needs generated files that aren't already in the pinned checkout.
-      - name: Prepare marimo dependencies
+      - &install-marimo
+        name: Prepare marimo dependencies
         working-directory: ${{ env.MARIMO_SOURCE_PATH }}
         env:
           pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-cache
@@ -91,14 +91,45 @@ jobs:
           pnpm --filter "@marimo-team/frontend..." --filter "@marimo-team/host-protocol" install --frozen-lockfile
           pnpm --filter "@marimo-team/llm-info" codegen
 
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+      - &download-tools
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: marimo-tools
-          path: packages/tools/dist
+          path: packages/tools
 
-      - run: pnpm install --frozen-lockfile
+      - &install-workspace
+        run: pnpm install --frozen-lockfile
 
-      - name: 🔐 Fetch Doppler secrets
+      - name: Check notebook tools
+        run: pnpm -C packages/tools exec vp check
+
+      - name: Check extension and generated sources
+        run: |
+          pnpm -C extension check
+          pnpm -C extension run codegen --check
+
+  typescript-test:
+    needs: marimo-tools
+    name: TypeScript / Test / ${{ matrix.platform }}
+    permissions:
+      contents: read
+      id-token: write # required for Doppler OIDC
+    strategy: &platforms
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux
+            runner: ${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}
+          - platform: Windows
+            runner: ${{ vars.CI_RUNNER_WINDOWS || 'windows-latest' }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - *checkout-lsp
+      - *setup-uv
+      - *marimo-version
+      - *checkout-marimo
+
+      - name: Fetch Doppler secrets
         # Skip on PRs from forks: id-token write is downgraded to read, so OIDC fails.
         # TURBO_TOKEN is optional and tolerates empty.
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -110,43 +141,102 @@ jobs:
           doppler-project: marimo-lsp
           doppler-config: dev
 
-      # The host disables bytecode writes. Compile once for all the test kernels.
-      - name: Sync the marimo-lsp environment
-        id: sync
-        run: uv sync --frozen --compile-bytecode
+      - *setup-pnpm
+      - *setup-node
+      - *cache-marimo-verification
+      - *install-marimo
+
+      - *download-tools
+      - *install-workspace
 
       - name: Build the extension
-        id: build
         env:
           TURBO_TOKEN: ${{ steps.secrets.outputs.TURBO_TOKEN }}
           MARIMO_TOOLS_DIGEST: ${{ needs.marimo-tools.outputs.digest }}
         run: pnpm -C extension build
 
-      # Run independent checks even if an earlier check failed.
-      - name: Python lint
-        if: &linux-check ${{ !cancelled() && runner.os == 'Linux' && steps.sync.outcome == 'success' }}
-        run: |
-          uv run ruff format --check
-          uv run ruff check
+      # The host disables bytecode writes. Compile once for all the test kernels.
+      - name: Sync the marimo-lsp environment
+        id: sync
+        run: uv sync --frozen --compile-bytecode
 
-      - name: Python typecheck
-        if: *linux-check
-        run: uv run ty check
-
-      - name: Check extension and generated sources
-        if: *linux-check
-        run: |
-          pnpm -C extension check
-          pnpm -C extension run codegen --check
-
-      - name: Python tests
-        if: &both-platforms ${{ !cancelled() && steps.sync.outcome == 'success' }}
+      # Run the binaries directly so the pretest hooks don't rebuild the extension.
+      - name: Run Vitest
         run: >-
+          pnpm -C extension exec vp test run --config ../vitest.config.mts
+          ${{ runner.os == 'Linux' && '--coverage --coverage.reportsDirectory=coverage/typescript-vitest --maxWorkers=2' || '' }}
+
+      - name: VS Code / Test
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.sync.outcome == 'success' }}
+        # Electron can hang after the extension host has reported its exit code.
+        timeout-minutes: 10
+        env:
+          MARIMO_TEST_COVERAGE: coverage/typescript-vscode/coverage-final.json
+        run: xvfb-run -a pnpm -C extension exec vscode-test
+
+      - name: Merge TypeScript coverage
+        if: runner.os == 'Linux'
+        run: pnpm -C extension exec node scripts/coverage-report.mjs
+
+      - name: Upload combined TypeScript coverage
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: typescript-coverage
+          path: extension/coverage/typescript
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  rust-check:
+    name: Rust / Check
+    runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
+    steps:
+      - *checkout-lsp
+      - &setup-rust
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
+      - &cache-rust
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: packages/tools/rust
+      - working-directory: packages/tools/rust
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+
+  rust-test:
+    name: Rust / Test
+    runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
+    steps:
+      - *checkout-lsp
+      - *setup-rust
+      - *cache-rust
+      - working-directory: packages/tools/rust
+        run: cargo test --locked
+
+  python-check:
+    name: Python / Check
+    runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
+    steps:
+      - *checkout-lsp
+      - *setup-uv
+      - run: uv run ruff format --check
+      - run: uv run ruff check
+      - run: uv run ty check
+
+  python-test:
+    name: Python / Test / ${{ matrix.platform }}
+    strategy: *platforms
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - *checkout-lsp
+      - *setup-uv
+      - run: >-
           uv run pytest
           ${{ runner.os == 'Linux' && '--cov --cov-report=term --cov-report=xml:coverage.xml --cov-report=json:coverage.json' || '' }}
 
       - name: Upload Python coverage
-        if: *linux-check
+        if: always() && runner.os == 'Linux'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: python-coverage
@@ -156,42 +246,10 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      # Run the binaries directly so pretest hooks don't rebuild the extension.
-      - name: Vitest
-        id: vitest
-        if: *both-platforms
-        run: >-
-          pnpm -C extension exec vp test
-          ${{ runner.os == 'Linux' && '--coverage --coverage.reportsDirectory=coverage/typescript-vitest --maxWorkers=2' || '' }}
-
-      - name: VS Code integration tests
-        id: vscode
-        if: ${{ !cancelled() && runner.os == 'Linux' && steps.build.outcome == 'success' }}
-        # Electron can hang after the extension host has reported its exit code.
-        timeout-minutes: 10
-        env:
-          MARIMO_TEST_COVERAGE: coverage/typescript-vscode/coverage-final.json
-        run: xvfb-run -a pnpm -C extension exec vscode-test
-
-      - name: Merge TypeScript coverage
-        id: merge
-        if: ${{ !cancelled() && steps.vitest.outcome == 'success' && steps.vscode.outcome == 'success' }}
-        run: pnpm -C extension exec node scripts/coverage-report.mjs
-
-      - name: Upload combined TypeScript coverage
-        if: ${{ !cancelled() && steps.merge.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: typescript-coverage
-          path: extension/coverage/typescript
-          if-no-files-found: error
-          retention-days: 14
-          overwrite: true
-
   coverage-report:
     name: Coverage / Report
     runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
-    needs: checks
+    needs: [python-test, typescript-test]
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     permissions:
       contents: read
