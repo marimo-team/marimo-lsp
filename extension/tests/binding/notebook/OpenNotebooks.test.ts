@@ -122,7 +122,7 @@ it.effect(
 );
 
 it.live(
-  "shares analysis and skips stale snapshots when a reader joins during an edit",
+  "reuses analysis after a rename and skips stale snapshots after a source edit",
   Effect.fn(function* () {
     const code = yield* VsCodeTest.Service;
     const notebooks = yield* OpenNotebooks.Service;
@@ -140,6 +140,11 @@ it.live(
     const current = stream.pipe(
       Stream.runHead,
       Effect.flatMap(Effect.fromOption),
+    );
+    expect(yield* current).toBe(initial);
+
+    yield* code.notebookChange(
+      document.updateCellMetadata(0, { name: "renamed_cell" }),
     );
     expect(yield* current).toBe(initial);
 

@@ -75,8 +75,8 @@ export const share = Effect.fnUntraced(function* (
 /**
  * Returns whether the notebook is open and its analysis inputs still match the snapshot.
  *
- * The same cells must appear in the same order with unchanged source versions
- * and names. Output changes alone leave the analysis valid.
+ * The same cells must appear in the same order with unchanged source versions.
+ * Cell names and outputs are not inputs to the analyzer.
  */
 export function isCurrent(
   notebook: vscode.NotebookDocument,
@@ -89,8 +89,7 @@ export function isCurrent(
       const cell = notebook.cellAt(index);
       return (
         cell === cellSnapshot.cell &&
-        cell.document.version === cellSnapshot.version &&
-        cell.metadata.name === cellSnapshot.metadata.name
+        cell.document.version === cellSnapshot.version
       );
     })
   );
