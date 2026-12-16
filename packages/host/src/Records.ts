@@ -75,9 +75,9 @@ export const kind = <S extends Schema.ConstraintCodec<unknown, unknown>>(
 /** Selects records and events that match every supplied filter. */
 export interface Filters {
   /** Includes records and removals of these kinds. Include `custom` for custom events. */
-  readonly kinds?: ReadonlyArray<string>;
+  readonly kinds?: ReadonlyArray<string> | undefined;
   /** Excludes custom events and records outside the specified run. */
-  readonly run?: string;
+  readonly run?: string | undefined;
 }
 
 /** A custom event appears in live updates and replay, never in a snapshot. */
