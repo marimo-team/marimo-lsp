@@ -11,7 +11,12 @@
   "publisher": "marimo-team",
   "type": "module",
   "main": "./dist/extension.js",
+  "imports": {
+    "#marimo-frontend": "./bundle/dist/index.js",
+    "#marimo-frontend/index.css": "./bundle/dist/index.css"
+  },
   "scripts": {
+    "build:frontend": "node bundle/build.mts",
     "check:marimo-source": "cd .. && uv run --no-project python -m scripts.marimo_source --check",
     "build": "pnpm check:marimo-source && node scripts/run-turbo.mjs",
     "bundle": "vp build",

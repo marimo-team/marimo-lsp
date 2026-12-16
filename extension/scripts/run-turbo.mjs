@@ -54,7 +54,7 @@ NodeFs.rmSync("dist/renderer", { recursive: true, force: true });
 
 const tasks = ["run", "bundle"];
 // CI already downloaded the tested tools build. Its artifact digest keys the bundle.
-if (process.env.MARIMO_TOOLS_DIGEST) tasks.push("--only");
+if (process.env.MARIMO_TOOLS_DIGEST) tasks.push("build:frontend", "--only");
 NodeChildProcess.execFileSync("turbo", tasks, {
   env: {
     ...process.env,

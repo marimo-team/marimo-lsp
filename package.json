@@ -4,7 +4,7 @@
   "scripts": {
     "build:tools": "turbo run build --filter=@marimo-team/tools",
     "precheck": "pnpm build:tools",
-    "check": "effect-tsgo vp check && node extension/scripts/check-css-variables.mjs",
+    "check": "node extension/bundle/build.mts --types-only && effect-tsgo vp check && node extension/scripts/check-css-variables.mjs",
     "pretest": "pnpm build:tools",
     "test": "vp test run"
   },

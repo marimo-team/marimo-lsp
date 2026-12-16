@@ -3,10 +3,11 @@
  *
  * @module
  */
-import { Effect, Layer, Stream } from "effect";
+import { Effect, FiberSet, Layer, Stream } from "effect";
+
+import * as MarimoFrontend from "#marimo-frontend";
 
 import * as Client from "./Client.ts";
-import * as MarimoFrontend from "./MarimoFrontend.tsx";
 
 /**
  * Applies the initial widget snapshot and subsequent updates in order.
@@ -14,11 +15,20 @@ import * as MarimoFrontend from "./MarimoFrontend.tsx";
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const rpc = yield* Client.Service;
-    const applyEvent = yield* MarimoFrontend.connectWidgets(rpc);
+    const runPromise = yield* FiberSet.makeRuntimePromise();
+    const disconnect = MarimoFrontend.connectWidgets({
+      sendFunctionRequest: (request) =>
+        runPromise(rpc.InvokeFunction(request).pipe(Effect.as(null))),
+      sendComponentValues: (request) =>
+        runPromise(rpc.SetUIElementValues(request).pipe(Effect.as(null))),
+      sendModelValue: (request) =>
+        runPromise(rpc.SendModelValue(request).pipe(Effect.as(null))),
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(disconnect));
 
     yield* rpc.WatchWidgets().pipe(
       Stream.runForEach((event) =>
-        applyEvent(event).pipe(
+        Effect.tryPromise(() => MarimoFrontend.applyWidgetEvent(event)).pipe(
           Effect.catch((error) =>
             Effect.logError("Could not apply widget event").pipe(
               Effect.annotateLogs({ error }),

@@ -1,10 +1,7 @@
 import * as NodeFs from "node:fs";
 import * as NodeProcess from "node:process";
 
-import tailwindcss from "@tailwindcss/vite";
 import * as Vite from "vite-plus";
-
-import stylesheet from "./scripts/vite-plugin-virtual-stylesheet.mts";
 
 export default Vite.defineConfig({
   // Build both environments when running `vp build`.
@@ -23,10 +20,6 @@ export default Vite.defineConfig({
           formats: ["es"],
         },
       },
-      define: {
-        "process.env.NODE_ENV": JSON.stringify(NodeProcess.env.NODE_ENV),
-        "import.meta.env.MODE": JSON.stringify("test"),
-      },
     },
     extension: {
       input: "src/extension.ts",
@@ -44,8 +37,6 @@ export default Vite.defineConfig({
     },
   },
   plugins: [
-    tailwindcss(),
-    stylesheet(),
     {
       name: "notebook-tools",
       applyToEnvironment: ({ name }) => name === "extension",
@@ -61,13 +52,6 @@ export default Vite.defineConfig({
       },
     },
   ],
-  resolve: {
-    dedupe: ["react", "react-dom", "jotai"],
-    tsconfigPaths: true,
-    alias: {
-      "@/": "@marimo-team/frontend/unstable_internal/",
-    },
-  },
   test: {
     include: ["tests/**/*.test.ts"],
     setupFiles: "./tests/lib/setup.ts",
