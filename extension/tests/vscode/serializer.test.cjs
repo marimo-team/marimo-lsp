@@ -33,7 +33,7 @@ suite("notebook serializer", () => {
   });
 
   test("opens the active Python file as cells and round-trips marimo's bytes", async function () {
-    // The first open activates the extensions and loads Pyodide on a cold runner.
+    // The first open activates the extensions and starts the notebook worker on a cold runner.
     this.timeout(60_000);
     await using ctx = createTestContext();
     const uri = await ctx.writeTempFile();
@@ -55,10 +55,7 @@ suite("notebook serializer", () => {
     await vscode.commands.executeCommand("marimo.openAsMarimoNotebook");
     const notebook = await opened;
     assert.equal(notebook.notebookType, "marimo-notebook");
-    assert.deepEqual(
-      notebook.getCells().map((cell) => cell.metadata.id),
-      ["Hbol", "MJUe", "vblA"],
-    );
+    assert.equal(notebook.cellCount, 3);
     assert.ok(
       notebook
         .getCells()

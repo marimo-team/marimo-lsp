@@ -3,7 +3,8 @@
  *
  * @module
  */
-import { NodeServices } from "@effect/platform-node";
+import { NodeServices, NodeWorker } from "@effect/platform-node";
+import * as MarimoTools from "@marimo-team/tools";
 import { Layer, References } from "effect";
 import { FetchHttpClient } from "effect/http";
 
@@ -22,7 +23,6 @@ import * as OutputChannel from "./platform/OutputChannel.ts";
 import * as VsCode from "./platform/VsCode.ts";
 import * as Environments from "./python/Environments.ts";
 import * as Telemetry from "./telemetry/Telemetry.ts";
-import * as MarimoLibrary from "./wasm/MarimoLibrary.ts";
 
 /** Registers commands, notebook services, and language features for one VS Code window. */
 export const bindings = Layer.mergeAll(
@@ -34,7 +34,9 @@ export const bindings = Layer.mergeAll(
 ).pipe(
   Layer.provide(Controllers.layer),
   Layer.provide(OpenNotebooks.layer),
-  Layer.provide(MarimoLibrary.layer),
+  Layer.provide(
+    MarimoTools.layerWorker.pipe(Layer.provide(NodeWorker.layerPlatform)),
+  ),
   Layer.provide(Kernel.layer),
   Layer.provide(NodeServices.layer),
   Layer.provide(FetchHttpClient.layer),

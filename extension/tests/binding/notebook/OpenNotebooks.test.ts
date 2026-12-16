@@ -1,6 +1,7 @@
 import * as NodePath from "node:path";
 
 import { expect } from "@effect/vitest";
+import * as MarimoTools from "@marimo-team/tools";
 import {
   Deferred,
   Effect,
@@ -26,14 +27,13 @@ import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
 import * as Run from "../../../src/binding/notebook/Run.ts";
 import { NOTEBOOK_TYPE, LanguageId } from "../../../src/constants.ts";
 import * as FakeKernel from "../../fake/Kernel.ts";
-import * as FakeLibrary from "../../fake/MarimoLibrary.ts";
 import * as VsCodeTest from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
 import * as TestEnvironment from "../../lib/TestEnvironment.ts";
 
 const it = EffectTest.make(
   OpenNotebooks.layer.pipe(
-    Layer.provideMerge([VsCodeTest.layer, FakeKernel.layer, FakeLibrary.layer]),
+    Layer.provideMerge([VsCodeTest.layer, FakeKernel.layer, MarimoTools.layer]),
   ),
 );
 const host = EffectTest.make(
@@ -122,7 +122,7 @@ it.effect(
 );
 
 it.live(
-  "shares analysis and skips stale snapshots when a reader joins during an edit",
+  "reuses analysis after a rename and skips stale snapshots after a source edit",
   Effect.fn(function* () {
     const code = yield* VsCodeTest.Service;
     const notebooks = yield* OpenNotebooks.Service;
@@ -140,6 +140,11 @@ it.live(
     const current = stream.pipe(
       Stream.runHead,
       Effect.flatMap(Effect.fromOption),
+    );
+    expect(yield* current).toBe(initial);
+
+    yield* code.notebookChange(
+      document.updateCellMetadata(0, { name: "renamed_cell" }),
     );
     expect(yield* current).toBe(initial);
 

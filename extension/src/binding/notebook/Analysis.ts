@@ -3,11 +3,10 @@
  *
  * @module
  */
+import * as MarimoTools from "@marimo-team/tools";
 import { Deferred, Effect, Stream } from "effect";
-import { SecureRandom } from "effect/crypto";
 import type * as vscode from "vscode";
 
-import * as MarimoLibrary from "../../wasm/MarimoLibrary.ts";
 import type * as Notebook from "./Notebook.ts";
 
 type Cells = Notebook.Model["cells"];
@@ -15,38 +14,31 @@ type Cells = Notebook.Model["cells"];
 /** Pairs findings with the exact cell sources and versions they describe. */
 export interface Snapshot {
   readonly cells: Cells;
-  readonly analysis: typeof MarimoLibrary.Analysis.Type;
+  readonly analysis: MarimoTools.Analysis;
 }
 
 function sameSources(previous: Cells, next: Cells) {
   return (
     previous === next ||
     (previous.length === next.length &&
-      next.every(({ cell, id, version, metadata }, index) => {
+      next.every(({ cell, id, version }, index) => {
         const before = previous[index];
         return (
-          before.cell === cell &&
-          before.id === id &&
-          before.version === version &&
-          before.metadata.name === metadata.name
+          before.cell === cell && before.id === id && before.version === version
         );
       }))
   );
 }
 
-/** Starts on first subscription and releases the Python cache when the last reader leaves. */
+/** Starts on first subscription and releases the analyzer when the last reader leaves. */
 export const share = Effect.fnUntraced(function* (
   document: vscode.NotebookDocument,
   changes: Stream.Stream<Notebook.Model>,
 ) {
-  const library = yield* MarimoLibrary.Service;
+  const tools = yield* MarimoTools.Service;
   const shared = yield* Stream.unwrap(
     Effect.gen(function* () {
-      // A reopen or a new subscription can overlap cleanup for the same URI.
-      const key = SecureRandom.uuidV4Unsafe();
-      yield* Effect.addFinalizer(() =>
-        library.ReleaseAnalysis(key).pipe(Effect.ignore({ log: true })),
-      );
+      const analyzer = yield* tools.makeAnalyzer;
       return changes.pipe(
         Stream.map((model) => model.cells),
         Stream.changesWith(sameSources),
@@ -55,13 +47,12 @@ export const share = Effect.fnUntraced(function* (
         Stream.filter(() => !document.isClosed),
         Stream.mapEffect(
           Effect.fnUntraced(function* (cells) {
-            const analysis = yield* library.Analyze({
-              key,
-              cells: cells.map(({ id, code, metadata }) => ({
-                id,
-                code,
-                name: typeof metadata.name === "string" ? metadata.name : "_",
-              })),
+            const setup = cells.find((cell) => cell.id === "setup");
+            const analysis = yield* analyzer.update({
+              ...(setup && { setup: { id: setup.id, code: setup.code } }),
+              cells: cells
+                .filter((cell) => cell !== setup)
+                .map(({ id, code }) => ({ id, code })),
             });
             return { cells, analysis } satisfies Snapshot;
           }),
@@ -84,8 +75,8 @@ export const share = Effect.fnUntraced(function* (
 /**
  * Returns whether the notebook is open and its analysis inputs still match the snapshot.
  *
- * The same cells must appear in the same order with unchanged source versions
- * and names. Output changes alone leave the analysis valid.
+ * The same cells must appear in the same order with unchanged source versions.
+ * Cell names and outputs are not inputs to the analyzer.
  */
 export function isCurrent(
   notebook: vscode.NotebookDocument,
@@ -98,8 +89,7 @@ export function isCurrent(
       const cell = notebook.cellAt(index);
       return (
         cell === cellSnapshot.cell &&
-        cell.document.version === cellSnapshot.version &&
-        cell.metadata.name === cellSnapshot.metadata.name
+        cell.document.version === cellSnapshot.version
       );
     })
   );

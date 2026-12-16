@@ -52,9 +52,14 @@ jobs:
     permissions:
       contents: write
 
+  marimo-tools:
+    uses: ./.github/workflows/tools.yml
+    permissions:
+      contents: read
+
   # Phase 2: Build platform-specific extensions
   build:
-    needs: version-bump
+    needs: [version-bump, marimo-tools]
     strategy:
       fail-fast: false
       matrix:
@@ -215,6 +220,15 @@ jobs:
           pnpm --recursive --filter "./packages/*" codegen
           pnpm --recursive --filter "./packages/*" build
 
+      - &download-tools
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: marimo-tools
+          path: marimo-lsp/packages/@marimo-team-tools/dist
+      - &install-tools
+        run: pnpm install --frozen-lockfile
+        working-directory: marimo-lsp/packages/@marimo-team-tools
+
       - name: Install packages and build extension
         working-directory: marimo-lsp/extension
         run: |
@@ -242,7 +256,7 @@ jobs:
 
   # Phase 3: Build universal extension (fallback for unsupported platforms)
   build-universal:
-    needs: version-bump
+    needs: [version-bump, marimo-tools]
     runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
     name: Build (universal)
 
@@ -286,6 +300,9 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --recursive --filter "./packages/*" codegen
           pnpm --recursive --filter "./packages/*" build
+
+      - *download-tools
+      - *install-tools
 
       - name: Install packages and build extension
         working-directory: marimo-lsp/extension
@@ -340,9 +357,10 @@ jobs:
         with:
           node-version-file: marimo-lsp/.node-version
 
-      - name: Download all artifacts
+      - name: Download extension packages
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
+          pattern: dist-*
           path: dist
           merge-multiple: true
 
