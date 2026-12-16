@@ -80,43 +80,18 @@ def test_check_rejects_a_different_version(
         marimo_source.check(tmp_path)
 
 
-def test_prepare_cleans_before_building(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    (tmp_path / ".git").mkdir()
-    commands: list[tuple[str, ...]] = []
-    checked: list[Path] = []
-
-    def run(*args: str, **_kwargs: object) -> str:
-        commands.append(args)
-        return marimo_source.MARIMO_REPOSITORY
-
-    monkeypatch.setattr(marimo_source.marimo_version, "check", _policy)
-    monkeypatch.setattr(marimo_source, "_require_command", lambda command: command)
-    monkeypatch.setattr(marimo_source, "_run", run)
-    monkeypatch.setattr(marimo_source, "check", checked.append)
-
-    marimo_source.prepare(tmp_path)
-
-    assert ("git", "clean", "-ffdx") in commands
-    assert commands.index(("git", "clean", "-ffdx")) < commands.index(
-        ("pnpm", "install", "--frozen-lockfile")
-    )
-    assert checked == [tmp_path]
-
-
-def test_prepare_fetches_a_tag_into_an_existing_checkout(
+def test_prepare_checks_out_the_pin_and_preserves_local_edits(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     remote = tmp_path / "remote"
     checkout = tmp_path / "checkout"
     remote.mkdir()
-    checkout.mkdir()
     git = marimo_source._require_command("git")
     run = marimo_source._run
     run(git, "init", cwd=remote)
+    (remote / "source.ts").write_text("original")
+    run(git, "add", "source.ts", cwd=remote)
     run(
         git,
         "-c",
@@ -126,14 +101,11 @@ def test_prepare_fetches_a_tag_into_an_existing_checkout(
         "-c",
         "commit.gpgsign=false",
         "commit",
-        "--allow-empty",
         "-m",
         "release",
         cwd=remote,
     )
     run(git, "tag", "0.24.2", cwd=remote)
-    run(git, "init", cwd=checkout)
-    run(git, "remote", "add", "origin", str(remote), cwd=checkout)
 
     def run_without_build(
         *args: str, cwd: Path = marimo_version.ROOT, capture: bool = False
@@ -152,4 +124,12 @@ def test_prepare_fetches_a_tag_into_an_existing_checkout(
     monkeypatch.setattr(marimo_source, "_run", run_without_build)
 
     marimo_source.prepare(checkout)
+    assert (checkout / "source.ts").read_text() == "original"
+
+    (checkout / "source.ts").write_text("edited")
+    (checkout / "new.ts").write_text("new")
+    marimo_source.prepare(checkout)
+
     marimo_source.check(checkout)
+    assert (checkout / "source.ts").read_text() == "edited"
+    assert (checkout / "new.ts").read_text() == "new"

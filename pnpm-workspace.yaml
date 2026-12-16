@@ -8,9 +8,7 @@ catalog:
   vite-plus: 1.4.0
 
 allowBuilds:
-  "@parcel/watcher": true
   esbuild: true
-  msgpackr-extract: true
 overrides:
   # platform-node's shared implementation must support the pinned Effect runtime.
   "@effect/platform-node>@effect/platform-node-shared": 4.2.0

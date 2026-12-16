@@ -82,11 +82,10 @@ codegen-check:
 setup: setup-marimo
     pnpm install --frozen-lockfile
     pnpm --filter @marimo-team/tools run setup
-    pnpm exec turbo run build --filter=@marimo-team/tools
 
 [group('setup')]
 setup-marimo:
-    uv run --no-project python -m scripts.marimo_source
+    uv run --frozen python -m scripts.marimo_source
 
 [group('setup')]
 download-tutorials:

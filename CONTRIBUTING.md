@@ -2,21 +2,11 @@
 
 Install [uv](https://docs.astral.sh/uv/), [pnpm](https://pnpm.io/),
 [just](https://just.systems/) and [rustup](https://rustup.rs/).
-Run these commands from the repository root.
+Run `just setup` from the repository root, then open the folder in VS Code.
 
-```sh
-just setup
-uv sync
-code .
-```
-
-Press **F5** in VS Code and open a marimo notebook in the new window.
-
-## Development
-
-Run `just build` from the repository root. It rebuilds the notebook tools
-when needed. Both `just setup` and `just setup-marimo` discard local
-changes in `.cache/marimo`, including untracked files.
+Press **F5** to build and launch the extension. The first build compiles
+the notebook tools to WebAssembly. To build without launching VS Code,
+run `just build`.
 
 ## Where to make a change
 
