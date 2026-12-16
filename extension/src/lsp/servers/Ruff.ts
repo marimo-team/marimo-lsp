@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 import { Effect, FileSystem, Layer, Option, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 
+import * as OpenNotebooks from "../../binding/notebook/OpenNotebooks.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 import * as Environments from "../../python/Environments.ts";
 import * as LanguageServer from "../client/LanguageServer.ts";
@@ -121,15 +122,22 @@ const run = Effect.fnUntraced(function* (extensionPath: string) {
 });
 
 /**
- * Starts Ruff in the background and replaces the session when its settings change.
+ * Runs Ruff while at least one marimo notebook is open.
  *
- * A lost connection is retried up to three times. After a startup failure,
- * changing the settings starts a new attempt.
+ * Open notebooks share a session. Changes to Ruff settings, workspace folders,
+ * or the selected executable replace it.
  */
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const code = yield* VsCode.Service;
+    const notebooks = yield* OpenNotebooks.Service;
     const extension = yield* code.subscribeExtensionPath("charliermarsh.ruff");
+    const activeExtension = extension.pipe(
+      Stream.zipLatestWith(notebooks.changes, (path, documents) =>
+        documents.length > 0 ? path : undefined,
+      ),
+      Stream.changes,
+    );
     const changes = yield* code.workspace.subscribeConfigurationChanges;
     const folders = yield* code.workspace.subscribeWorkspaceFolderChanges;
 
@@ -137,8 +145,8 @@ export const layer = Layer.effectDiscard(
       Stream.filter((event) => event.affectsConfiguration("ruff")),
       Stream.merge(folders),
       Stream.prepend([undefined]),
-      Stream.zipLatest(extension),
-      Stream.switchMap(([, path]) =>
+      Stream.zipLatestWith(activeExtension, (_, path) => path),
+      Stream.switchMap((path) =>
         path ? Stream.fromEffectDrain(run(path)) : Stream.empty,
       ),
       Stream.runDrain,

@@ -63,13 +63,13 @@ const it = EffectTest.make(
 );
 
 it.live(
-  "reopens notebooks after a Ruff crash and a manual restart",
+  "restarts Ruff after a crash or manual restart and stops it with the last notebook",
   Effect.fn(function* () {
     const editor = yield* VsCodeTest.Service;
     const notebook = VsCodeTest.createTestNotebookDocument(
       "/project/example.py",
     );
-    yield* editor.openNotebook(notebook);
+    const second = VsCodeTest.createTestNotebookDocument("/project/second.py");
 
     const fs = yield* FileSystem.FileSystem;
     const events = yield* fs.makeTempFileScoped();
@@ -88,18 +88,31 @@ it.live(
     });
 
     const uri = notebook.uri.toString();
-    const untilReopened = (count: number) =>
+    const until = (entry: string) =>
       fs.readFileString(events).pipe(
         Effect.repeat({
           schedule: Schedule.spaced("25 millis"),
-          until: (log) => log.match(/^reopen /gm)?.length === count,
+          until: (log) => log.endsWith(entry + "\n"),
         }),
       );
     yield* Effect.gen(function* () {
       const servers = yield* LanguageServers.Service;
-      yield* untilReopened(1);
+      yield* editor.openNotebook(notebook);
+      yield* until(`reopen ${uri}`);
       yield* servers.restart;
-      yield* untilReopened(2);
+      yield* until(`reopen ${uri}`);
+      yield* editor.openNotebook(second);
+      yield* until(`reopen ${second.uri.toString()}`);
+      yield* editor.closeNotebook(notebook);
+      yield* until("close");
+      yield* editor.closeNotebook(second);
+      yield* until("exit");
+
+      const reopened = VsCodeTest.createTestNotebookDocument(
+        "/project/example.py",
+      );
+      yield* editor.openNotebook(reopened);
+      yield* until(`reopen ${uri}`);
     }).pipe(
       Effect.provide(LanguageServers.layer),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, server),
@@ -139,6 +152,13 @@ it.live(
       `open ${uri}`,
       initialize,
       `reopen ${uri}`,
+      "close",
+      "shutdown",
+      "exit",
+      initialize,
+      `reopen ${uri}`,
+      `reopen ${second.uri.toString()}`,
+      "close",
       "close",
       "shutdown",
       "exit",
