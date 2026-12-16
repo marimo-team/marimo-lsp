@@ -41,6 +41,14 @@ export const Rpcs = RpcGroup.make(
       ],
     }),
   ),
+
+  Rpc.make("marimo.restartLanguageServers").pipe(
+    Command.contribute({
+      title: "Restart Language Servers",
+      icon: "$(refresh)",
+      menus: [],
+    }),
+  ),
 );
 
 export type CommandRpc = RpcGroup.Rpcs<typeof Rpcs>;

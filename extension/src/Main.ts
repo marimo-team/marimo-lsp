@@ -8,6 +8,7 @@ import { Layer, References } from "effect";
 import { FetchHttpClient } from "effect/http";
 
 import * as Commands from "./binding/Commands.ts";
+import * as LanguageServers from "./binding/LanguageServers.ts";
 import * as Controllers from "./binding/notebook/Controllers.ts";
 import * as GraphDiagnostics from "./binding/notebook/GraphDiagnostics.ts";
 import * as OpenNotebooks from "./binding/notebook/OpenNotebooks.ts";
@@ -15,10 +16,6 @@ import * as Renderer from "./binding/notebook/Renderer.ts";
 import * as Serializer from "./binding/notebook/Serializer.ts";
 import * as Source from "./binding/notebook/Source.ts";
 import * as Kernel from "./host/notebook/Kernel.ts";
-import * as Notebook from "./lsp/documents/Notebook.ts";
-import * as Pyrefly from "./lsp/servers/Pyrefly.ts";
-import * as Ruff from "./lsp/servers/Ruff.ts";
-import * as Ty from "./lsp/servers/Ty.ts";
 import * as Debug from "./platform/Debug.ts";
 import * as Logger from "./platform/Logger.ts";
 import * as OutputChannel from "./platform/OutputChannel.ts";
@@ -29,15 +26,11 @@ import * as MarimoLibrary from "./wasm/MarimoLibrary.ts";
 
 /** Registers commands, notebook services, and language features for one VS Code window. */
 export const bindings = Layer.mergeAll(
-  Commands.layer,
+  Commands.layer.pipe(Layer.provide(LanguageServers.layer)),
   GraphDiagnostics.layer,
   Serializer.layer,
   Source.layer,
   Renderer.layer,
-  Ruff.layer.pipe(Layer.provide(Notebook.layer)),
-  Layer.mergeAll(Ty.layer, Pyrefly.layer).pipe(
-    Layer.provide(Notebook.layerForTypeCheckers),
-  ),
 ).pipe(
   Layer.provide(Controllers.layer),
   Layer.provide(OpenNotebooks.layer),

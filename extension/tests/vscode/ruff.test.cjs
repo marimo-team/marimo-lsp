@@ -155,6 +155,11 @@ suite("Ruff", () => {
     NodeAssert.ok(await vscode.workspace.applyEdit(edit));
     await waitForReports(consumer, (reports) => reports.length === 0);
 
+    // Restart with unsaved cells. The new server must also track later edits.
+    await vscode.commands.executeCommand("marimo.restartLanguageServers");
+    NodeAssert.match(definition.getText(), /missing = 1/);
+    NodeAssert.ok(notebook.isDirty);
+
     const remove = new vscode.WorkspaceEdit();
     remove.set(notebook.uri, [
       vscode.NotebookEdit.deleteCells(new vscode.NotebookRange(1, 2)),

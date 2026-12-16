@@ -5,9 +5,8 @@ import { Effect, FileSystem, Layer, Schedule } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type * as vscode from "vscode";
 
+import * as LanguageServers from "../../../src/binding/LanguageServers.ts";
 import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
-import * as Notebook from "../../../src/lsp/documents/Notebook.ts";
-import * as Ruff from "../../../src/lsp/servers/Ruff.ts";
 import * as Environments from "../../../src/python/Environments.ts";
 import * as VsCodeTest from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";
@@ -64,7 +63,7 @@ const it = EffectTest.make(
 );
 
 it.live(
-  "reopens notebooks after a disconnect and closes them before shutting down Ruff",
+  "reopens notebooks after a Ruff crash and a manual restart",
   Effect.fn(function* () {
     const editor = yield* VsCodeTest.Service;
     const notebook = VsCodeTest.createTestNotebookDocument(
@@ -89,12 +88,20 @@ it.live(
     });
 
     const uri = notebook.uri.toString();
-    yield* fs.readFileString(events).pipe(
-      Effect.repeat({
-        schedule: Schedule.spaced("25 millis"),
-        until: (log) => log.includes("reopen "),
-      }),
-      Effect.provide(Ruff.layer.pipe(Layer.provide(Notebook.layer))),
+    const untilReopened = (count: number) =>
+      fs.readFileString(events).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("25 millis"),
+          until: (log) => log.match(/^reopen /gm)?.length === count,
+        }),
+      );
+    yield* Effect.gen(function* () {
+      const servers = yield* LanguageServers.Service;
+      yield* untilReopened(1);
+      yield* servers.restart;
+      yield* untilReopened(2);
+    }).pipe(
+      Effect.provide(LanguageServers.layer),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, server),
     );
 
@@ -130,6 +137,11 @@ it.live(
     expect(lines).toEqual([
       initialize,
       `open ${uri}`,
+      initialize,
+      `reopen ${uri}`,
+      "close",
+      "shutdown",
+      "exit",
       initialize,
       `reopen ${uri}`,
       "close",
