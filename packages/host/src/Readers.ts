@@ -30,11 +30,11 @@ export interface Interface<Event> {
    * Use the same stream and filters for `open` and the live subscription.
    * Ending the stream releases the subscription.
    */
-  readonly follow: <E>(
+  readonly follow: <E, R>(
     stream: string,
     filters: Records.Filters,
-    open: Effect.Effect<Records.Opened<Event>, E>,
-  ) => Stream.Stream<Event, E>;
+    open: Effect.Effect<Records.Opened<Event>, E, R>,
+  ) => Stream.Stream<Event, E, R>;
 }
 
 const bufferSize = 1024;

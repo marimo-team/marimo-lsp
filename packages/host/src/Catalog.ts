@@ -15,6 +15,7 @@ import { Rpc, type RpcClient, RpcGroup, RpcTest } from "effect/rpc";
 import { SqlClient } from "effect/sql";
 
 import * as Id from "./Id.ts";
+import { defaultOperations } from "./Notebook/Operations.ts";
 import * as Readers from "./Readers.ts";
 import * as Records from "./Records.ts";
 
@@ -45,9 +46,16 @@ export const Rpcs = RpcGroup.make(
     success: Schemas.Project,
     error: Problems.NotFoundProblem,
   }),
+  /** Returns a notebook's listing without loading its contents. */
+  Rpc.make("Notebook", {
+    payload: { id: Schemas.NotebookId },
+    success: Schemas.Notebook,
+    error: Problems.NotFoundProblem,
+  }),
   /**
    * Adds a notebook to the catalog or updates its listing if it changed.
    *
+   * The host can list a notebook before opening it.
    * Only the host calls this RPC.
    */
   Rpc.make("PutNotebook", {
@@ -73,7 +81,7 @@ export const Rpcs = RpcGroup.make(
 );
 
 /**
- * Lists projects and notebooks and looks up a project by ID.
+ * Lists projects and notebooks and looks them up by ID.
  *
  * The catalog lists notebook IDs and names. Use the notebook's own event
  * stream to read its cells.
@@ -110,13 +118,6 @@ const Notebooks = Records.kind("notebook", Schemas.Notebook, {
   owner: (notebook) => ({ kind: "project", id: notebook.project_id }),
 });
 
-const operations: ReadonlyArray<string> = [
-  "notebook.create",
-  "notebook.update",
-  "notebook.delete",
-  "notebook.edit",
-];
-
 /**
  * Provides the handlers for {@link Rpcs} to an RPC server.
  *
@@ -127,6 +128,7 @@ export const layerRpcHandlers = Rpcs.toLayer(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* Records.setup;
+    const operations = ["notebook.create", ...defaultOperations];
 
     const readers = Readers.make<typeof Host.StreamEvent.Type>();
     const records = yield* Records.make("catalog", {
@@ -154,14 +156,15 @@ export const layerRpcHandlers = Rpcs.toLayer(
       ),
     );
 
-    const getProject = Effect.fn("Catalog.getProject")(function* (
-      id: typeof Schemas.ProjectId.Type,
+    const get = Effect.fn("Catalog.get")(function* <A extends { readonly id: string }>(
+      kind: Records.Kind<A>,
+      id: A["id"],
     ) {
-      const project = yield* records.get(Projects, id);
-      if (Option.isNone(project)) {
-        return yield* new Problems.NotFoundProblem({ detail: `No project with id ${id}.` });
+      const record = yield* records.get(kind, id);
+      if (Option.isNone(record)) {
+        return yield* new Problems.NotFoundProblem({ detail: `No ${kind.name} with id ${id}.` });
       }
-      return project.value;
+      return record.value;
     });
 
     return Rpcs.of({
@@ -174,10 +177,11 @@ export const layerRpcHandlers = Rpcs.toLayer(
         const filters = { kinds: payload.kinds };
         return readers.follow(records.stream, filters, records.open(payload.cursor, filters));
       },
-      Project: (payload) => getProject(payload.id),
+      Project: (payload) => get(Projects, payload.id),
+      Notebook: (payload) => get(Notebooks, payload.id),
       PutNotebook: Effect.fnUntraced(
         function* (payload) {
-          yield* getProject(payload.notebook.project_id);
+          yield* get(Projects, payload.notebook.project_id);
           const listed = yield* records.get(Notebooks, payload.notebook.id);
           if (Equal.equals(listed, Option.some(payload.notebook))) return;
           yield* records.put(Notebooks, payload.notebook, payload.request);
