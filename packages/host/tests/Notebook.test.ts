@@ -867,7 +867,7 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
   it.effect("concurrent readers load a listed notebook once and save its retained results", () => {
     const cell = Schemas.CellId.make("a");
     const execution = Schemas.ExecutionId.make("ex");
-    const source = {
+    const contents = {
       saved: true,
       cells: [{ id: cell, code: "42" }],
       appConfig: { width: "full" },
@@ -896,8 +896,8 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
           media: { mimetype: "text/plain", data: "42" },
         },
       ],
-    } satisfies Notebook.Source;
-    const load = Vitest.vi.fn(() => Effect.succeed(source));
+    } satisfies Notebook.Contents;
+    const load = Vitest.vi.fn(() => Effect.succeed(contents));
     const save = Vitest.vi.fn<typeof Notebook.Storage.Service.save>(() => Effect.void);
     return Effect.gen(function* () {
       const id = yield* Notebook.idOf("analysis");
@@ -921,11 +921,11 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
       Vitest.expect(snapshots.second).toEqual(snapshots.first);
       Vitest.expect(snapshots.first).toContainEqual({
         event: "output",
-        data: { output: source.outputs[0] },
+        data: { output: contents.outputs[0] },
       });
       const initial = snapshots.first.find((event) => event.event === "document")?.data.document;
       Vitest.assert.isDefined(initial);
-      Vitest.expect(initial.app_config).toEqual(source.appConfig);
+      Vitest.expect(initial.app_config).toEqual(contents.appConfig);
       const edited = yield* notebook.Edit(add(id, "b", "edit"));
       Vitest.expect(edited.document.saved_etag).toBe(initial.etag);
       const snapshot = yield* readInitialEvents(notebook, { id });

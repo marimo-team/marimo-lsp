@@ -14,7 +14,7 @@ type NotebookId = typeof Schemas.NotebookId.Type;
 type StreamEvent = typeof Experimental.Notebook.StreamEvent.Type;
 
 /** The cells in display order and any retained results, linked by execution ID. */
-export interface Source {
+export interface Contents {
   readonly cells: ReadonlyArray<typeof Schemas.CellInput.Type>;
   readonly appConfig?: typeof Schemas.Document.Type.app_config;
   /** Set to false for a draft so `saved_etag` stays null until the first save. */
@@ -34,7 +34,7 @@ interface Interface {
    */
   readonly load: (
     listing: typeof Schemas.Notebook.Type,
-  ) => Effect.Effect<Source, Problems.NotFoundProblem | Problems.InternalProblem>;
+  ) => Effect.Effect<Contents, Problems.NotFoundProblem | Problems.InternalProblem>;
 
   /**
    * Writes the notebook's current snapshot before the host marks it saved.

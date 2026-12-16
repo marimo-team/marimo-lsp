@@ -23,11 +23,11 @@ import * as Document from "./Notebook/Document.ts";
 import { layer as layerOnce, Once } from "./Notebook/Once.ts";
 import { defaultOperations } from "./Notebook/Operations.ts";
 import { Rpcs } from "./Notebook/Rpcs.ts";
-import { type Source, Storage } from "./Notebook/Storage.ts";
+import { type Contents, Storage } from "./Notebook/Storage.ts";
 import * as Readers from "./Readers.ts";
 import * as Records from "./Records.ts";
 
-export { Once, Rpcs, type Source, Storage };
+export { type Contents, Once, Rpcs, Storage };
 
 /**
  * Creates notebooks, edits them by ID and follows their event streams.
@@ -150,17 +150,18 @@ const handlers = Rpcs.toLayer(
           return yield* new Problems.NotFoundProblem({ detail: `No notebook with id ${id}.` });
         }
         notebook = yield* catalog.Notebook({ id });
-        const source = yield* storage.load(notebook);
-        const document = yield* Document.make(id, source.cells, source.appConfig);
+        const contents = yield* storage.load(notebook);
+        const document = yield* Document.make(id, contents.cells, contents.appConfig);
         yield* records.put(Notebooks, notebook);
         for (const cell of HashMap.values(document.cells)) yield* records.put(Cells, cell);
         yield* records.put(Documents, {
           ...document.record,
-          saved_etag: source.saved ? document.record.etag : null,
+          saved_etag: contents.saved ? document.record.etag : null,
         });
-        for (const execution of source.executions ?? []) yield* records.put(Executions, execution);
-        for (const output of source.outputs ?? []) yield* records.put(Outputs, output);
-        for (const entry of source.console ?? []) yield* records.put(Console, entry);
+        for (const execution of contents.executions ?? [])
+          yield* records.put(Executions, execution);
+        for (const output of contents.outputs ?? []) yield* records.put(Outputs, output);
+        for (const entry of contents.console ?? []) yield* records.put(Console, entry);
       }
       if (operation && !notebook.operations.includes(operation)) {
         return yield* new Problems.ForbiddenProblem({
