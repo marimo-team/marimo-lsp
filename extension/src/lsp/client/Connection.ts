@@ -2,9 +2,9 @@
  * Initializes a language server and shares the negotiated capabilities.
  * @module
  */
-import { Context, Effect, Layer } from "effect";
-import * as Lsp from "vscode-languageserver-protocol";
+import { Context, Effect, Layer, Predicate } from "effect";
 
+import * as Lsp from "../Lsp.ts";
 import * as Protocol from "./Protocol.ts";
 
 /** Describes what a feature advertises during initialization. */
@@ -41,7 +41,18 @@ export interface Interface extends Omit<Protocol.Interface, "shutdown"> {
   readonly serverInfo: Lsp.ServerInfo | undefined;
 }
 
-/** Shares one connection between document synchronization and editor features. */
+/**
+ * Shares an initialized connection between document synchronization and editor features.
+ *
+ * @example
+ * const hover = Effect.gen(function* () {
+ *   const connection = yield* Connection.Service
+ *   return yield* connection.request("textDocument/hover", {
+ *     textDocument: { uri: "file:///example.py" },
+ *     position: { line: 0, character: 0 },
+ *   })
+ * })
+ */
 export class Service extends Context.Service<Service, Interface>()(
   "@marimo/lsp/Connection",
 ) {}
@@ -49,8 +60,9 @@ export class Service extends Context.Service<Service, Interface>()(
 /**
  * Provides a connection after sending the `initialized` notification.
  *
- * Install handlers for startup requests on Protocol.Service before building
- * this layer. A successful handshake enables graceful shutdown on release.
+ * Register handlers for startup requests on `Protocol.Service` before building
+ * this layer. The server has 30 seconds to answer `initialize`. After a successful
+ * handshake, closing the scope gives it up to two seconds to shut down gracefully.
  */
 export const layer = (options: Options) =>
   Layer.effect(
@@ -63,14 +75,22 @@ export const layer = (options: Options) =>
         feature.onBuildClientCapabilities(clientCapabilities);
       }
 
-      const initializeResult = yield* protocol.request(
-        Lsp.InitializeRequest.type,
-        {
+      const initializeResult = yield* protocol
+        .request("initialize", {
           ...options.initialize,
           capabilities: clientCapabilities,
-        },
-      );
-      yield* protocol.notify(Lsp.InitializedNotification.type, {});
+        })
+        .pipe(Effect.timeout("30 seconds"));
+      if (!Predicate.isObject(initializeResult?.capabilities)) {
+        return yield* new Protocol.MessageError({
+          method: "initialize",
+          cause: {
+            code: Lsp.ErrorCodes.MessageReadError,
+            message: "Expected a server capabilities object",
+          },
+        });
+      }
+      yield* protocol.notify("initialized", {});
 
       yield* Effect.addFinalizer(() => protocol.shutdown);
 

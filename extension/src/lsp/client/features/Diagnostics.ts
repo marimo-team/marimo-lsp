@@ -4,9 +4,9 @@
  */
 import { Effect, Option, Stream, SubscriptionRef } from "effect";
 import type * as vscode from "vscode";
-import * as Lsp from "vscode-languageserver-protocol";
 
 import * as VsCode from "../../../platform/VsCode.ts";
+import * as Lsp from "../../Lsp.ts";
 import type * as Connection from "../Connection.ts";
 import type * as Documents from "../Documents.ts";
 
@@ -39,7 +39,7 @@ export const subscribe = Effect.fn("Diagnostics.subscribe")(function* (
 ) {
   const code = yield* VsCode.Service;
   const reports = yield* connection.subscribe(
-    Lsp.PublishDiagnosticsNotification.type,
+    "textDocument/publishDiagnostics",
   );
   const collection = yield* code.languages.createDiagnosticCollection(
     connection.serverInfo?.name,

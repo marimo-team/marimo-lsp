@@ -17,7 +17,6 @@ import {
   SubscriptionRef,
 } from "effect";
 import type * as vscode from "vscode";
-import * as Lsp from "vscode-languageserver-protocol";
 
 import * as Analysis from "../../binding/notebook/Analysis.ts";
 import * as OpenNotebooks from "../../binding/notebook/OpenNotebooks.ts";
@@ -27,6 +26,7 @@ import { LanguageId, NOTEBOOK_TYPE } from "../../constants.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 import type * as Connection from "../client/Connection.ts";
 import * as Documents from "../client/Documents.ts";
+import * as Lsp from "../Lsp.ts";
 
 interface SyncedNotebook {
   readonly sourceMap: Documents.SourceMap;
@@ -80,7 +80,7 @@ function projectNotebook(
     if (source?.tag) uriByTag.set(source.tag, uri);
     serverUris.set(document, uri);
     documents.set(uri, document);
-    cells.push(Lsp.NotebookCell.create(cell.kind, uri));
+    cells.push({ kind: cell.kind, document: uri });
     cellTextDocuments.push({
       uri,
       // The extension uses `mo-python` to avoid duplicate providers in VS Code.
@@ -226,14 +226,16 @@ const make = (mode: "original" | "typeChecker") =>
             name: NodePath.basename(directory),
             uri: code.Uri.file(directory).toString(),
           };
-          const change = Lsp.DidChangeWorkspaceFoldersNotification.type;
+          const workspaceFoldersMethod = "workspace/didChangeWorkspaceFolders";
           return Effect.acquireRelease(
-            connection.notify(change, {
+            connection.notify(workspaceFoldersMethod, {
               event: { added: [folder], removed: [] },
             }),
             () =>
               connection
-                .notify(change, { event: { added: [], removed: [folder] } })
+                .notify(workspaceFoldersMethod, {
+                  event: { added: [], removed: [folder] },
+                })
                 .pipe(Effect.ignore({ log: true })),
           );
         },
@@ -272,10 +274,7 @@ const make = (mode: "original" | "typeChecker") =>
             );
             const previouslySent = sent;
             if (!sent) {
-              yield* connection.notify(
-                Lsp.DidOpenNotebookDocumentNotification.type,
-                next.params,
-              );
+              yield* connection.notify("notebookDocument/didOpen", next.params);
               sent = next;
             } else {
               const changeParams = toDidChangeParams(
@@ -284,7 +283,7 @@ const make = (mode: "original" | "typeChecker") =>
               );
               if (changeParams) {
                 yield* connection.notify(
-                  Lsp.DidChangeNotebookDocumentNotification.type,
+                  "notebookDocument/didChange",
                   changeParams,
                 );
                 sent = next;
@@ -313,17 +312,14 @@ const make = (mode: "original" | "typeChecker") =>
               HashMap.remove(notebookKey),
             );
             if (sent) {
-              yield* connection.notify(
-                Lsp.DidCloseNotebookDocumentNotification.type,
-                {
-                  notebookDocument: { uri: notebook.uri.toString() },
-                  cellTextDocuments: sent.params.cellTextDocuments.map(
-                    (cell) => ({
-                      uri: cell.uri,
-                    }),
-                  ),
-                },
-              );
+              yield* connection.notify("notebookDocument/didClose", {
+                notebookDocument: { uri: notebook.uri.toString() },
+                cellTextDocuments: sent.params.cellTextDocuments.map(
+                  (cell) => ({
+                    uri: cell.uri,
+                  }),
+                ),
+              });
             }
           });
 

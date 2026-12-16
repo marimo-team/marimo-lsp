@@ -3,10 +3,10 @@
  * @module
  */
 import { Effect, Layer, Scope, ScopedCache, Stream } from "effect";
-import * as Lsp from "vscode-languageserver-protocol";
 
 import * as VsCode from "../../../platform/VsCode.ts";
 import * as Scoped from "../../../platform/VsCode/Scoped.ts";
+import * as Lsp from "../../Lsp.ts";
 import * as Protocol from "../Protocol.ts";
 
 /** Advertises dynamic registration for workspace glob patterns. */
@@ -26,7 +26,7 @@ export const layer = Layer.effectDiscard(
       capacity: Infinity,
       lookup: (_id: string) => Effect.scope,
     });
-    const method = Lsp.DidChangeWatchedFilesNotification;
+    const watchedFilesMethod = "workspace/didChangeWatchedFiles";
 
     const watch = Effect.fnUntraced(function* (
       options: Lsp.DidChangeWatchedFilesRegistrationOptions,
@@ -51,7 +51,7 @@ export const layer = Layer.effectDiscard(
           const changes = yield* Scoped.subscribeEvent(event);
           yield* changes.pipe(
             Stream.runForEach((uri) =>
-              protocol.notify(method.type, {
+              protocol.notify(watchedFilesMethod, {
                 changes: [{ uri: uri.toString(), type }],
               }),
             ),
@@ -62,11 +62,11 @@ export const layer = Layer.effectDiscard(
       }
     });
 
-    yield* protocol.onRequest(Lsp.RegistrationRequest.type, (params) =>
+    yield* protocol.onRequest("client/registerCapability", (params) =>
       Effect.forEach(
         params.registrations,
         (registration) => {
-          if (registration.method !== method.method) {
+          if (registration.method !== watchedFilesMethod) {
             return Effect.void;
           }
           return Effect.flatMap(
@@ -78,7 +78,7 @@ export const layer = Layer.effectDiscard(
         { discard: true },
       ),
     );
-    yield* protocol.onRequest(Lsp.UnregistrationRequest.type, (params) =>
+    yield* protocol.onRequest("client/unregisterCapability", (params) =>
       Effect.forEach(
         params.unregisterations,
         (registration) =>

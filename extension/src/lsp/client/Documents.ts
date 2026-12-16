@@ -10,8 +10,8 @@ import {
   type Stream,
 } from "effect";
 import type * as vscode from "vscode";
-import type * as Lsp from "vscode-languageserver-protocol";
 
+import type * as Lsp from "../Lsp.ts";
 import type * as Connection from "./Connection.ts";
 
 /**
