@@ -1,0 +1,15 @@
+{
+  "name": "@marimo-team/host",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "dependencies": {
+    "@marimo-team/host-protocol": "file:../../.cache/marimo/packages/host-protocol",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/sql-sqlite-node": "4.2.0",
+    "@types/node": "^24.13.3",
+    "vite-plus": "catalog:"
+  }
+}
