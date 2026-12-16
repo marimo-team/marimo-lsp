@@ -986,6 +986,18 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
     }).pipe(withStorage({ save }));
   });
 
+  it.effect("the retry window starts when a slow save finishes", () => {
+    const save = Vitest.vi.fn(() => TestClock.adjust("6 minutes"));
+    return Effect.gen(function* () {
+      const notebook = yield* Notebook.Client;
+      const id = (yield* create(notebook, "create")).id;
+      const request = { id, key: "save" };
+      const saved = yield* notebook.Save(request);
+      Vitest.expect(yield* notebook.Save(request)).toEqual(saved);
+      Vitest.expect(save).toHaveBeenCalledTimes(1);
+    }).pipe(withStorage({ save }));
+  });
+
   it.effect("an edit submitted during a save remains unsaved", () => {
     const writing = Latch.makeUnsafe();
     const finish = Latch.makeUnsafe();
