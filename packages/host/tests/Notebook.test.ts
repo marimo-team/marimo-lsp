@@ -3,7 +3,7 @@ import * as EffectVitest from "@effect/vitest";
 import type * as Experimental from "@marimo-team/host-protocol/experimental";
 import * as Problems from "@marimo-team/host-protocol/Problems";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
-import { Effect, Fiber, Latch, Layer, Queue, Result, Schema, Stream } from "effect";
+import { Context, Effect, Exit, Fiber, Latch, Layer, Queue, Result, Schema, Stream } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
@@ -832,6 +832,29 @@ it.layer(layerClients.pipe(Layer.provideMerge(layerDatabase)), {
 });
 
 it.layer(layerDatabase, { buildPerTest: true })((it) => {
+  it.effect("a failed receipt rolls back the rename when the catalog has its own database", () =>
+    Effect.gen(function* () {
+      // The caller keeps the catalog's SQL client in scope.
+      const services = yield* Layer.build(
+        Notebook.layer.pipe(Layer.provideMerge(SqliteClient.layer({ filename: ":memory:" }))),
+      );
+      const notebook = Context.get(services, Notebook.Client);
+      const sql = Context.get(services, SqlClient.SqlClient);
+      const catalog = yield* Catalog.Client;
+      const created = yield* create(notebook, "create");
+      const id = created.id;
+      const before = yield* cursor(notebook, id);
+
+      yield* sql`CREATE TRIGGER reject_receipt BEFORE INSERT ON host_receipts
+        BEGIN SELECT RAISE(ABORT, 'receipt unavailable'); END`;
+      const result = yield* Effect.exit(notebook.Rename({ id, name: "Plots", key: "rename" }));
+
+      Vitest.expect(Exit.hasDies(result)).toBe(true);
+      Vitest.expect(yield* since(notebook, id, before)).toBe("");
+      Vitest.expect(yield* catalog.Notebook({ id })).toEqual(created);
+    }).pipe(Effect.provide(Catalog.layer)),
+  );
+
   const withStorage = (storage: Partial<typeof Notebook.Storage.Service> = {}) => {
     const layer = Layer.succeed(Notebook.Storage, {
       load: () => Effect.die("Unexpected load"),
