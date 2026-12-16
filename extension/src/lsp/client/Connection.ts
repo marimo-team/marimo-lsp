@@ -61,8 +61,8 @@ export class Service extends Context.Service<Service, Interface>()(
  * Provides a connection after sending the `initialized` notification.
  *
  * Register handlers for startup requests on `Protocol.Service` before building
- * this layer. After a successful handshake, closing the scope gives the server
- * up to two seconds to shut down gracefully.
+ * this layer. The server has 30 seconds to answer `initialize`. After a successful
+ * handshake, closing the scope gives it up to two seconds to shut down gracefully.
  */
 export const layer = (options: Options) =>
   Layer.effect(
@@ -75,10 +75,12 @@ export const layer = (options: Options) =>
         feature.onBuildClientCapabilities(clientCapabilities);
       }
 
-      const initializeResult = yield* protocol.request("initialize", {
-        ...options.initialize,
-        capabilities: clientCapabilities,
-      });
+      const initializeResult = yield* protocol
+        .request("initialize", {
+          ...options.initialize,
+          capabilities: clientCapabilities,
+        })
+        .pipe(Effect.timeout("30 seconds"));
       if (!Predicate.isObject(initializeResult?.capabilities)) {
         return yield* new Protocol.MessageError({
           method: "initialize",

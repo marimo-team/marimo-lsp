@@ -4,6 +4,7 @@ import { NodeServices } from "@effect/platform-node";
 import { expect } from "@effect/vitest";
 import { Deferred, Effect, Fiber, FileSystem, Layer } from "effect";
 import { ChildProcess } from "effect/process";
+import { TestClock } from "effect/testing";
 
 import * as Connection from "../../../src/lsp/client/Connection.ts";
 import * as Protocol from "../../../src/lsp/client/Protocol.ts";
@@ -122,6 +123,28 @@ it.live(
       code: Lsp.ErrorCodes.MessageReadError,
     });
   }),
+);
+
+it.effect(
+  "times out when a running server never answers initialize",
+  Effect.fn(
+    function* () {
+      const connection = Connection.layer({
+        initialize: { processId: process.pid, rootUri: null },
+      });
+      const attempt = yield* Layer.build(connection).pipe(
+        Effect.flip,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("30 seconds");
+      expect((yield* Fiber.join(attempt))._tag).toBe("TimeoutError");
+    },
+    Effect.provide(
+      Protocol.layer(
+        ChildProcess.make(process.execPath, ["-e", "process.stdin.resume()"]),
+      ),
+    ),
+  ),
 );
 
 it.live(
