@@ -12,7 +12,7 @@ run `just build`.
 
 - **Notebook files and analysis** belong in [the notebook tools](packages/tools/).
   Opening, editing and saving a notebook must work without a Python kernel.
-  The [serializer test](extension/tests/binding/notebook/Serializer.test.ts)
+  The [serializer test](extension/tests/binding/Serializer.test.ts)
   checks that saved files match what marimo writes.
 - **Editor behavior** belongs in the [VS Code extension](extension/src/).
   Start with the [command declarations](extension/src/commands/Protocol.ts)
@@ -32,7 +32,7 @@ You can run a single suite or file while iterating.
 ```sh
 just test-tools
 just test-py tests/test_notebook_host.py
-just test-ts extension/tests/binding/notebook/Serializer.test.ts
+just test-ts extension/tests/binding/Serializer.test.ts
 just test-vscode --label extension --run tests/vscode/ruff.test.cjs
 ```
 

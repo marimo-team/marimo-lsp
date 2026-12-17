@@ -20,13 +20,13 @@ import {
 } from "effect";
 import type * as vscode from "vscode";
 
-import { LanguageId, NOTEBOOK_TYPE } from "../../constants.ts";
-import type * as Notebooks from "../../platform/Notebooks.ts";
-import * as VsCode from "../../platform/VsCode.ts";
-import * as Environments from "../../python/Environments.ts";
-import * as CellOutputs from "./CellOutputs.ts";
-import type * as Notebook from "./Notebook.ts";
-import * as OpenNotebooks from "./OpenNotebooks.ts";
+import { LanguageId, NOTEBOOK_TYPE } from "../constants.ts";
+import type * as Notebook from "../notebook/Notebook.ts";
+import * as OpenNotebooks from "../notebook/OpenNotebooks.ts";
+import type * as Notebooks from "../platform/Notebooks.ts";
+import * as VsCode from "../platform/VsCode.ts";
+import * as Environments from "../python/Environments.ts";
+import * as CellOutputs from "./Controllers/CellOutputs.ts";
 
 /** The notebook has no selected Python kernel. */
 export class EnvironmentError extends Data.TaggedError(

@@ -5,9 +5,9 @@ import { Effect, FileSystem, Layer, Option, Schedule, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type * as vscode from "vscode";
 
-import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
 import * as Notebook from "../../../src/lsp/documents/Notebook.ts";
 import * as Ty from "../../../src/lsp/servers/Ty.ts";
+import * as OpenNotebooks from "../../../src/notebook/OpenNotebooks.ts";
 import * as Environments from "../../../src/python/Environments.ts";
 import * as VsCodeTest from "../../fake/VsCode.ts";
 import * as EffectTest from "../../lib/EffectTest.ts";

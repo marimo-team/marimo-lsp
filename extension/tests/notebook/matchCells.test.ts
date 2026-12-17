@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Schema } from "effect";
 
-import { matchCells } from "../../../src/binding/notebook/matchCells.ts";
+import { matchCells } from "../../src/notebook/matchCells.ts";
 
 describe("matchCells", () => {
   it("assigns edited and reordered cells by source similarity", () => {

@@ -27,17 +27,17 @@ import {
 import { SecureRandom } from "effect/crypto";
 import type * as vscode from "vscode";
 
-import { LanguageId } from "../../constants.ts";
-import * as Kernel from "../../host/notebook/Kernel.ts";
-import { LocalCell } from "../../host/notebook/planCellEdit.ts";
-import * as VsCode from "../../platform/VsCode.ts";
-import type * as Workspace from "../../platform/Workspace.ts";
-import type * as Environments from "../../python/Environments.ts";
+import { LanguageId } from "../constants.ts";
+import * as Kernel from "../host/notebook/Kernel.ts";
+import { LocalCell } from "../host/notebook/planCellEdit.ts";
+import * as VsCode from "../platform/VsCode.ts";
+import type * as Workspace from "../platform/Workspace.ts";
+import type * as Environments from "../python/Environments.ts";
 import type {
   Client as WidgetClient,
   WidgetEvent,
-} from "../../widgets/Messages.ts";
-import * as WidgetState from "../../widgets/State.ts";
+} from "../widgets/Messages.ts";
+import * as WidgetState from "../widgets/State.ts";
 import { matchCells } from "./matchCells.ts";
 import { type Changes as RunChanges, ExecutionResult } from "./Run.ts";
 

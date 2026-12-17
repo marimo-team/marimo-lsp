@@ -18,18 +18,15 @@ import {
 import { FetchHttpClient } from "effect/http";
 import type * as vscode from "vscode";
 
-import type * as Analysis from "../../../src/binding/notebook/Analysis.ts";
-import {
-  type Model,
-  type RunTarget,
-} from "../../../src/binding/notebook/Notebook.ts";
-import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
-import * as Run from "../../../src/binding/notebook/Run.ts";
-import { NOTEBOOK_TYPE, LanguageId } from "../../../src/constants.ts";
-import * as FakeKernel from "../../fake/Kernel.ts";
-import * as VsCodeTest from "../../fake/VsCode.ts";
-import * as EffectTest from "../../lib/EffectTest.ts";
-import * as TestEnvironment from "../../lib/TestEnvironment.ts";
+import { NOTEBOOK_TYPE, LanguageId } from "../../src/constants.ts";
+import type * as Analysis from "../../src/notebook/Analysis.ts";
+import { type Model, type RunTarget } from "../../src/notebook/Notebook.ts";
+import * as OpenNotebooks from "../../src/notebook/OpenNotebooks.ts";
+import * as Run from "../../src/notebook/Run.ts";
+import * as FakeKernel from "../fake/Kernel.ts";
+import * as VsCodeTest from "../fake/VsCode.ts";
+import * as EffectTest from "../lib/EffectTest.ts";
+import * as TestEnvironment from "../lib/TestEnvironment.ts";
 
 const it = EffectTest.make(
   OpenNotebooks.layer.pipe(

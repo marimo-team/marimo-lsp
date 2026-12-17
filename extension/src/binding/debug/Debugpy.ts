@@ -8,9 +8,9 @@ import * as NodePath from "node:path";
 
 import { Effect, FileSystem, Schema } from "effect";
 
+import type * as Notebook from "../../notebook/Notebook.ts";
+import * as Run from "../../notebook/Run.ts";
 import * as Debug from "../../platform/Debug.ts";
-import type * as Notebook from "../notebook/Notebook.ts";
-import * as Run from "../notebook/Run.ts";
 import * as Dap from "./Dap.ts";
 
 const Endpoint = Schema.Struct({

@@ -7,10 +7,10 @@ import { Deferred, Effect, Equal, Fiber, FiberMap, Option } from "effect";
 import type * as vscode from "vscode";
 
 import { NOTEBOOK_TYPE } from "../../constants.ts";
+import * as OpenNotebooks from "../../notebook/OpenNotebooks.ts";
 import * as Debug from "../../platform/Debug.ts";
 import * as VsCode from "../../platform/VsCode.ts";
-import * as Controllers from "../notebook/Controllers.ts";
-import * as OpenNotebooks from "../notebook/OpenNotebooks.ts";
+import * as Controllers from "../Controllers.ts";
 import * as Debugpy from "./Debugpy.ts";
 
 /** Creates the command and releases its sessions when the binding closes. */

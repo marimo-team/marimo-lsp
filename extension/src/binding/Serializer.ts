@@ -14,8 +14,8 @@ import {
   BUNDLED_MARIMO_VERSION,
   LanguageId,
   NOTEBOOK_TYPE,
-} from "../../constants.ts";
-import * as VsCode from "../../platform/VsCode.ts";
+} from "../constants.ts";
+import * as VsCode from "../platform/VsCode.ts";
 
 const decodeNotebook = Schema.decodeUnknownEffect(MarimoTools.Notebook);
 

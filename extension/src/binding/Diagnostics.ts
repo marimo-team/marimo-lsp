@@ -6,10 +6,10 @@ import type * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Effect, Layer, Stream } from "effect";
 import type * as vscode from "vscode";
 
-import { NOTEBOOK_TYPE } from "../../constants.ts";
-import * as VsCode from "../../platform/VsCode.ts";
-import type * as Analysis from "./Analysis.ts";
-import * as OpenNotebooks from "./OpenNotebooks.ts";
+import { NOTEBOOK_TYPE } from "../constants.ts";
+import type * as Analysis from "../notebook/Analysis.ts";
+import * as OpenNotebooks from "../notebook/OpenNotebooks.ts";
+import * as VsCode from "../platform/VsCode.ts";
 
 /** Reports graph errors as the user edits, even before a kernel starts. */
 export const layer = Layer.effectDiscard(

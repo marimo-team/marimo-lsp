@@ -11,10 +11,10 @@ import type * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Effect, HashMap, Option, Stream } from "effect";
 import type * as vscode from "vscode";
 
+import * as Notebook from "../../notebook/Notebook.ts";
+import type { ExecutionResult } from "../../notebook/Run.ts";
 import type * as Notebooks from "../../platform/Notebooks.ts";
 import * as RendererProtocol from "../../renderer/Protocol.ts";
-import * as Notebook from "./Notebook.ts";
-import type { ExecutionResult } from "./Run.ts";
 
 type Media = typeof Schemas.Media.Type;
 type CellId = typeof Schemas.CellId.Type;

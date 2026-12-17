@@ -18,9 +18,9 @@ import {
 import type { RpcClientError } from "effect/rpc";
 import type * as vscode from "vscode";
 
-import { NOTEBOOK_TYPE } from "../../constants.ts";
-import * as Kernel from "../../host/notebook/Kernel.ts";
-import * as VsCode from "../../platform/VsCode.ts";
+import { NOTEBOOK_TYPE } from "../constants.ts";
+import * as Kernel from "../host/notebook/Kernel.ts";
+import * as VsCode from "../platform/VsCode.ts";
 import * as Analysis from "./Analysis.ts";
 import * as Notebook from "./Notebook.ts";
 
