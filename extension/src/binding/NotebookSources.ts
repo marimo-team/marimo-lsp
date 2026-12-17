@@ -5,8 +5,8 @@
 import * as MarimoTools from "@marimo-team/tools";
 import { Effect, Layer, Schema, Stream } from "effect";
 
-import type { CommandRpc } from "../../commands/Protocol.ts";
-import * as VsCode from "../../platform/VsCode.ts";
+import type { CommandRpc } from "../commands/Protocol.ts";
+import * as VsCode from "../platform/VsCode.ts";
 
 const pythonFile = { scheme: "file", language: "python" };
 

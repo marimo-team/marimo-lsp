@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import { CellId } from "@marimo-team/host-protocol/Schemas";
 
-import * as PythonSource from "../../../src/binding/notebook/PythonSource.ts";
+import * as PythonSource from "../../../src/lsp/documents/PythonSource.ts";
 
 const position = (line: number, character: number) => ({ line, character });
 const range = (line: number, start: number, end: number) => ({

@@ -6,12 +6,12 @@ import * as MarimoTools from "@marimo-team/tools";
 import { Effect, Layer } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import * as Serializer from "../../../src/binding/notebook/Serializer.ts";
-import { NOTEBOOK_TYPE } from "../../../src/constants.ts";
-import * as VsCode from "../../../src/platform/VsCode.ts";
-import * as VsCodeTest from "../../fake/VsCode.ts";
-import * as EffectTest from "../../lib/EffectTest.ts";
-import * as TestEnvironment from "../../lib/TestEnvironment.ts";
+import * as Serializer from "../../src/binding/Serializer.ts";
+import { NOTEBOOK_TYPE } from "../../src/constants.ts";
+import * as VsCode from "../../src/platform/VsCode.ts";
+import * as VsCodeTest from "../fake/VsCode.ts";
+import * as EffectTest from "../lib/EffectTest.ts";
+import * as TestEnvironment from "../lib/TestEnvironment.ts";
 
 const it = EffectTest.make(
   Serializer.layer.pipe(

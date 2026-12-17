@@ -4,16 +4,16 @@ import * as MarimoTools from "@marimo-team/tools";
 import { Effect, Layer, Option, Stream } from "effect";
 import { FetchHttpClient } from "effect/http";
 
-import * as OpenNotebooks from "../../../src/binding/notebook/OpenNotebooks.ts";
-import * as Renderer from "../../../src/binding/notebook/Renderer.ts";
-import * as Kernel from "../../../src/host/notebook/Kernel.ts";
-import * as ExtensionContext from "../../fake/ExtensionContext.ts";
-import * as Fake from "../../fake/VsCode.ts";
-import * as EffectTest from "../../lib/EffectTest.ts";
+import * as RendererMessaging from "../../src/binding/RendererMessaging.ts";
+import * as Kernel from "../../src/host/notebook/Kernel.ts";
+import * as OpenNotebooks from "../../src/notebook/OpenNotebooks.ts";
+import * as ExtensionContext from "../fake/ExtensionContext.ts";
+import * as Fake from "../fake/VsCode.ts";
+import * as EffectTest from "../lib/EffectTest.ts";
 
 const rendererTests = (vscode = Fake.layer, http = FetchHttpClient.layer) =>
   EffectTest.make(
-    Renderer.layer.pipe(
+    RendererMessaging.layer.pipe(
       Layer.provideMerge(OpenNotebooks.layer),
       Layer.provide([Kernel.layer, MarimoTools.layer]),
       Layer.provideMerge(vscode),

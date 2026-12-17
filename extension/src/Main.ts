@@ -9,14 +9,14 @@ import { Layer, References } from "effect";
 import { FetchHttpClient } from "effect/http";
 
 import * as Commands from "./binding/Commands.ts";
+import * as Controllers from "./binding/Controllers.ts";
+import * as Diagnostics from "./binding/Diagnostics.ts";
 import * as LanguageServers from "./binding/LanguageServers.ts";
-import * as Controllers from "./binding/notebook/Controllers.ts";
-import * as GraphDiagnostics from "./binding/notebook/GraphDiagnostics.ts";
-import * as OpenNotebooks from "./binding/notebook/OpenNotebooks.ts";
-import * as Renderer from "./binding/notebook/Renderer.ts";
-import * as Serializer from "./binding/notebook/Serializer.ts";
-import * as Source from "./binding/notebook/Source.ts";
+import * as NotebookSources from "./binding/NotebookSources.ts";
+import * as RendererMessaging from "./binding/RendererMessaging.ts";
+import * as Serializer from "./binding/Serializer.ts";
 import * as Kernel from "./host/notebook/Kernel.ts";
+import * as OpenNotebooks from "./notebook/OpenNotebooks.ts";
 import * as Debug from "./platform/Debug.ts";
 import * as Logger from "./platform/Logger.ts";
 import * as OutputChannel from "./platform/OutputChannel.ts";
@@ -27,10 +27,10 @@ import * as Telemetry from "./telemetry/Telemetry.ts";
 /** Registers commands, notebook services, and language features for one VS Code window. */
 export const bindings = Layer.mergeAll(
   Commands.layer.pipe(Layer.provide(LanguageServers.layer)),
-  GraphDiagnostics.layer,
+  Diagnostics.layer,
   Serializer.layer,
-  Source.layer,
-  Renderer.layer,
+  NotebookSources.layer,
+  RendererMessaging.layer,
 ).pipe(
   Layer.provide(Controllers.layer),
   Layer.provide(OpenNotebooks.layer),

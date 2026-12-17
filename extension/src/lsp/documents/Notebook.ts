@@ -18,15 +18,15 @@ import {
 } from "effect";
 import type * as vscode from "vscode";
 
-import * as Analysis from "../../binding/notebook/Analysis.ts";
-import * as OpenNotebooks from "../../binding/notebook/OpenNotebooks.ts";
-import * as Projection from "../../binding/notebook/Projection.ts";
-import * as PythonSource from "../../binding/notebook/PythonSource.ts";
 import { LanguageId, NOTEBOOK_TYPE } from "../../constants.ts";
+import * as Analysis from "../../notebook/Analysis.ts";
+import * as OpenNotebooks from "../../notebook/OpenNotebooks.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 import type * as Connection from "../client/Connection.ts";
 import * as Documents from "../client/Documents.ts";
 import * as Lsp from "../Lsp.ts";
+import * as Projection from "./Projection.ts";
+import * as PythonSource from "./PythonSource.ts";
 
 interface SyncedNotebook {
   readonly sourceMap: Documents.SourceMap;

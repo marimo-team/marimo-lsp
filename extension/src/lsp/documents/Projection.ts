@@ -4,7 +4,7 @@
  */
 import { Graph } from "effect";
 
-import type * as Analysis from "./Analysis.ts";
+import type * as Analysis from "../../notebook/Analysis.ts";
 
 type Cells = Analysis.Snapshot["cells"];
 

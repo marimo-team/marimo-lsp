@@ -6,7 +6,7 @@ import type * as Schemas from "@marimo-team/host-protocol/Schemas";
 import type * as vscode from "vscode";
 
 import { LanguageId } from "../../constants.ts";
-import type * as Analysis from "./Analysis.ts";
+import type * as Analysis from "../../notebook/Analysis.ts";
 
 type Position = typeof Schemas.Position.Type;
 type Range = typeof Schemas.Range.Type;

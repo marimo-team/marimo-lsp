@@ -3,9 +3,9 @@ import * as MarimoTools from "@marimo-team/tools";
 import { Effect, Layer, Option, Ref } from "effect";
 import { TestClock } from "effect/testing";
 
-import * as Source from "../../../src/binding/notebook/Source.ts";
-import * as VsCode from "../../fake/VsCode.ts";
-import * as EffectTest from "../../lib/EffectTest.ts";
+import * as NotebookSources from "../../src/binding/NotebookSources.ts";
+import * as VsCode from "../fake/VsCode.ts";
+import * as EffectTest from "../lib/EffectTest.ts";
 
 const it = EffectTest.make(VsCode.layer);
 
@@ -14,7 +14,7 @@ it.effect(
   Effect.fn(function* () {
     const code = yield* VsCode.Service;
     const preloaded = yield* Ref.make(false);
-    const source = Source.layer.pipe(
+    const source = NotebookSources.layer.pipe(
       Layer.updateService(MarimoTools.Service, (tools) => ({
         ...tools,
         preload: Ref.set(preloaded, true),
