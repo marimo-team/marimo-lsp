@@ -7,17 +7,15 @@ import * as MarimoTools from "@marimo-team/tools";
 import { Deferred, Effect, Stream } from "effect";
 import type * as vscode from "vscode";
 
-import type * as Notebook from "./Notebook.ts";
-
-type Cells = Notebook.Model["cells"];
+import type * as Buffer from "./Buffer.ts";
 
 /** Pairs findings with the exact cell sources and versions they describe. */
 export interface Snapshot {
-  readonly cells: Cells;
+  readonly cells: Buffer.Cells;
   readonly analysis: MarimoTools.Analysis;
 }
 
-function sameSources(previous: Cells, next: Cells) {
+function sameSources(previous: Buffer.Cells, next: Buffer.Cells) {
   return (
     previous === next ||
     (previous.length === next.length &&
@@ -33,14 +31,13 @@ function sameSources(previous: Cells, next: Cells) {
 /** Starts on first subscription and releases the analyzer when the last reader leaves. */
 export const share = Effect.fnUntraced(function* (
   document: vscode.NotebookDocument,
-  changes: Stream.Stream<Notebook.Model>,
+  changes: Stream.Stream<Buffer.Cells>,
 ) {
   const tools = yield* MarimoTools.Service;
   const shared = yield* Stream.unwrap(
     Effect.gen(function* () {
       const analyzer = yield* tools.makeAnalyzer;
       return changes.pipe(
-        Stream.map((model) => model.cells),
         Stream.changesWith(sameSources),
         // Start immediately. While analysis runs, keep only the latest edit.
         Stream.buffer({ capacity: 1, strategy: "sliding" }),

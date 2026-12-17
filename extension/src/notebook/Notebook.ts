@@ -24,24 +24,22 @@ import {
   Schema,
   SubscriptionRef,
 } from "effect";
-import { SecureRandom } from "effect/crypto";
 import type * as vscode from "vscode";
 
-import { LanguageId } from "../constants.ts";
 import * as Kernel from "../host/notebook/Kernel.ts";
 import { LocalCell } from "../host/notebook/planCellEdit.ts";
-import * as VsCode from "../platform/VsCode.ts";
-import type * as Workspace from "../platform/Workspace.ts";
 import type * as Environments from "../python/Environments.ts";
 import type {
   Client as WidgetClient,
   WidgetEvent,
 } from "../widgets/Messages.ts";
 import * as WidgetState from "../widgets/State.ts";
-import { matchCells } from "./matchCells.ts";
+import * as Buffer from "./Buffer.ts";
 import { type Changes as RunChanges, ExecutionResult } from "./Run.ts";
 
+/** Identifies a notebook cell across runs. */
 type CellId = typeof S.CellId.Type;
+/** Identifies one execution of a cell. */
 type ExecutionId = typeof S.ExecutionId.Type;
 
 /** Connects one caller to the widgets in a notebook session. */
@@ -59,6 +57,7 @@ const ExecutionRecords = Schema.Struct({
   ...ExecutionResult.fields,
   execution: Schema.optional(S.Execution),
 });
+/** Records received so far for one execution. */
 type ExecutionRecords = typeof ExecutionRecords.Type;
 
 function hasExecution(records: ExecutionRecords): records is ExecutionResult {
@@ -66,20 +65,9 @@ function hasExecution(records: ExecutionRecords): records is ExecutionResult {
 }
 
 const decodeCells = Schema.decodeUnknownEffect(Schema.Array(LocalCell));
-const Metadata = Schema.Record(Schema.String, Schema.Unknown);
-const CellSnapshot = Schema.Struct({
-  id: S.CellId,
-  /** The live VS Code cell. Read `code` for the text captured in this snapshot. */
-  cell: VsCode.Schema.NotebookCell,
-  code: Schema.String,
-  metadata: Metadata,
-  /** The text document version when the source was read. */
-  version: Schema.Number,
-});
-type CellSnapshot = typeof CellSnapshot.Type;
 
-const Results = Schema.HashMap(S.CellId, Schema.Array(ExecutionResult));
-type Results = typeof Results.Type;
+/** Groups execution results by the cell that produced them. */
+type Results = HashMap.HashMap<CellId, readonly ExecutionResult[]>;
 
 /**
  * A snapshot of one open document and the kernel activity associated with it.
@@ -88,27 +76,27 @@ type Results = typeof Results.Type;
  * `results`. A cell can move while it runs, so its index is only valid
  * for this snapshot.
  */
-export const Model = Schema.Struct({
+export interface Model {
   /** The notebook URI as a string. Different windows can have the same notebook ID. */
-  id: S.NotebookId,
+  readonly id: typeof S.NotebookId.Type;
   /** Cells in editor order, including unsaved edits. */
-  cells: Schema.Array(CellSnapshot),
+  readonly cells: Buffer.Cells;
   /** Notebook-wide metadata from VS Code, including the marimo app configuration. */
-  metadata: Metadata,
+  readonly metadata: Readonly<Record<string, unknown>>;
   /** The runtime most recently reported by the kernel, if one is available. */
-  runtime: Schema.Option(S.Runtime),
+  readonly runtime: Option.Option<typeof S.Runtime.Type>;
   /** Widget models, values, and messages to replay when another editor opens. */
-  widgets: WidgetState.State,
+  readonly widgets: WidgetState.State;
   /** Run receipts and their latest status, keyed by run ID. */
-  runs: Schema.HashMap(S.RunId, S.Run),
+  readonly runs: HashMap.HashMap<typeof S.RunId.Type, typeof S.Run.Type>;
   /** Execution, output, and console records grouped by execution ID. Output can arrive first. */
-  recordsByExecution: Schema.HashMap(S.ExecutionId, ExecutionRecords),
+  readonly recordsByExecution: HashMap.HashMap<ExecutionId, ExecutionRecords>;
   /** Execution IDs in the order their execution records first arrived for each cell. */
-  executionsByCell: Schema.HashMap(S.CellId, Schema.Array(S.ExecutionId)),
+  readonly executionsByCell: HashMap.HashMap<CellId, readonly ExecutionId[]>;
   /** Maps a console entry ID to the execution that owns it, so a removal needs only the entry ID. */
-  consoleOwners: Schema.HashMap(S.ItemId, S.ExecutionId),
+  readonly consoleOwners: HashMap.HashMap<typeof S.ItemId.Type, ExecutionId>;
   /** Results keyed by cell ID. A queued rerun can appear alongside the previous execution's output. */
-  results: Results,
+  readonly results: Results;
   /**
    * Completed results kept when the kernel exits or is replaced.
    *
@@ -116,9 +104,8 @@ export const Model = Schema.Struct({
    * new execution finishes. A rerun skipped because another run superseded it
    * leaves the previous result in place.
    */
-  retained: Results,
-});
-export type Model = typeof Model.Type;
+  readonly retained: Results;
+}
 
 const emptyKernelState: Omit<Model, "id" | "cells" | "metadata" | "retained"> =
   {
@@ -130,71 +117,6 @@ const emptyKernelState: Omit<Model, "id" | "cells" | "metadata" | "retained"> =
     consoleOwners: HashMap.empty(),
     results: HashMap.empty(),
   };
-
-/** Reads the cells in editor order and reuses each unchanged cell's snapshot. */
-function readCells(
-  document: vscode.NotebookDocument,
-  pendingCellIds: Set<CellId>,
-  previous: readonly CellSnapshot[] = [],
-  reload?: number,
-) {
-  const sources = new Map(previous.map((source) => [source.cell, source]));
-  const cells = document.getCells();
-  const setup = cells.find((cell) => cell.metadata.isSetup);
-  const reloaded = new Map<vscode.NotebookCell, CellId>();
-  if (reload !== undefined) {
-    // A file reload replaces editor cells. Match their source before assigning IDs.
-    const handles = new Set(cells);
-    const before = previous.filter(
-      ({ cell, id }) => !handles.has(cell) && id !== "setup",
-    );
-    const after = cells.filter(
-      (cell) =>
-        cell !== setup &&
-        !sources.has(cell) &&
-        cell.metadata.marimoLoadId === reload,
-    );
-    const matches = matchCells(
-      before.map(({ code }) => code),
-      after.map((cell) => cell.document.getText()),
-    );
-    matches.forEach((old, i) => {
-      if (old !== undefined) reloaded.set(after[i], before[old].id);
-    });
-  }
-
-  return cells.map((cell) => {
-    let source = sources.get(cell);
-    // Pasting a setup block can change which cell owns the reserved ID.
-    if (source && (source.id === "setup") !== (cell === setup)) {
-      source = undefined;
-    }
-    if (
-      source &&
-      source.version === cell.document.version &&
-      source.metadata === cell.metadata
-    ) {
-      return source;
-    }
-
-    // A pasted cell can carry another cell's metadata. Only accept IDs
-    // supplied by the kernel while inserting its new cells.
-    let id = source?.id ?? reloaded.get(cell);
-    if (id === undefined) {
-      if (cell === setup) id = S.CellId.make("setup");
-      else if (pendingCellIds.delete(cell.metadata.id))
-        id = S.CellId.make(cell.metadata.id);
-      else id = S.CellId.make(SecureRandom.uuidV4Unsafe());
-    }
-    return {
-      id,
-      cell: Equal.byReferenceUnsafe(cell),
-      code: cell.document.getText(),
-      metadata: cell.metadata,
-      version: cell.document.version,
-    };
-  });
-}
 
 /**
  * Returns whether a result can remain on screen after the kernel exits.
@@ -435,18 +357,15 @@ const makeNotebookState = Effect.fnUntraced(function* (
   doc: vscode.NotebookDocument,
   notebookId: typeof S.NotebookId.Type,
 ) {
-  const { workspace } = yield* VsCode.Service;
-  const pendingCellIds = new Set<CellId>();
+  const buffer = yield* Buffer.make(doc);
 
-  const state = yield* SubscriptionRef.make(
-    Model.make({
-      ...emptyKernelState,
-      retained: emptyKernelState.results,
-      id: notebookId,
-      cells: readCells(doc, pendingCellIds),
-      metadata: doc.metadata,
-    }),
-  );
+  const state = yield* SubscriptionRef.make<Model>({
+    ...emptyKernelState,
+    retained: emptyKernelState.results,
+    id: notebookId,
+    cells: buffer.read(),
+    metadata: doc.metadata,
+  });
 
   function commit(transition: (model: Model) => Model) {
     return SubscriptionRef.updateSome(state, (model) => {
@@ -455,21 +374,9 @@ const makeNotebookState = Effect.fnUntraced(function* (
     });
   }
 
-  let editorVersion = doc.version;
-  let loadId: unknown = doc.metadata.marimoLoadId;
   const refreshFromEditor = commit((model) => {
-    const nextLoad: unknown = doc.metadata.marimoLoadId;
-    const reload =
-      typeof nextLoad === "number" && nextLoad !== loadId
-        ? nextLoad
-        : undefined;
-    if (doc.version === editorVersion && reload === undefined) {
-      return model;
-    }
-
-    editorVersion = doc.version;
-    loadId = nextLoad;
-    const cells = readCells(doc, pendingCellIds, model.cells, reload);
+    const cells = buffer.read();
+    if (cells === model.cells) return model;
     const ids = new Set(cells.map((cell) => cell.id));
     const removed = model.cells
       .filter((cell) => !ids.has(cell.id))
@@ -482,72 +389,6 @@ const makeNotebookState = Effect.fnUntraced(function* (
       retained: HashMap.removeMany(model.retained, removed),
     };
   });
-  const insertKernelCells = Effect.fnUntraced(
-    function* ({ order, created }: Kernel.CodeModeChange) {
-      yield* refreshFromEditor;
-      const existing = SubscriptionRef.getUnsafe(state).cells;
-      const positions = new Map(existing.map((source, i) => [source.id, i]));
-      // Walk backward so each new cell is inserted before the next cell still in the editor.
-      let index = existing.length;
-      const groups = new Map<number, Workspace.CodeCell[]>();
-      const added = new Set<CellId>();
-      for (let i = order.length - 1; i >= 0; --i) {
-        const id = order[i];
-        const cell = created.get(id);
-        if (!cell || positions.has(id)) {
-          index = positions.get(id) ?? index;
-          continue;
-        }
-        const group = groups.get(index) ?? [];
-        group.push({
-          value: cell.code,
-          languageId: LanguageId.Python,
-          metadata: {
-            id,
-            isSetup: id === "setup",
-            name: cell.name,
-            config: cell.config,
-          },
-        });
-        groups.set(index, group);
-        added.add(id);
-      }
-      if (!groups.size) {
-        return;
-      }
-
-      const insertions = Array.from(groups, ([index, cells]) => ({
-        index,
-        cells: cells.reverse(),
-      }));
-
-      // VS Code may report the inserted cells before the edit promise resolves.
-      for (const id of added) {
-        pendingCellIds.add(id);
-      }
-
-      yield* workspace.insertNotebookCells(doc, insertions).pipe(
-        Effect.flatMap((applied) =>
-          applied
-            ? refreshFromEditor
-            : Effect.logWarning(
-                "VS Code could not insert the cells created by marimo.",
-              ),
-        ),
-        Effect.ensuring(
-          Effect.sync(() => {
-            for (const id of added) {
-              pendingCellIds.delete(id);
-            }
-          }),
-        ),
-      );
-    },
-    Effect.catch((error) =>
-      Effect.logWarning("Could not apply a host notebook edit", error.message),
-    ),
-  );
-
   // Widget events are published inside `commit`, so a subscriber that reads the
   // snapshot under the same lock never misses or repeats an event.
   const widgetEvents = yield* PubSub.unbounded<{
@@ -631,7 +472,7 @@ const makeNotebookState = Effect.fnUntraced(function* (
 
   const follow = Effect.fnUntraced(function* (
     receipt: typeof S.Run.Type,
-    sources: Model["cells"],
+    sources: Buffer.Cells,
     ended: Effect.Effect<void>,
   ) {
     // The receipt and the event stream can arrive in either order. Keep
@@ -690,7 +531,8 @@ const makeNotebookState = Effect.fnUntraced(function* (
     watchWidgets,
     releaseKernel: receiveKernelEvents([Kernel.Event.Exited()]),
     receiveKernelEvents,
-    insertKernelCells,
+    insertKernelCells: (change: Kernel.CodeModeChange) =>
+      Effect.andThen(buffer.insertKernelCells(change), refreshFromEditor),
   };
 });
 
@@ -706,7 +548,7 @@ export interface RunTarget {
 export interface Run {
   readonly receipt: typeof S.Run.Type;
   /** The editor contents synchronized for this run. */
-  readonly sources: Model["cells"];
+  readonly sources: Buffer.Cells;
   /**
    * Streams the current snapshot and subsequent changes until the run completes.
    *
@@ -733,12 +575,14 @@ export interface Runtime {
   ) => Effect.Effect<Run, Kernel.Error>;
 }
 
+/** Ties a kernel to its launch target and the scope that owns it. */
 interface Connection {
   readonly kernel: Kernel.Connection;
   readonly scope: Scope.Closeable;
   readonly target: RunTarget;
 }
 
+/** Tracks whether the notebook can reuse its kernel or still needs to release it. */
 type ConnectionState = Data.TaggedEnum<{
   Empty: {};
   Live: { connection: Connection };
