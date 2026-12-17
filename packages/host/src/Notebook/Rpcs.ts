@@ -34,7 +34,11 @@ export const Rpcs = RpcGroup.make(
     },
     primaryKey: (payload) => payload.key,
     success: Schemas.Notebook,
-    error: Schema.Union([Problems.NotFoundProblem, Problems.ConflictProblem]),
+    error: Schema.Union([
+      Problems.NotFoundProblem,
+      Problems.ConflictProblem,
+      Problems.ForbiddenProblem,
+    ]),
   }),
   // notebook.update
   /**

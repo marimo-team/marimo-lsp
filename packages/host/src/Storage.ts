@@ -10,7 +10,6 @@ import type * as Problems from "@marimo-team/host-protocol/Problems";
 import type * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Context, type Effect } from "effect";
 
-type NotebookId = typeof Schemas.NotebookId.Type;
 type StreamEvent = typeof Experimental.Notebook.StreamEvent.Type;
 
 /** The cells in display order and any retained results, linked by execution ID. */
@@ -32,8 +31,8 @@ interface Interface {
    * commits the initial revision, subsequent requests read from SQLite.
    * If the load fails, the next request can try again.
    */
-  readonly load: (
-    listing: typeof Schemas.Notebook.Type,
+  readonly loadNotebook: (
+    record: typeof Schemas.Notebook.Type,
   ) => Effect.Effect<Contents, Problems.NotFoundProblem | Problems.InternalProblem>;
 
   /**
@@ -46,8 +45,8 @@ interface Interface {
    * The request key identifies retries. If the file has changed, the store
    * can request a decision before overwriting it.
    */
-  readonly save: (
-    id: NotebookId,
+  readonly saveNotebook: (
+    record: typeof Schemas.Notebook.Type,
     snapshot: ReadonlyArray<StreamEvent>,
     request: {
       readonly key: string;
@@ -60,6 +59,4 @@ interface Interface {
 }
 
 /** Loads listed notebooks on first access and writes snapshots on `notebook.save`. */
-export class Storage extends Context.Service<Storage, Interface>()(
-  "@marimo/host/Notebook/Storage",
-) {}
+export class Storage extends Context.Service<Storage, Interface>()("@marimo/host/Storage") {}
