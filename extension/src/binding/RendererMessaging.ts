@@ -21,13 +21,13 @@ import {
 import { type RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 import type * as vscode from "vscode";
 
-import { NOTEBOOK_TYPE } from "../../constants.ts";
-import type * as Kernel from "../../host/notebook/Kernel.ts";
-import type * as Notebooks from "../../platform/Notebooks.ts";
-import * as VsCode from "../../platform/VsCode.ts";
-import * as RendererProtocol from "../../renderer/Protocol.ts";
-import * as OpenNotebooks from "./OpenNotebooks.ts";
-import * as RendererImages from "./RendererImages.ts";
+import { NOTEBOOK_TYPE } from "../constants.ts";
+import type * as Kernel from "../host/notebook/Kernel.ts";
+import * as OpenNotebooks from "../notebook/OpenNotebooks.ts";
+import type * as Notebooks from "../platform/Notebooks.ts";
+import * as VsCode from "../platform/VsCode.ts";
+import * as RendererProtocol from "../renderer/Protocol.ts";
+import * as Images from "./RendererMessaging/Images.ts";
 
 // VS Code accepts arbitrary messages. Check the RPC envelope here and let
 // the server validate each method's payload.
@@ -64,7 +64,7 @@ const connect = Effect.fn("Renderer.connect")(function* (
   const code = yield* VsCode.Service;
   const notebooks = yield* OpenNotebooks.Service;
   const widgets = yield* notebooks.widgets(editor);
-  const images = yield* RendererImages.make(editor.notebook);
+  const images = yield* Images.make(editor.notebook);
 
   // A function can return before the webview's first WatchWidgets request.
   // Subscribe before accepting requests so that its result is never lost.

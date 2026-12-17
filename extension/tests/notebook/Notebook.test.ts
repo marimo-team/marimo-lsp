@@ -2,12 +2,12 @@ import { expect, it } from "@effect/vitest";
 import * as S from "@marimo-team/host-protocol/Schemas";
 import { Deferred, Effect, HashMap, Option, Queue, Stream } from "effect";
 
-import * as Notebook from "../../../src/binding/notebook/Notebook.ts";
-import { NOTEBOOK_TYPE } from "../../../src/constants.ts";
-import * as Kernel from "../../../src/host/notebook/Kernel.ts";
-import type { WidgetEvent } from "../../../src/widgets/Messages.ts";
-import * as FakeKernel from "../../fake/Kernel.ts";
-import * as Fake from "../../fake/VsCode.ts";
+import { NOTEBOOK_TYPE } from "../../src/constants.ts";
+import * as Kernel from "../../src/host/notebook/Kernel.ts";
+import * as Notebook from "../../src/notebook/Notebook.ts";
+import type { WidgetEvent } from "../../src/widgets/Messages.ts";
+import * as FakeKernel from "../fake/Kernel.ts";
+import * as Fake from "../fake/VsCode.ts";
 
 const makeDoc = () =>
   new Fake.NotebookDocument(NOTEBOOK_TYPE, Fake.Uri.file("/notebook.py"));

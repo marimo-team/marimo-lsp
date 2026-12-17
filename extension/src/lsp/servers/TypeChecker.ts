@@ -9,7 +9,7 @@ import { Effect, Layer, Option, type Schema, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import type * as vscode from "vscode";
 
-import * as OpenNotebooks from "../../binding/notebook/OpenNotebooks.ts";
+import * as OpenNotebooks from "../../notebook/OpenNotebooks.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 import * as Environments from "../../python/Environments.ts";
 import * as LanguageServer from "../client/LanguageServer.ts";

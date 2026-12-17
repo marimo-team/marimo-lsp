@@ -1,9 +1,9 @@
 import { expect, it } from "@effect/vitest";
 import { CellId } from "@marimo-team/host-protocol/Schemas";
 
-import type * as Analysis from "../../../src/binding/notebook/Analysis.ts";
-import * as Projection from "../../../src/binding/notebook/Projection.ts";
 import { LanguageId, NOTEBOOK_TYPE } from "../../../src/constants.ts";
+import * as Projection from "../../../src/lsp/documents/Projection.ts";
+import type * as Analysis from "../../../src/notebook/Analysis.ts";
 import * as Fake from "../../fake/VsCode.ts";
 
 function snapshot(

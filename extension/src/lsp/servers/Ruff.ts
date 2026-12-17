@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import { Effect, FileSystem, Layer, Option, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 
-import * as OpenNotebooks from "../../binding/notebook/OpenNotebooks.ts";
+import * as OpenNotebooks from "../../notebook/OpenNotebooks.ts";
 import * as VsCode from "../../platform/VsCode.ts";
 import * as Environments from "../../python/Environments.ts";
 import * as LanguageServer from "../client/LanguageServer.ts";
