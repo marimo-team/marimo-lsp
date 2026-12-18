@@ -59,6 +59,8 @@ NodeChildProcess.execFileSync("turbo", tasks, {
   env: {
     ...process.env,
     BUILD_NODE_VERSION: process.version,
+    // Windows and Linux can emit different frontend chunks from the same source.
+    BUILD_PLATFORM: process.platform,
     MARIMO_FRONTEND_SOURCE_HASH: hash.digest("hex"),
   },
   shell: process.platform === "win32",
