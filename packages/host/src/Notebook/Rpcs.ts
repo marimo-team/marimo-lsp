@@ -44,7 +44,8 @@ export const Rpcs = RpcGroup.make(
   /**
    * Renames the notebook without changing the document version.
    *
-   * The host publishes the new name to the catalog after the rename commits.
+   * The notebook must still be listed. The host publishes the new name
+   * to the catalog after the rename commits.
    * Repeating the current name publishes no events.
    */
   Rpc.make("Rename", {
@@ -62,7 +63,7 @@ export const Rpcs = RpcGroup.make(
    * Deletes the notebook's records and asks the catalog to remove its listing.
    *
    * The notebook's cursors expire and open streams end after their queues drain.
-   * Deleting the records leaves any external file intact.
+   * Deleting an unopened notebook skips loading and leaves any external file intact.
    */
   Rpc.make("Delete", {
     payload: { id: Schemas.NotebookId, key: Schema.String },

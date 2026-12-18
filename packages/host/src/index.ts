@@ -1,26 +1,52 @@
 /**
- * Embeds a notebook host in the current application.
+ * Builds a marimo host that lets clients discover, edit and save notebooks.
  * @module
  *
- * Use `Host.Service` to register projects and notebooks. Registration is lazy.
- * Supply `Layer.succeed(Host.Storage, storage)` to read initial contents on
- * first access and write snapshots on explicit saves. Without storage, new
- * notebooks start empty and saves stay in SQLite.
+ * The application chooses which notebooks to list. Register each project
+ * before its notebooks and reuse their IDs across scans, even after a rename.
+ * Clients see a listing immediately. The host waits until it needs the contents
+ * to call the storage service's `loadNotebook` method.
  *
  * @example
+ * Register a notebook in an in-memory host.
+ *
  * ```ts
  * import { SqliteClient } from "@effect/sql-sqlite-node";
  * import * as Host from "@marimo-team/host";
- * import { Layer } from "effect";
+ * import * as Schemas from "@marimo-team/host-protocol/Schemas";
+ * import { Effect, Layer } from "effect";
  * import { Digest, SecureRandom } from "effect/crypto";
  *
- * const host = Host.layer.pipe(
+ * const hostLayer = Host.layer.pipe(
  *   Layer.provide([
  *     SqliteClient.layer({ filename: ":memory:" }),
  *     Digest.layerWebCrypto,
  *     SecureRandom.layerWebCrypto,
  *   ]),
  * );
+ *
+ * const register = Effect.gen(function* () {
+ *   const host = yield* Host.Service;
+ *   const projectId = Schemas.ProjectId.make("reports");
+ *   yield* host.registerProject({
+ *     id: projectId,
+ *     name: "Reports",
+ *     root: null,
+ *     status: "indexed",
+ *     message: null,
+ *     operations: [],
+ *   });
+ *   yield* host.registerNotebook({
+ *     id: Schemas.NotebookId.make("sales"),
+ *     project_id: projectId,
+ *     name: "Sales",
+ *     path: null,
+ *     modified_at: null,
+ *     operations: ["notebook.edit", "notebook.save"],
+ *   });
+ * });
+ *
+ * const reports = Layer.effectDiscard(register).pipe(Layer.provideMerge(hostLayer));
  * ```
  */
 import { Layer } from "effect";
@@ -31,5 +57,12 @@ import * as Notebook from "./Notebook.ts";
 export { type Interface, Service } from "./Host.ts";
 export { type Contents, Storage } from "./Storage.ts";
 
-/** Shares the catalog and notebook state across the lifetime of the host. */
+/**
+ * Provides one catalog and its notebooks for the lifetime of the layer.
+ *
+ * Supply a SQLite client, `Digest` and `SecureRandom`. A database with no
+ * projects starts with a project named `Notebooks`. Use a file-backed database
+ * to preserve edits across restarts. Without `Host.Storage`, newly registered
+ * notebooks start empty and saves only mark a revision as saved in SQLite.
+ */
 export const layer = Notebook.layer.pipe(Layer.provideMerge(Catalog.layer));

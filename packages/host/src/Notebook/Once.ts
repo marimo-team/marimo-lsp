@@ -3,7 +3,7 @@
  * @module
  */
 import * as Problems from "@marimo-team/host-protocol/Problems";
-import { Clock, Duration, Effect, Function, Layer, PrimaryKey, Schema, Semaphore } from "effect";
+import { Clock, Duration, Effect, Function, PrimaryKey, Schema, Semaphore } from "effect";
 import { Digest } from "effect/crypto";
 import { type Rpc, RpcMiddleware } from "effect/rpc";
 import { SqlClient } from "effect/sql";
@@ -46,15 +46,16 @@ const getReplyCodec = Function.memoize((rpc: Rpc.AnyWithProps) => {
   };
 });
 
-/** Commits the reply in the same transaction as the notebook changes. */
-export const layer = Layer.effect(
-  Once,
+/**
+ * Commits each reply with its notebook changes.
+ *
+ * Share the lock with registration so the catalog sees changes in commit
+ * order, including updates published after SQLite releases its connection.
+ */
+export const make = (writeLock: Semaphore.Semaphore) =>
   Effect.gen(function* () {
     const sql = (yield* SqlClient.SqlClient).withoutTransforms();
     const digest = yield* Digest.Digest;
-    // The SQL client releases the connection before afterCommit finishes.
-    // Hold the lock through publication so readers see writes in commit order.
-    const writeLock = yield* Semaphore.make(1);
     yield* Effect.orDie(sql`
       CREATE TABLE IF NOT EXISTS host_receipts (
         key TEXT PRIMARY KEY,
@@ -111,8 +112,7 @@ export const layer = Layer.effect(
               return reply;
             }),
           )
-          .pipe((effect) => writeLock.withPermit(effect), Effect.catchTag("SqlError", Effect.die));
+          .pipe(Semaphore.withPermit(writeLock), Effect.catchTag("SqlError", Effect.die));
       }),
     );
-  }),
-);
+  });

@@ -150,52 +150,87 @@ const seed = Effect.fnUntraced(function* (notebook: Client, suffix = "") {
 it.layer(Host.layer.pipe(Layer.provideMerge(layerDatabase)), {
   buildPerTest: true,
 })((it) => {
-  it.effect("removing and registering a project again preserves its initialized notebooks", () =>
+  const workspace = Schemas.Project.make({
+    id: Schemas.ProjectId.make("workspace"),
+    name: "Workspace",
+    root: null,
+    status: "indexed",
+    message: null,
+    operations: [],
+  });
+  const report = Schemas.Notebook.make({
+    id: Schemas.NotebookId.make("report"),
+    project_id: workspace.id,
+    name: "Report",
+    path: null,
+    operations: ["notebook.edit"],
+    modified_at: null,
+  });
+
+  it.effect("the application can list notebooks in a project that forbids client creation", () =>
+    Effect.gen(function* () {
+      const host = yield* Host.Service;
+      const notebook = yield* Notebook.Client;
+      const missingProject = yield* Effect.flip(host.registerNotebook(report));
+      Vitest.expect(missingProject._tag).toBe("NotFoundProblem");
+
+      yield* host.registerProject(workspace);
+      const denied = yield* Effect.flip(
+        notebook.Create({
+          project: workspace.id,
+          id: yield* Notebook.idOf("report"),
+          name: report.name,
+          key: "report",
+        }),
+      );
+      Vitest.expect(denied._tag).toBe("ForbiddenProblem");
+
+      yield* host.registerNotebook(report);
+      const catalog = yield* Catalog.Client;
+      Vitest.expect(yield* catalog.Notebook({ id: report.id })).toEqual(report);
+    }),
+  );
+
+  it.effect("a listed notebook cannot change projects before its first load", () =>
+    Effect.gen(function* () {
+      const host = yield* Host.Service;
+      const otherProject = yield* projectId;
+      yield* host.registerProject(workspace);
+      yield* host.registerNotebook(report);
+
+      const moved = yield* Effect.flip(
+        host.registerNotebook({ ...report, project_id: otherProject }),
+      );
+      Vitest.expect(moved._tag).toBe("ConflictProblem");
+    }),
+  );
+
+  it.effect("a withdrawn project keeps its loaded notebooks and their edits", () =>
     Effect.gen(function* () {
       const host = yield* Host.Service;
       const catalog = yield* Catalog.Client;
       const notebook = yield* Notebook.Client;
-      const project = Schemas.Project.make({
-        id: Schemas.ProjectId.make("workspace"),
-        name: "Workspace",
-        root: null,
-        status: "indexed",
-        message: null,
-        operations: [],
-      });
-      const id = yield* Notebook.idOf("report");
-      const record = Schemas.Notebook.make({
-        id,
-        project_id: project.id,
-        name: "Report",
-        path: null,
-        operations: ["notebook.edit"],
-        modified_at: null,
-      });
-      Vitest.expect((yield* Effect.flip(host.registerNotebook(record)))._tag).toBe(
-        "NotFoundProblem",
-      );
-      yield* host.registerProject(project);
-      const forbidden = yield* Effect.flip(
-        notebook.Create({ project: project.id, id, name: record.name, key: "report" }),
-      );
-      Vitest.expect(forbidden._tag).toBe("ForbiddenProblem");
-      yield* host.registerNotebook(record);
-      const other = { ...record, project_id: yield* projectId };
-      Vitest.expect((yield* Effect.flip(host.registerNotebook(other)))._tag).toBe(
-        "ConflictProblem",
-      );
-      Vitest.expect(yield* catalog.Notebook({ id })).toEqual(record);
+      const id = report.id;
+      const otherProject = yield* projectId;
+      yield* host.registerProject(workspace);
+      yield* host.registerNotebook(report);
       yield* notebook.Edit(add(id, "a", "edit"));
       const snapshot = yield* readInitialEvents(notebook, { id });
 
-      yield* host.unregisterProject(project.id);
-      Vitest.expect((yield* Effect.flip(catalog.Project({ id: project.id })))._tag).toBe(
-        "NotFoundProblem",
+      yield* host.unregisterProject(workspace.id);
+      const missingProject = yield* Effect.flip(catalog.Project({ id: workspace.id }));
+      const missingNotebook = yield* Effect.flip(catalog.Notebook({ id }));
+      Vitest.expect(missingProject._tag).toBe("NotFoundProblem");
+      Vitest.expect(missingNotebook._tag).toBe("NotFoundProblem");
+
+      // The stored notebook still owns its ID while the listing is absent.
+      const moved = yield* Effect.flip(
+        host.registerNotebook({ ...report, project_id: otherProject }),
       );
-      Vitest.expect((yield* Effect.flip(catalog.Notebook({ id })))._tag).toBe("NotFoundProblem");
-      yield* host.registerProject(project);
-      yield* host.registerNotebook(record);
+      Vitest.expect(moved._tag).toBe("ConflictProblem");
+
+      yield* host.registerProject(workspace);
+      yield* host.registerNotebook(report);
       Vitest.expect(yield* readInitialEvents(notebook, { id })).toEqual(snapshot);
     }),
   );
@@ -274,6 +309,42 @@ it.layer(Host.layer.pipe(Layer.provideMerge(layerDatabase)), {
       Vitest.expect((yield* catalogSnapshot).some((event) => event.event === "notebook")).toBe(
         false,
       );
+    }),
+  );
+
+  it.effect("live readers receive one event for a changed registration", () =>
+    Effect.gen(function* () {
+      const host = yield* Host.Service;
+      const notebook = yield* Notebook.Client;
+      const created = yield* create(notebook, "create");
+      const id = created.id;
+      const reader = yield* connect(notebook, { id });
+      yield* takeUntil(reader);
+      const updated = { ...created, name: "Report" };
+      yield* host.registerNotebook(updated);
+      const after = yield* cursor(notebook, id);
+      yield* host.registerNotebook(updated);
+      Vitest.expect(yield* cursor(notebook, id)).toBe(after);
+      yield* notebook.Edit(add(id, "a", "edit"));
+      Vitest.expect(lines(yield* take(reader, 2))).toBe("notebook Report\ncell a v2 (edit)");
+    }),
+  );
+
+  it.effect("a failed metadata update rolls back the catalog listing", () =>
+    Effect.gen(function* () {
+      const host = yield* Host.Service;
+      const catalog = yield* Catalog.Client;
+      const notebook = yield* Notebook.Client;
+      const sql = yield* SqlClient.SqlClient;
+      const created = yield* create(notebook, "create");
+      const id = created.id;
+      const before = yield* cursor(notebook, id);
+      yield* sql`CREATE TRIGGER reject_metadata BEFORE UPDATE ON host_records
+        WHEN NEW.stream != 'catalog' BEGIN SELECT RAISE(ABORT, 'write failed'); END`;
+      const result = yield* Effect.exit(host.registerNotebook({ ...created, operations: [] }));
+      Vitest.expect(Exit.hasDies(result)).toBe(true);
+      Vitest.expect(yield* catalog.Notebook({ id })).toEqual(created);
+      Vitest.expect(yield* cursor(notebook, id)).toBe(before);
     }),
   );
 
@@ -899,6 +970,49 @@ it.layer(Host.layer.pipe(Layer.provideMerge(layerDatabase)), {
 });
 
 it.layer(layerDatabase, { buildPerTest: true })((it) => {
+  it.effect.each(["notebook", "project"])("a rename cannot undo %s withdrawal", (target) =>
+    Effect.gen(function* () {
+      const catalogWriter = yield* Host.Service;
+      const catalog = yield* Catalog.Client;
+      // Pause the real catalog write after SQLite commits the rename.
+      const renameCommitted = yield* Latch.make();
+      const allowPublication = yield* Latch.make();
+      const services = yield* Layer.build(Notebook.layer).pipe(
+        Effect.provideService(Host.Service, {
+          ...catalogWriter,
+          registerNotebook: (record, requestId) =>
+            Effect.gen(function* () {
+              if (requestId === "rename") {
+                yield* renameCommitted.open;
+                yield* allowPublication.await;
+              }
+              yield* catalogWriter.registerNotebook(record, requestId);
+            }),
+        }),
+      );
+      const notebook = Context.get(services, Notebook.Client);
+      const host = Context.get(services, Host.Service);
+      const created = yield* create(notebook, "create");
+      const id = created.id;
+      const project = yield* catalog.Project({ id: created.project_id });
+      const rename = yield* Effect.forkChild(notebook.Rename({ id, name: "Plots", key: "rename" }));
+      yield* renameCommitted.await;
+
+      // Re-listing just the project must not bring back its notebooks.
+      const withdraw =
+        target === "notebook"
+          ? host.unregisterNotebook(id)
+          : Effect.andThen(host.unregisterProject(project.id), host.registerProject(project));
+      const withdrawal = yield* Effect.forkChild(withdraw, { startImmediately: true });
+
+      yield* allowPublication.open;
+      yield* Fiber.join(rename);
+      yield* Fiber.join(withdrawal);
+      Vitest.expect(yield* catalog.Project({ id: project.id })).toEqual(project);
+      Vitest.expect((yield* Effect.flip(catalog.Notebook({ id })))._tag).toBe("NotFoundProblem");
+    }).pipe(Effect.provide(Catalog.layer)),
+  );
+
   it.effect("a failed receipt rolls back the rename when the catalog has its own database", () =>
     Effect.gen(function* () {
       // The caller keeps the catalog's SQL client in scope.
@@ -922,14 +1036,55 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
     }).pipe(Effect.provide(Catalog.layer)),
   );
 
-  const withStorage = (storage: Partial<typeof Host.Storage.Service> = {}) => {
-    const layer = Layer.succeed(Host.Storage, {
-      loadNotebook: () => Effect.die("Unexpected load"),
-      saveNotebook: () => Effect.die("Unexpected save"),
-      ...storage,
-    });
-    return Effect.provide(Host.layer.pipe(Layer.provide(layer)));
-  };
+  // Only the external store is mocked. An unexpected load or save fails the test.
+  const provideHost = (storage: Partial<typeof Host.Storage.Service> = {}) =>
+    Effect.provide(Host.layer.pipe(Layer.provide(Layer.mock(Host.Storage, storage))));
+
+  it.effect("re-registration changes permissions and the save path without reloading edits", () => {
+    const loadNotebook = Vitest.vi.fn(() => Effect.succeed({ cells: [], saved: true }));
+    const saveNotebook = Vitest.vi.fn<typeof Host.Storage.Service.saveNotebook>(() => Effect.void);
+    return Effect.gen(function* () {
+      const host = yield* Host.Service;
+      const notebook = yield* Notebook.Client;
+      const id = yield* Notebook.idOf("reports");
+      const listing = {
+        id,
+        project_id: yield* projectId,
+        name: "Report",
+        path: "original.py",
+        operations: ["notebook.edit", "notebook.save"],
+        modified_at: null,
+      };
+      yield* host.registerNotebook(listing);
+      const edited = yield* notebook.Edit(add(id, "a", "edit"));
+      const before = yield* cursor(notebook, id);
+
+      // The application moves the file and temporarily revokes both permissions.
+      const moved = { ...listing, path: "moved.py", operations: [] };
+      yield* host.registerNotebook(moved);
+      const deniedSave = yield* Effect.flip(notebook.Save({ id, key: "save" }));
+      Vitest.expect(deniedSave._tag).toBe("ForbiddenProblem");
+      Vitest.expect(saveNotebook).not.toHaveBeenCalled();
+      const deniedEdit = yield* Effect.flip(notebook.Edit(add(id, "b", "another-edit")));
+      Vitest.expect(deniedEdit._tag).toBe("ForbiddenProblem");
+      Vitest.expect(yield* readInitialEvents(notebook, { id, cursor: before })).toMatchObject([
+        { event: "notebook", data: { notebook: moved } },
+        { event: "ready" },
+      ]);
+
+      // Saving is allowed again. It must use the new path and the original edit.
+      const writable = { ...moved, operations: ["notebook.save"] };
+      yield* host.registerNotebook(writable);
+      const result = yield* notebook.Save({ id, key: "save" });
+      Vitest.expect(result.document.saved_etag).toBe(edited.document.etag);
+      Vitest.expect(saveNotebook).toHaveBeenCalledExactlyOnceWith(
+        writable,
+        Vitest.expect.any(Array),
+        { key: "save", decisions: undefined },
+      );
+      Vitest.expect(loadNotebook).toHaveBeenCalledTimes(1);
+    }).pipe(provideHost({ loadNotebook, saveNotebook }));
+  });
 
   it.effect("concurrent readers load a listed notebook once and save its retained results", () => {
     const cell = Schemas.CellId.make("a");
@@ -964,8 +1119,8 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
         },
       ],
     } satisfies Host.Contents;
-    const load = Vitest.vi.fn(() => Effect.succeed(contents));
-    const save = Vitest.vi.fn<typeof Host.Storage.Service.saveNotebook>(() => Effect.void);
+    const loadNotebook = Vitest.vi.fn(() => Effect.succeed(contents));
+    const saveNotebook = Vitest.vi.fn<typeof Host.Storage.Service.saveNotebook>(() => Effect.void);
     return Effect.gen(function* () {
       const id = yield* Notebook.idOf("analysis");
       const host = yield* Host.Service;
@@ -981,10 +1136,11 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
       yield* host.registerNotebook(listing);
       const duplicate = yield* Effect.flip(create(notebook, "analysis"));
       Vitest.expect(duplicate._tag).toBe("ConflictProblem");
-      Vitest.expect(load).not.toHaveBeenCalled();
+      Vitest.expect(loadNotebook).not.toHaveBeenCalled();
+
       const read = readInitialEvents(notebook, { id });
       const snapshots = yield* Effect.all({ first: read, second: read }, { concurrency: 2 });
-      Vitest.expect(load).toHaveBeenCalledExactlyOnceWith(listing);
+      Vitest.expect(loadNotebook).toHaveBeenCalledExactlyOnceWith(listing);
       Vitest.expect(snapshots.second).toEqual(snapshots.first);
       Vitest.expect(snapshots.first).toContainEqual({
         event: "output",
@@ -993,11 +1149,13 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
       const initial = snapshots.first.find((event) => event.event === "document")?.data.document;
       Vitest.assert.isDefined(initial);
       Vitest.expect(initial.app_config).toEqual(contents.appConfig);
+
       const edited = yield* notebook.Edit(add(id, "b", "edit"));
       Vitest.expect(edited.document.saved_etag).toBe(initial.etag);
       const snapshot = yield* readInitialEvents(notebook, { id });
       const before = snapshot.at(-1)?.id;
       Vitest.assert.isDefined(before);
+
       const request = { id, expectedEtag: edited.document.etag, key: "save" };
       const result = yield* notebook.Save(request);
       Vitest.expect(result).toEqual({
@@ -1006,15 +1164,15 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
       });
       Vitest.expect(yield* since(notebook, id, before)).toBe("document v2 [a, b] (save)");
       Vitest.expect(yield* notebook.Save(request)).toEqual(result);
-      Vitest.expect(save).toHaveBeenCalledExactlyOnceWith(listing, snapshot, {
+      Vitest.expect(saveNotebook).toHaveBeenCalledExactlyOnceWith(listing, snapshot, {
         key: "save",
         decisions: undefined,
       });
-    }).pipe(withStorage({ loadNotebook: load, saveNotebook: save }));
+    }).pipe(provideHost({ loadNotebook, saveNotebook }));
   });
 
   it.effect("an edit can retry a failed first read and extend an unsaved draft", () => {
-    const load = Vitest.vi
+    const loadNotebook = Vitest.vi
       .fn<typeof Host.Storage.Service.loadNotebook>(() =>
         Effect.succeed({ saved: false, cells: [{ id: Schemas.CellId.make("a"), code: "42" }] }),
       )
@@ -1031,12 +1189,13 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
         operations: ["notebook.edit"],
         modified_at: null,
       });
+
       const request = add(id, "b", "edit");
       Vitest.expect((yield* Effect.flip(notebook.Edit(request)))._tag).toBe("InternalProblem");
       const edited = yield* notebook.Edit(request);
       Vitest.expect(edited.document.order).toEqual(["a", "b"]);
       Vitest.expect(edited.document.saved_etag).toBeNull();
-    }).pipe(withStorage({ loadNotebook: load }));
+    }).pipe(provideHost({ loadNotebook }));
   });
 
   it.effect("deleting an unopened notebook never reads or writes external storage", () =>
@@ -1053,6 +1212,7 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
         operations: ["notebook.delete"],
         modified_at: null,
       });
+
       const forbidden = yield* Effect.flip(notebook.Edit(add(id, "a", "edit")));
       Vitest.expect(forbidden._tag).toBe("ForbiddenProblem");
       yield* notebook.Delete({ id, key: "delete" });
@@ -1060,27 +1220,30 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
       Vitest.expect((yield* Effect.flip(readInitialEvents(notebook, { id })))._tag).toBe(
         "NotFoundProblem",
       );
-    }).pipe(withStorage()),
+    }).pipe(provideHost()),
   );
 
   it.effect("a deleted notebook ID stays reserved after the retry window", () =>
     Effect.gen(function* () {
       const notebook = yield* Notebook.Client;
       const host = yield* Host.Service;
+      const catalog = yield* Catalog.Client;
       const created = yield* create(notebook, "create");
       const id = created.id;
       yield* notebook.Delete({ id, key: "delete" });
       yield* TestClock.adjust("5 minutes");
       const duplicate = yield* Effect.flip(create(notebook, "create"));
       Vitest.expect(duplicate._tag).toBe("ConflictProblem");
-      yield* host.registerNotebook(created);
+      const registration = yield* Effect.result(host.registerNotebook(created));
+      Vitest.expect(registration).toMatchObject({ failure: { _tag: "ConflictProblem" } });
+      Vitest.expect((yield* Effect.flip(catalog.Notebook({ id })))._tag).toBe("NotFoundProblem");
       const problem = yield* Effect.flip(readInitialEvents(notebook, { id }));
       Vitest.expect(problem._tag).toBe("NotFoundProblem");
-    }).pipe(withStorage()),
+    }).pipe(provideHost()),
   );
 
   it.effect("a failed save leaves the revision unsaved and its key available for retry", () => {
-    const save = Vitest.vi
+    const saveNotebook = Vitest.vi
       .fn<typeof Host.Storage.Service.saveNotebook>(() => Effect.void)
       .mockReturnValueOnce(Effect.fail(new Problems.InternalProblem({ detail: "Disk full" })));
     return Effect.gen(function* () {
@@ -1095,43 +1258,48 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
         _tag: "PreconditionFailedProblem",
         document: edited.document,
       });
+
       const request = { id, key: "retry" };
       Vitest.expect((yield* Effect.flip(notebook.Save(request)))._tag).toBe("InternalProblem");
       Vitest.expect(yield* since(notebook, id, before)).toBe("");
       Vitest.expect((yield* notebook.Save(request)).document.saved_etag).toBe(edited.document.etag);
-      Vitest.expect(save).toHaveBeenCalledTimes(2);
-    }).pipe(withStorage({ saveNotebook: save }));
+      Vitest.expect(saveNotebook).toHaveBeenCalledTimes(2);
+    }).pipe(provideHost({ saveNotebook }));
   });
 
   it.effect("the retry window starts when a slow save finishes", () => {
-    const save = Vitest.vi.fn(() => TestClock.adjust("6 minutes"));
+    const saveNotebook = Vitest.vi.fn(() => TestClock.adjust("6 minutes"));
     return Effect.gen(function* () {
       const notebook = yield* Notebook.Client;
       const id = (yield* create(notebook, "create")).id;
       const request = { id, key: "save" };
       const saved = yield* notebook.Save(request);
       Vitest.expect(yield* notebook.Save(request)).toEqual(saved);
-      Vitest.expect(save).toHaveBeenCalledTimes(1);
-    }).pipe(withStorage({ saveNotebook: save }));
+      Vitest.expect(saveNotebook).toHaveBeenCalledTimes(1);
+    }).pipe(provideHost({ saveNotebook }));
   });
 
   it.effect("an edit submitted during a save remains unsaved", () => {
-    const writing = Latch.makeUnsafe();
-    const finish = Latch.makeUnsafe();
+    const saveStarted = Latch.makeUnsafe();
+    const allowSave = Latch.makeUnsafe();
+    const saveNotebook = () => Effect.andThen(saveStarted.open, allowSave.await);
+
     return Effect.gen(function* () {
       const notebook = yield* Notebook.Client;
       const id = (yield* create(notebook, "create")).id;
       const save = yield* Effect.forkChild(notebook.Save({ id, key: "save" }));
-      yield* writing.await;
+      yield* saveStarted.await;
+
       const edit = yield* Effect.forkChild(notebook.Edit(add(id, "a", "edit")), {
         startImmediately: true,
       });
-      yield* finish.open;
+      yield* allowSave.open;
+
       const saved = yield* Fiber.join(save);
       const edited = yield* Fiber.join(edit);
       Vitest.expect(edited.document.saved_etag).toBe(saved.document.etag);
       Vitest.expect(edited.document.etag).not.toBe(saved.document.etag);
-    }).pipe(withStorage({ saveNotebook: () => Effect.andThen(writing.open, finish.await) }));
+    }).pipe(provideHost({ saveNotebook }));
   });
 
   it.effect("reloading the handlers preserves edits, cursors and retry replies", () =>

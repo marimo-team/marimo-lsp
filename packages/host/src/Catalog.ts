@@ -2,8 +2,8 @@
  * Lists the projects and notebooks available on a host.
  * @module
  *
- * Clients query the catalog through RPCs. Only the embedding host can
- * register and unregister listings through Host.Service.
+ * Clients read listings through the catalog RPCs. The application updates
+ * them through `Host.Service`, even before it loads a notebook.
  */
 import * as Experimental from "@marimo-team/host-protocol/experimental";
 import * as Protocol from "@marimo-team/host-protocol/Host";
@@ -20,8 +20,7 @@ import * as Readers from "./Readers.ts";
 import * as Records from "./Records.ts";
 
 /** Defines the read-only catalog RPCs. */
-export const Rpcs = RpcGroup.make(
-  // events
+const Rpcs = RpcGroup.make(
   /**
    * Streams the catalog and subsequent changes.
    *
@@ -79,12 +78,12 @@ const Notebooks = Records.kind("notebook", Schemas.Notebook, {
 });
 
 /**
- * Provides the handlers for {@link Rpcs} to an RPC server.
+ * Builds the read-only catalog client and the methods that maintain its listings.
  *
  * The host creates a default project named `Notebooks` when the database has
  * no projects. The project ID survives restarts with the same database.
  */
-export const layerRpcHandlers = Layer.effectContext(
+export const layer = Layer.effectContext(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* Records.setup;
@@ -136,14 +135,14 @@ export const layerRpcHandlers = Layer.effectContext(
       Effect.orDie,
     );
 
-    const unregisterProject = Effect.fn("Host.unregisterProject")(function* (
+    const unregisterProject = Effect.fn("Catalog.unregisterProject")(function* (
       id: typeof Schemas.ProjectId.Type,
     ) {
       yield* records.remove(Projects, id);
     });
 
-    const registerNotebook = Effect.fn("Host.registerNotebook")(
-      function* (notebook: typeof Schemas.Notebook.Type, request?: string) {
+    const registerNotebook = Effect.fn("Catalog.registerNotebook")(
+      function* (notebook: typeof Schemas.Notebook.Type, requestId?: string) {
         yield* get(Projects, notebook.project_id);
         const current = yield* records.get(Notebooks, notebook.id);
         if (Option.isSome(current) && current.value.project_id !== notebook.project_id) {
@@ -152,17 +151,17 @@ export const layerRpcHandlers = Layer.effectContext(
           });
         }
         if (Equal.equals(current, Option.some(notebook))) return undefined;
-        return yield* records.put(Notebooks, notebook, request);
+        return yield* records.put(Notebooks, notebook, requestId);
       },
       sql.withTransaction,
       Effect.catchTag("SqlError", Effect.die),
     );
 
-    const unregisterNotebook = Effect.fn("Host.unregisterNotebook")(function* (
+    const unregisterNotebook = Effect.fn("Catalog.unregisterNotebook")(function* (
       id: typeof Schemas.NotebookId.Type,
-      request?: string,
+      requestId?: string,
     ) {
-      yield* records.remove(Notebooks, id, request);
+      yield* records.remove(Notebooks, id, requestId);
     });
 
     const handlers = yield* Rpcs.toHandlers({
@@ -178,32 +177,16 @@ export const layerRpcHandlers = Layer.effectContext(
       Project: (payload) => get(Projects, payload.id),
       Notebook: (payload) => get(Notebooks, payload.id),
     });
-    return Context.add(
-      handlers,
-      Host.Service,
-      Host.Service.of({
-        registerProject,
-        unregisterProject,
-        registerNotebook,
-        unregisterNotebook,
-      }),
-    );
-  }),
-);
-
-/**
- * Provides a {@link Client} that calls the catalog handlers in this process.
- *
- * Supply a SQLite client and `SecureRandom`. Build the layer once per host
- * so all readers receive changes from the same in-memory publisher.
- */
-export const layer = Layer.effectContext(
-  Effect.gen(function* () {
-    const host = yield* Host.Service;
     const client = yield* RpcTest.makeClient(Rpcs, {
       spanPrefix: "Catalog",
       disableFatalDefects: true,
+    }).pipe(Effect.provideContext(handlers));
+    const host = Host.Service.of({
+      registerProject,
+      unregisterProject,
+      registerNotebook,
+      unregisterNotebook,
     });
     return Context.make(Client, client).pipe(Context.add(Host.Service, host));
   }),
-).pipe(Layer.provide(layerRpcHandlers));
+);
