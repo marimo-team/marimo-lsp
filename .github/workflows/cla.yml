@@ -19,6 +19,9 @@ jobs:
       (github.event.issue.pull_request &&
        (github.event.comment.body == 'recheck' ||
         github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA'))
+    environment:
+      name: cla
+      deployment: false
     runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
     timeout-minutes: 10
     permissions:
@@ -26,7 +29,6 @@ jobs:
       contents: read # signatures are written to marimo-team/cla-signers with the App token
       pull-requests: write
       statuses: write
-      id-token: write # required for Doppler OIDC
     # Write scopes on a pull_request_target job are safe only while nothing
     # here checks out or executes PR-controlled content. Don't add a checkout
     # or build step.
@@ -35,10 +37,8 @@ jobs:
         uses: dopplerhq/secrets-fetch-action@451892f16195f9ac360e1a5bcbf0b5fd0e957534 # v2.0.0
         id: secrets
         with:
-          auth-method: oidc
-          doppler-identity-id: ${{ vars.DOPPLER_CLA_IDENTITY_ID }}
-          doppler-project: marimo-lsp
-          doppler-config: ci_cla
+          # Read-only service token for marimo-lsp/ci_cla
+          doppler-token: ${{ secrets.DOPPLER_TOKEN_CLA }}
 
       - name: Generate app token
         id: app-token
