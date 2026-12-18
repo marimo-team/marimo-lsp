@@ -24,7 +24,7 @@
         "tsconfig.json"
       ],
       "outputs": ["bundle/dist/**"],
-      "env": ["NODE_ENV", "BUILD_NODE_VERSION", "MARIMO_FRONTEND_SOURCE_HASH"],
+      "env": ["NODE_ENV", "BUILD_NODE_VERSION", "BUILD_PLATFORM", "MARIMO_FRONTEND_SOURCE_HASH"],
       "outputLogs": "new-only"
     },
     "vscode-marimo#bundle": {
@@ -37,7 +37,7 @@
         "vite.config.ts",
         "package.json"
       ],
-      "env": ["NODE_ENV", "BUILD_NODE_VERSION", "MARIMO_TOOLS_DIGEST"],
+      "env": ["NODE_ENV", "BUILD_NODE_VERSION", "BUILD_PLATFORM", "MARIMO_TOOLS_DIGEST"],
       "outputLogs": "new-only"
     }
   }
