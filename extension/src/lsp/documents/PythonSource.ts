@@ -8,9 +8,16 @@ import type * as vscode from "vscode";
 import { LanguageId } from "../../constants.ts";
 import type * as Analysis from "../../notebook/Analysis.ts";
 
+/** A Python source position before or after rewriting local names. */
 type Position = typeof Schemas.Position.Type;
+/** The span of a name or diagnostic in Python source. */
 type Range = typeof Schemas.Range.Type;
-type Cell = Pick<typeof Schemas.CellInput.Type, "id" | "code">;
+
+/** Python source and the cell ID used to keep local names distinct. */
+interface CellSource {
+  readonly id: typeof Schemas.CellId.Type;
+  readonly code: string;
+}
 
 /**
  * Maps positions between the original cell and the Python text sent to the server.
@@ -45,7 +52,7 @@ export interface ProjectedCell {
  * const cursor = source.toServerPosition(editorPosition)
  */
 export function fromCell(
-  cell: Cell,
+  cell: CellSource,
   localNameRanges: readonly Range[],
 ): ProjectedCell {
   return projectCell(cell, localNameRanges, tagPrefix(cell.code));
@@ -83,7 +90,7 @@ function tagPrefix(code: string) {
 }
 
 function projectCell(
-  { id, code }: Cell,
+  { id, code }: CellSource,
   localNameRanges: readonly Range[],
   prefix: string,
 ): ProjectedCell {

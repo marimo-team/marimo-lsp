@@ -95,7 +95,10 @@ export const layer = Layer.effect(
     const sessions = yield* ScopedCache.make({
       lookup: Effect.fnUntraced(function* (document: vscode.NotebookDocument) {
         const notebook = yield* Notebook.make(document);
-        const analysis = yield* Analysis.share(document, notebook.changes);
+        const analysis = yield* Analysis.share(
+          document,
+          notebook.changes.pipe(Stream.map((model) => model.cells)),
+        );
         return { ...notebook, analysis };
       }),
       capacity: Infinity,

@@ -5,8 +5,7 @@
 import { Graph } from "effect";
 
 import type * as Analysis from "../../notebook/Analysis.ts";
-
-type Cells = Analysis.Snapshot["cells"];
+import type * as Buffer from "../../notebook/Buffer.ts";
 
 /**
  * Returns the original cell snapshots in dependency order.
@@ -14,8 +13,9 @@ type Cells = Analysis.Snapshot["cells"];
  * Visit cells and their dependencies in editor order. If an edit creates
  * a cycle, include each cell once so the server can still analyze it.
  */
-export function fromSnapshot({ cells, analysis }: Analysis.Snapshot): Cells {
-  const graph = Graph.directed<Cells[number], void>((mutable) => {
+export function fromSnapshot(snapshot: Analysis.Snapshot): Buffer.Cells {
+  const { cells, analysis } = snapshot;
+  const graph = Graph.directed<Buffer.Cell, void>((mutable) => {
     const nodeByCellId = Object.fromEntries(
       cells.map((cell) => [cell.id, Graph.addNode(mutable, cell)]),
     );
