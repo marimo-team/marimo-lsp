@@ -35,12 +35,7 @@ import { Uri } from "./VsCode/Uri.ts";
 
 export { EventEmitter, Uri };
 export * from "./VsCode/Notebooks.ts";
-export {
-  TextDocument,
-  TextEditor,
-  createTestTextDocument,
-  createTestTextEditor,
-} from "./VsCode/Text.ts";
+export { createTestTextDocument, createTestTextEditor } from "./VsCode/Text.ts";
 
 /** Applies the same insertion groups that the binding sends to VS Code. */
 export const insertNotebookCells: Workspace.Interface["insertNotebookCells"] = (
@@ -85,7 +80,7 @@ interface NotebookState {
   readonly visible: ReadonlyArray<vscode.NotebookEditor>;
 }
 
-export interface CommandExecution {
+interface CommandExecution {
   readonly command: string;
   readonly args: ReadonlyArray<unknown>;
 }
@@ -100,13 +95,13 @@ interface Controller extends vscode.NotebookController {
   select(notebook: vscode.NotebookDocument, selected: boolean): void;
 }
 
-export interface RegisteredSerializer {
+interface RegisteredSerializer {
   readonly notebookType: string;
   readonly serializer: vscode.NotebookSerializer;
   readonly options: vscode.NotebookDocumentContentOptions | undefined;
 }
 
-export interface Snapshot {
+interface Snapshot {
   readonly serializers: ReadonlyArray<string>;
   readonly controllers: ReadonlyArray<string>;
   readonly executions: ReadonlyArray<CommandExecution>;

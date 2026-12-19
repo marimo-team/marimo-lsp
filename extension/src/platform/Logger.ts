@@ -121,7 +121,7 @@ const makeVsCodeLogger = (channel: OutputChannel.Interface) => {
  * `Logger.Options`. This function changes the fiber context before the inner
  * `log` call. It puts the old context back after that call.
  */
-export const withSpanAnnotations = <Message, Output>(
+const withSpanAnnotations = <Message, Output>(
   logger: Logger.Logger<Message, Output>,
 ): Logger.Logger<Message, Output> =>
   Logger.make((options) => {

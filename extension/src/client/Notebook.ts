@@ -16,7 +16,7 @@ export interface Handle {
 }
 
 /** A snapshot of one notebook, without any pending editor changes. */
-export interface Model {
+interface Model {
   /** Absent after a reset until the host finishes sending a fresh snapshot. */
   readonly document: Option.Option<typeof S.Document.Type>;
   /** Look up cells by ID in the order given by `document.order`. */

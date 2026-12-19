@@ -27,6 +27,9 @@ run `just build`.
 Run `just lint` and `just test` from the repository root. For changes that
 depend on VS Code itself, also run `just test-vscode`.
 
+Run `pnpm knip` to check for unused files, exports, and dependencies across
+the workspace. This check also runs as part of `just lint-ts`.
+
 You can run a single suite or file while iterating.
 
 ```sh

@@ -29,7 +29,7 @@ export type { Interface as CellOutput } from "./Notebooks/CellOutput.ts";
  * `NotDelivered` means VS Code found no recipient. `Rejected` preserves
  * the error from VS Code so the caller can report it.
  */
-export class RendererMessagingError extends Data.TaggedError(
+class RendererMessagingError extends Data.TaggedError(
   "Notebooks.RendererMessagingError",
 )<{
   readonly reason:

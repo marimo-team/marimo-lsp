@@ -24,7 +24,7 @@ export interface Handle {
 }
 
 /** A snapshot of the host catalog, with projects and notebooks keyed by ID. */
-export interface Model {
+interface Model {
   /** Operations the host supports. Check access on each project or notebook. */
   readonly operations: readonly string[];
   readonly projects: HashMap.HashMap<

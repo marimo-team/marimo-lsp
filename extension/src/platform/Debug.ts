@@ -23,7 +23,7 @@ export class Error extends Data.TaggedError("Debug.Error")<{
 }> {}
 
 /** A configured session stays active until VS Code or the adapter disconnects. */
-export interface Session {
+interface Session {
   readonly closed: Effect.Effect<void>;
   /** Returns false as soon as a disconnect starts. */
   readonly isActive: () => boolean;

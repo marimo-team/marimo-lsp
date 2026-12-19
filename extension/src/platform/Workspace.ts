@@ -10,14 +10,12 @@ import * as vscode from "vscode";
 import * as Request from "./VsCode/Request.ts";
 import * as Scoped from "./VsCode/Scoped.ts";
 
-export class FileSystemError extends Data.TaggedError(
-  "Workspace.FileSystemError",
-)<{
+class FileSystemError extends Data.TaggedError("Workspace.FileSystemError")<{
   readonly cause: unknown;
 }> {}
 
 /** Captures an exception raised by VS Code while applying a workspace edit. */
-export class EditError extends Data.TaggedError("Workspace.EditError")<{
+class EditError extends Data.TaggedError("Workspace.EditError")<{
   readonly message: string;
   readonly cause: unknown;
 }> {}
@@ -155,7 +153,7 @@ interface Insertion {
   readonly cells: readonly CodeCell[];
 }
 
-export interface FileSystem {
+interface FileSystem {
   readonly writeFile: (
     uri: vscode.Uri,
     contents: Uint8Array,

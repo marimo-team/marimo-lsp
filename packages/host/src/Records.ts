@@ -81,7 +81,7 @@ export interface Filters {
 }
 
 /** A custom event appears in live updates and replay, never in a snapshot. */
-export interface Custom {
+interface Custom {
   readonly type: string;
   readonly data: typeof Schema.Json.Type;
 }

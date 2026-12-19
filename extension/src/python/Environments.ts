@@ -26,14 +26,14 @@ export interface Environment {
 }
 
 /** A file or folder that can have its own Python environment. */
-export interface Project {
+interface Project {
   readonly name: string;
   readonly uri: vscode.Uri;
   readonly description?: string;
 }
 
 /** The Python project's selection, independent of the notebook kernel picker. */
-export interface Selection {
+interface Selection {
   readonly project: Option.Option<Project>;
   readonly environment: Option.Option<Environment>;
 }
