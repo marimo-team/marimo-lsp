@@ -228,7 +228,9 @@ export const layer = Layer.effectContext(
         return readers.follow(streamName(payload.id), filters, open);
       },
       Create: Effect.fnUntraced(function* (payload) {
+        // A retry must replay the original reply even if the project has since disappeared.
         const project = yield* catalog.Project({ id: payload.project });
+        if (project.root !== null) return yield* new Problems.UnsupportedOperationProblem();
         if (!project.operations.includes("notebook.create")) {
           return yield* new Problems.ForbiddenProblem({
             detail: `Project ${project.id} does not allow notebook.create.`,

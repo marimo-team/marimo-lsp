@@ -66,3 +66,5 @@ export { type Contents, Storage } from "./Storage.ts";
  * notebooks start empty and saves only mark a revision as saved in SQLite.
  */
 export const layer = Notebook.layer.pipe(Layer.provideMerge(Catalog.layer));
+
+export { routes } from "./Http.ts";
