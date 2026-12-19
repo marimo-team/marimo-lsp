@@ -4,6 +4,7 @@ packages:
 
 catalog:
   "@effect/platform-node": 4.2.0
+  "@effect/sql-sqlite-node": 4.2.0
   effect: 4.2.0
   vite-plus: 1.10.0
 
