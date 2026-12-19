@@ -1,14 +1,15 @@
 /**
- * Connects to a local marimo host and follows its catalog.
+ * Connects to a local marimo host and follows its catalog and notebooks.
  * @module
  */
 import type * as Protocol from "@marimo-team/host-protocol/Host";
 import type * as S from "@marimo-team/host-protocol/Schemas";
-import { Effect, Exit, HashMap, Scope, type Stream } from "effect";
+import { Effect, Exit, HashMap, RcMap, Scope, type Stream } from "effect";
 import type { HttpClient } from "effect/http";
 
 import * as EventStream from "./internal/EventStream.ts";
 import * as Http from "./internal/Http.ts";
+import * as Notebook from "./Notebook.ts";
 
 export { ConnectionError } from "./internal/Http.ts";
 
@@ -16,6 +17,10 @@ export { ConnectionError } from "./internal/Http.ts";
 export interface Handle {
   /** Emits the current catalog and subsequent updates. */
   readonly changes: Stream.Stream<Model, Http.ConnectionError>;
+  /** Shares the notebook connection until the last caller's scope closes. */
+  readonly attach: (
+    id: typeof S.NotebookId.Type,
+  ) => Effect.Effect<Notebook.Handle, Http.ConnectionError, Scope.Scope>;
 }
 
 /** A snapshot of the host catalog, with projects and notebooks keyed by ID. */
@@ -38,6 +43,10 @@ export interface Model {
  * Pass a record from local discovery. Each subscriber to `changes` receives
  * the latest catalog. Subscribers share one HTTP stream until the caller's
  * scope closes. Slow subscribers may skip intermediate snapshots.
+ *
+ * Use `yield* host.attach(id)` to follow a notebook in the current scope.
+ * Attachments to the same ID share a connection until the last attachment
+ * closes or the host scope ends. Each attachment waits for the first snapshot.
  *
  * Reconnects resume from the last event received. Subscribers see the
  * previous catalog until replay completes. A host reset clears the catalog
@@ -82,10 +91,35 @@ export const connect = Effect.fn("Host.connect")(function* (
       }),
   }).pipe(acquire);
 
-  return { changes };
+  const lookup = Effect.fnUntraced(function* (id: typeof S.NotebookId.Type) {
+    const changes = yield* EventStream.follow({
+      name: `notebook ${id}`,
+      initial: Notebook.empty,
+      update: Notebook.update,
+      // Each live edit ends with the document, after all cell changes.
+      publish: (event) => event.event === "document",
+      open: (headers) =>
+        client.Notebook.events({
+          params: { notebookId: id },
+          query: { kinds: "cell,document" },
+          headers,
+        }),
+    });
+
+    return { id, changes } satisfies Notebook.Handle;
+  });
+
+  const notebooks = yield* RcMap.make({ lookup });
+
+  const attach = Effect.fn("Host.attach")((id: typeof S.NotebookId.Type) =>
+    acquire(RcMap.get(notebooks, id)),
+  );
+
+  return { changes, attach };
 });
 
-// Release the request immediately if the caller catches a connection failure.
+// Release a failed acquisition immediately, even if the caller catches the
+// error and tries the same notebook again in the same scope.
 const acquire = Effect.fnUntraced(function* <A, E>(
   effect: Effect.Effect<A, E, Scope.Scope>,
 ) {
