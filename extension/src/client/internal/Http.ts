@@ -4,6 +4,7 @@
  */
 import { Event } from "@marimo-team/host-protocol/Events";
 import * as Protocol from "@marimo-team/host-protocol/Host";
+import * as NotebookProtocol from "@marimo-team/host-protocol/Notebook";
 import type * as S from "@marimo-team/host-protocol/Schemas";
 import { Data, Effect, Schema, Stream } from "effect";
 import { Sse } from "effect/encoding";
@@ -15,7 +16,7 @@ import {
 } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 
-/** A failure to follow the host catalog. */
+/** A failure to follow the host catalog or a notebook. */
 export class ConnectionError extends Data.TaggedError("Host.ConnectionError")<{
   readonly message: string;
   readonly cause?: unknown;
@@ -123,3 +124,4 @@ function events<A>(group: "Host" | "Notebook", schema: Schema.Decoder<A>) {
 }
 
 export const catalogEvents = events("Host", Protocol.StreamEvent);
+export const notebookEvents = events("Notebook", NotebookProtocol.StreamEvent);

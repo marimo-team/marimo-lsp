@@ -3,6 +3,7 @@
  * @module
  */
 import type * as Host from "@marimo-team/host-protocol/Host";
+import type * as Notebook from "@marimo-team/host-protocol/Notebook";
 import {
   Duration,
   Effect,
@@ -21,7 +22,11 @@ import { ConnectionError } from "./Http.ts";
  * Emits a snapshot or replay together at `ready`, then one live event at a time.
  * A reset clears the cursor and immediately tells subscribers to discard their records.
  */
-export function follow<Event extends Host.StreamEvent, OpenError, StreamError>(
+export function follow<
+  Event extends Host.StreamEvent | Notebook.StreamEvent,
+  OpenError,
+  StreamError,
+>(
   open: (headers: {
     cursor?: string;
   }) => Effect.Effect<
