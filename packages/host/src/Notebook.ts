@@ -12,42 +12,27 @@
 import * as Experimental from "@marimo-team/host-protocol/experimental";
 import * as Problems from "@marimo-team/host-protocol/Problems";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
-import { Context, Effect, HashMap, Layer, Option, Stream } from "effect";
-import { Digest } from "effect/crypto";
+import { Context, Effect, Equal, HashMap, Layer, Option, Semaphore, Stream } from "effect";
+import { Digest, SecureRandom } from "effect/crypto";
 import { type RpcClient, type RpcGroup, RpcTest } from "effect/rpc";
 import { SqlClient } from "effect/sql";
 
 import * as Catalog from "./Catalog.ts";
+import * as Host from "./Host.ts";
 import * as Id from "./Id.ts";
 import * as Document from "./Notebook/Document.ts";
-import { layer as layerOnce, Once } from "./Notebook/Once.ts";
+import { make as makeOnce, Once } from "./Notebook/Once.ts";
 import { defaultOperations } from "./Notebook/Operations.ts";
 import { Rpcs } from "./Notebook/Rpcs.ts";
-import { type Contents, Storage } from "./Notebook/Storage.ts";
 import * as Readers from "./Readers.ts";
 import * as Records from "./Records.ts";
-
-export { type Contents, Once, Rpcs, Storage };
+import { type Contents, Storage } from "./Storage.ts";
 
 /**
  * Creates notebooks, edits them by ID and follows their event streams.
  *
  * Choose a fresh `key` for each write. Reuse it only to retry the same
  * request within five minutes. See {@link Once} for the retry rules.
- *
- * @example
- * ```ts
- * import { Notebook } from "@marimo-team/host";
- * import type * as Schemas from "@marimo-team/host-protocol/Schemas";
- * import { Effect } from "effect";
- *
- * const create = (project: typeof Schemas.ProjectId.Type, key: string) =>
- *   Effect.gen(function* () {
- *     const notebooks = yield* Notebook.Client;
- *     const id = yield* Notebook.idOf(key);
- *     return yield* notebooks.Create({ id, project, name: "Untitled", key });
- *   });
- * ```
  */
 export class Client extends Context.Service<
   Client,
@@ -91,10 +76,23 @@ type StreamEvent = typeof Experimental.Notebook.StreamEvent.Type;
 
 const streamName = (id: NotebookId) => `notebook/${id}`;
 
-const handlers = Rpcs.toLayer(
+/**
+ * Connects the notebook client to the catalog and its registration methods.
+ *
+ * Share one layer per database so writes and reader notifications stay in
+ * order. A reader that falls more than 1,024 events behind must reconnect
+ * with its last cursor after draining the buffered events.
+ */
+export const layer = Layer.effectContext(
   Effect.gen(function* () {
     yield* Records.setup;
     const catalog = yield* Catalog.Client;
+    const catalogWriter = yield* Host.Service;
+    const random = yield* SecureRandom.SecureRandom;
+    // Hold the lock through afterCommit so a rename cannot overwrite a
+    // newer registration or restore a withdrawn listing.
+    const writeLock = yield* Semaphore.make(1);
+    const once = yield* makeOnce(writeLock);
     const storage = Option.getOrUndefined(yield* Effect.serviceOption(Storage));
     const sql = yield* SqlClient.SqlClient;
     // A catalog removal can lag or fail. Remember deleted IDs so that a
@@ -111,31 +109,69 @@ const handlers = Rpcs.toLayer(
         Effect.logError("Could not update the notebook catalog", cause),
       );
 
-    // The caller can supply a different SQL client. Records must join the
-    // transaction that stores the notebook's retry receipt.
-    const makeRecords = (id: NotebookId) =>
+    const publish = Effect.fnUntraced(function* (written: Records.Written<StreamEvent>) {
+      const event = written.event;
+      const requestId = event.data.request_id;
+      // Initial records already appear in the opening snapshot. Queuing
+      // them as live updates can exhaust the reader's buffer.
+      if (requestId === undefined) return;
+      yield* readers.publish(written);
+      if (event.event === "notebook") {
+        yield* notifyCatalog(catalogWriter.registerNotebook(event.data.notebook, requestId));
+      } else if (event.event === "notebook.removed") {
+        yield* readers.end(written.stream);
+        yield* notifyCatalog(catalogWriter.unregisterNotebook(event.data.id, requestId));
+      }
+    });
+
+    // Use the notebook database even when the caller supplies a different SQL client.
+    const makeRecords = (id: NotebookId, onWrite = publish) =>
       Records.make(streamName(id), {
         events: Experimental.Notebook.StreamEvent,
-        publish: Effect.fnUntraced(function* (written) {
-          const event = written.event;
-          const request = event.data.request_id;
-          // Initial records already appear in the opening snapshot. Queuing
-          // them as live updates can exhaust the reader's buffer.
-          if (request === undefined) return;
-          yield* readers.publish(written);
-          if (event.event === "notebook") {
-            yield* notifyCatalog(catalog.PutNotebook({ notebook: event.data.notebook, request }));
-          } else if (event.event === "notebook.removed") {
-            yield* readers.end(written.stream);
-            yield* notifyCatalog(catalog.RemoveNotebook({ id, request }));
-          }
-        }),
-      }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+        publish: onWrite,
+      }).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.provideService(SecureRandom.SecureRandom, random),
+      );
+
+    const unregisterProject = Effect.fn("Host.unregisterProject")(
+      catalogWriter.unregisterProject,
+      Semaphore.withPermit(writeLock),
+    );
 
     const isDeleted = Effect.fnUntraced(function* (id: NotebookId) {
       const rows = yield* Effect.orDie(sql`SELECT 1 FROM host_deleted_notebooks WHERE id = ${id}`);
       return rows.length > 0;
     });
+
+    const registerNotebook = Effect.fn("Host.registerNotebook")(
+      function* (notebook: typeof Schemas.Notebook.Type, requestId?: string) {
+        // Publish the new metadata to readers without reflecting it back to the catalog.
+        const records = yield* makeRecords(notebook.id, readers.publish);
+        const current = yield* records.get(Notebooks, notebook.id);
+        if (Option.isNone(current) && (yield* isDeleted(notebook.id))) {
+          return yield* new Problems.ConflictProblem({
+            detail: `Notebook ${notebook.id} has been deleted.`,
+          });
+        }
+        if (Option.isSome(current) && current.value.project_id !== notebook.project_id) {
+          return yield* new Problems.ConflictProblem({
+            detail: `Notebook ${notebook.id} belongs to another project.`,
+          });
+        }
+        yield* catalogWriter.registerNotebook(notebook, requestId);
+        if (Option.isNone(current) || Equal.equals(current.value, notebook)) return undefined;
+        return yield* records.put(Notebooks, notebook, requestId);
+      },
+      sql.withTransaction,
+      Effect.catchTag("SqlError", Effect.die),
+      Semaphore.withPermit(writeLock),
+    );
+
+    const unregisterNotebook = Effect.fn("Host.unregisterNotebook")(
+      catalogWriter.unregisterNotebook,
+      Semaphore.withPermit(writeLock),
+    );
 
     // The caller's transaction serializes first access with edits and other
     // readers. A failed load leaves no partial snapshot behind.
@@ -144,15 +180,24 @@ const handlers = Rpcs.toLayer(
       operation?: (typeof defaultOperations)[number],
     ) {
       const records = yield* makeRecords(id);
-      let notebook = Option.getOrUndefined(yield* records.get(Notebooks, id));
-      if (!notebook) {
-        if (!storage || (yield* isDeleted(id))) {
-          return yield* new Problems.NotFoundProblem({ detail: `No notebook with id ${id}.` });
-        }
-        notebook = yield* catalog.Notebook({ id });
-        const contents = yield* storage.load(notebook);
-        const document = yield* Document.make(id, contents.cells, contents.appConfig);
+      const stored = Option.getOrUndefined(yield* records.get(Notebooks, id));
+      if (!stored && (yield* isDeleted(id))) {
+        return yield* new Problems.NotFoundProblem({ detail: `No notebook with id ${id}.` });
+      }
+      const notebook = stored ?? (yield* catalog.Notebook({ id }));
+      if (operation && !notebook.operations.includes(operation)) {
+        return yield* new Problems.ForbiddenProblem({
+          detail: `Notebook ${id} does not allow ${operation}.`,
+        });
+      }
+      if (!stored) {
         yield* records.put(Notebooks, notebook);
+        // Deleting an unopened listing needs only its metadata, even if its file is gone.
+        if (operation === "notebook.delete") return { records, notebook };
+        const contents: Contents = storage
+          ? yield* storage.loadNotebook(notebook)
+          : { cells: [], saved: false };
+        const document = yield* Document.make(id, contents.cells, contents.appConfig);
         for (const cell of HashMap.values(document.cells)) yield* records.put(Cells, cell);
         yield* records.put(Documents, {
           ...document.record,
@@ -163,15 +208,10 @@ const handlers = Rpcs.toLayer(
         for (const output of contents.outputs ?? []) yield* records.put(Outputs, output);
         for (const entry of contents.console ?? []) yield* records.put(Console, entry);
       }
-      if (operation && !notebook.operations.includes(operation)) {
-        return yield* new Problems.ForbiddenProblem({
-          detail: `Notebook ${id} does not allow ${operation}.`,
-        });
-      }
       return { records, notebook };
     });
 
-    return Rpcs.of({
+    const handlers = yield* Rpcs.toHandlers({
       Events: (payload) => {
         if (payload.cursor === "") {
           return Stream.fail(
@@ -188,7 +228,12 @@ const handlers = Rpcs.toLayer(
         return readers.follow(streamName(payload.id), filters, open);
       },
       Create: Effect.fnUntraced(function* (payload) {
-        yield* catalog.Project({ id: payload.project });
+        const project = yield* catalog.Project({ id: payload.project });
+        if (!project.operations.includes("notebook.create")) {
+          return yield* new Problems.ForbiddenProblem({
+            detail: `Project ${project.id} does not allow notebook.create.`,
+          });
+        }
         const id = payload.id;
         const records = yield* makeRecords(id);
         if (
@@ -214,6 +259,8 @@ const handlers = Rpcs.toLayer(
         return notebook;
       }),
       Rename: Effect.fnUntraced(function* (payload) {
+        // A client may still have the ID after the host withdrew its listing.
+        yield* catalog.Notebook({ id: payload.id });
         const opened = yield* openNotebook(payload.id, "notebook.update");
         if (opened.notebook.name === payload.name) return opened.notebook;
         const notebook = { ...opened.notebook, name: payload.name };
@@ -245,7 +292,8 @@ const handlers = Rpcs.toLayer(
         return { document: applied.document.record, cells: applied.cells };
       }),
       Save: Effect.fnUntraced(function* (payload) {
-        const records = (yield* openNotebook(payload.id, "notebook.save")).records;
+        const opened = yield* openNotebook(payload.id, "notebook.save");
+        const records = opened.records;
         const record = Option.getOrThrow(yield* records.get(Documents, payload.id));
         if (payload.expectedEtag !== undefined && payload.expectedEtag !== record.etag) {
           return yield* new Problems.PreconditionFailedProblem({
@@ -257,7 +305,7 @@ const handlers = Rpcs.toLayer(
         }
         if (storage) {
           const snapshot = yield* records.open(undefined);
-          yield* storage.save(payload.id, snapshot.events, {
+          yield* storage.saveNotebook(opened.notebook, snapshot.events, {
             key: payload.key,
             decisions: payload.decisions,
           });
@@ -267,32 +315,16 @@ const handlers = Rpcs.toLayer(
         return { document, cells: {} };
       }),
     });
+    const client = yield* RpcTest.makeClient(Rpcs, {
+      spanPrefix: "Notebook",
+      disableFatalDefects: true,
+    }).pipe(Effect.provideContext(Context.add(handlers, Once, once)));
+    const host = Host.Service.of({
+      registerProject: catalogWriter.registerProject,
+      unregisterProject,
+      registerNotebook,
+      unregisterNotebook,
+    });
+    return Context.make(Client, client).pipe(Context.add(Host.Service, host));
   }),
 );
-
-/**
- * Provides the notebook handlers and {@link Once} middleware to an RPC server.
- *
- * Serve this group separately from `Catalog.Rpcs`. Both define an `Events`
- * procedure, and Effect identifies handlers by procedure name.
- *
- * Share one layer across all notebooks in a database. SQLite stores the
- * records and retry replies. The host keeps its readers and write lock in
- * memory.
- *
- * Each reader can buffer 1,024 events. If another event arrives while the
- * buffer is full, the stream ends after delivering the buffered events.
- * Reconnect with the last cursor you processed to catch up.
- */
-export const layerRpcHandlers = Layer.merge(handlers, layerOnce);
-
-/**
- * Provides a {@link Client} that calls the notebook handlers in this process.
- *
- * Supply `Catalog.Client`, a SQLite client, `Digest` and `SecureRandom`.
- * The catalog and notebooks can use separate databases.
- */
-export const layer = Layer.effect(
-  Client,
-  RpcTest.makeClient(Rpcs, { spanPrefix: "Notebook", disableFatalDefects: true }),
-).pipe(Layer.provide(layerRpcHandlers));

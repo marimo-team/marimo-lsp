@@ -5,7 +5,8 @@ import { Effect, Layer, Stream } from "effect";
 import { SecureRandom } from "effect/crypto";
 import * as Vitest from "vite-plus/test";
 
-import { Catalog } from "../src/index.ts";
+import * as Catalog from "../src/Catalog.ts";
+import * as Host from "../src/index.ts";
 
 const it = EffectVitest.makeMethods(Vitest.it);
 
@@ -53,6 +54,7 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
     it.effect("a notebook appears after its project and its removal can be replayed", () =>
       Effect.gen(function* () {
         const catalog = yield* Catalog.Client;
+        const host = yield* Host.Service;
         const home = (yield* readInitialEvents(catalog, { kinds: ["project"] }))[0];
         Vitest.assert(home?.event === "project");
         const notebook = {
@@ -63,7 +65,7 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
           operations: ["notebook.edit"],
           modified_at: null,
         };
-        yield* catalog.PutNotebook({ notebook, request: "create" });
+        yield* host.registerNotebook(notebook, "create");
         const snapshot = yield* readInitialEvents(catalog);
         Vitest.expect(snapshot).toMatchObject([
           { event: "host" },
@@ -73,10 +75,10 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
         ]);
 
         // Repeating either notification must leave the stream cursor unchanged.
-        yield* catalog.PutNotebook({ notebook });
+        yield* host.registerNotebook(notebook);
         Vitest.expect(yield* readInitialEvents(catalog)).toEqual(snapshot);
-        yield* catalog.RemoveNotebook({ id: notebook.id, request: "delete" });
-        yield* catalog.RemoveNotebook({ id: notebook.id });
+        yield* host.unregisterNotebook(notebook.id, "delete");
+        yield* host.unregisterNotebook(notebook.id);
         const cursor = snapshot.at(-1)?.id;
         Vitest.expect(yield* readInitialEvents(catalog, { cursor })).toMatchObject([
           { event: "notebook.removed", data: { id: notebook.id, request_id: "delete" } },
