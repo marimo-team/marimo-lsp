@@ -2,26 +2,25 @@
  * Lists the projects and notebooks available on a host.
  * @module
  *
- * Editors use `Events` and `Project` to discover notebooks. The notebook host
- * calls `PutNotebook` and `RemoveNotebook` after committing a change. A failed
- * call can leave a listing out of date.
+ * Clients read listings through the catalog RPCs. The application updates
+ * them through `Host.Service`, even before it loads a notebook.
  */
 import * as Experimental from "@marimo-team/host-protocol/experimental";
-import * as Host from "@marimo-team/host-protocol/Host";
+import * as Protocol from "@marimo-team/host-protocol/Host";
 import * as Problems from "@marimo-team/host-protocol/Problems";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
 import { Context, Effect, Equal, Layer, Option, Schema, Stream } from "effect";
 import { Rpc, type RpcClient, RpcGroup, RpcTest } from "effect/rpc";
 import { SqlClient } from "effect/sql";
 
+import * as Host from "./Host.ts";
 import * as Id from "./Id.ts";
 import { defaultOperations } from "./Notebook/Operations.ts";
 import * as Readers from "./Readers.ts";
 import * as Records from "./Records.ts";
 
-/** Defines the catalog queries and the internal RPCs that maintain notebook listings. */
-export const Rpcs = RpcGroup.make(
-  // events
+/** Defines the read-only catalog RPCs. */
+const Rpcs = RpcGroup.make(
   /**
    * Streams the catalog and subsequent changes.
    *
@@ -36,7 +35,7 @@ export const Rpcs = RpcGroup.make(
       /** Omit for all records and removals. An empty list selects only `ready` and `reset`. */
       kinds: Schema.optional(Schema.Array(Experimental.Schemas.ObjectKind)),
     },
-    success: Host.StreamEvent,
+    success: Protocol.StreamEvent,
     error: Problems.InvalidRequestProblem,
     stream: true,
   }),
@@ -52,32 +51,6 @@ export const Rpcs = RpcGroup.make(
     success: Schemas.Notebook,
     error: Problems.NotFoundProblem,
   }),
-  /**
-   * Adds a notebook to the catalog or updates its listing if it changed.
-   *
-   * The host can list a notebook before opening it.
-   * Only the host calls this RPC.
-   */
-  Rpc.make("PutNotebook", {
-    payload: {
-      notebook: Schemas.Notebook,
-      /** The key of the request that changed the notebook, if any. */
-      request: Schema.optional(Schema.String),
-    },
-    error: Problems.NotFoundProblem,
-  }),
-  /**
-   * Removes a listing if present, leaving the notebook itself intact.
-   *
-   * Only the host calls this RPC.
-   */
-  Rpc.make("RemoveNotebook", {
-    payload: {
-      id: Schemas.NotebookId,
-      /** The key of the request that deleted the notebook, if any. */
-      request: Schema.optional(Schema.String),
-    },
-  }),
 );
 
 /**
@@ -85,20 +58,6 @@ export const Rpcs = RpcGroup.make(
  *
  * The catalog lists notebook IDs and names. Use the notebook's own event
  * stream to read its cells.
- *
- * @example
- * ```ts
- * import { Catalog } from "@marimo-team/host";
- * import { Effect, Stream } from "effect";
- *
- * const snapshot = Effect.gen(function* () {
- *   const catalog = yield* Catalog.Client;
- *   return yield* catalog.Events({ kinds: ["project", "notebook"] }).pipe(
- *     Stream.takeUntil((event) => event.event === "ready"),
- *     Stream.runCollect,
- *   );
- * });
- * ```
  */
 export class Client extends Context.Service<
   Client,
@@ -119,20 +78,20 @@ const Notebooks = Records.kind("notebook", Schemas.Notebook, {
 });
 
 /**
- * Provides the handlers for {@link Rpcs} to an RPC server.
+ * Builds the read-only catalog client and the methods that maintain its listings.
  *
  * The host creates a default project named `Notebooks` when the database has
  * no projects. The project ID survives restarts with the same database.
  */
-export const layerRpcHandlers = Rpcs.toLayer(
+export const layer = Layer.effectContext(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* Records.setup;
     const operations = ["notebook.create", ...defaultOperations];
 
-    const readers = Readers.make<typeof Host.StreamEvent.Type>();
+    const readers = Readers.make<typeof Protocol.StreamEvent.Type>();
     const records = yield* Records.make("catalog", {
-      events: Host.StreamEvent,
+      events: Protocol.StreamEvent,
       publish: readers.publish,
     });
 
@@ -167,7 +126,45 @@ export const layerRpcHandlers = Rpcs.toLayer(
       return record.value;
     });
 
-    return Rpcs.of({
+    const registerProject = Effect.fn("Host.registerProject")(
+      function* (project: typeof Schemas.Project.Type) {
+        const current = yield* records.get(Projects, project.id);
+        if (!Equal.equals(current, Option.some(project))) yield* records.put(Projects, project);
+      },
+      sql.withTransaction,
+      Effect.orDie,
+    );
+
+    const unregisterProject = Effect.fn("Catalog.unregisterProject")(function* (
+      id: typeof Schemas.ProjectId.Type,
+    ) {
+      yield* records.remove(Projects, id);
+    });
+
+    const registerNotebook = Effect.fn("Catalog.registerNotebook")(
+      function* (notebook: typeof Schemas.Notebook.Type, requestId?: string) {
+        yield* get(Projects, notebook.project_id);
+        const current = yield* records.get(Notebooks, notebook.id);
+        if (Option.isSome(current) && current.value.project_id !== notebook.project_id) {
+          return yield* new Problems.ConflictProblem({
+            detail: `Notebook ${notebook.id} belongs to another project.`,
+          });
+        }
+        if (Equal.equals(current, Option.some(notebook))) return undefined;
+        return yield* records.put(Notebooks, notebook, requestId);
+      },
+      sql.withTransaction,
+      Effect.catchTag("SqlError", Effect.die),
+    );
+
+    const unregisterNotebook = Effect.fn("Catalog.unregisterNotebook")(function* (
+      id: typeof Schemas.NotebookId.Type,
+      requestId?: string,
+    ) {
+      yield* records.remove(Notebooks, id, requestId);
+    });
+
+    const handlers = yield* Rpcs.toHandlers({
       Events: (payload) => {
         if (payload.cursor === "") {
           return Stream.fail(
@@ -179,29 +176,17 @@ export const layerRpcHandlers = Rpcs.toLayer(
       },
       Project: (payload) => get(Projects, payload.id),
       Notebook: (payload) => get(Notebooks, payload.id),
-      PutNotebook: Effect.fnUntraced(
-        function* (payload) {
-          yield* get(Projects, payload.notebook.project_id);
-          const listed = yield* records.get(Notebooks, payload.notebook.id);
-          if (Equal.equals(listed, Option.some(payload.notebook))) return;
-          yield* records.put(Notebooks, payload.notebook, payload.request);
-        },
-        sql.withTransaction,
-        Effect.catchTag("SqlError", Effect.die),
-      ),
-      RemoveNotebook: (payload) =>
-        Effect.asVoid(records.remove(Notebooks, payload.id, payload.request)),
     });
+    const client = yield* RpcTest.makeClient(Rpcs, {
+      spanPrefix: "Catalog",
+      disableFatalDefects: true,
+    }).pipe(Effect.provideContext(handlers));
+    const host = Host.Service.of({
+      registerProject,
+      unregisterProject,
+      registerNotebook,
+      unregisterNotebook,
+    });
+    return Context.make(Client, client).pipe(Context.add(Host.Service, host));
   }),
 );
-
-/**
- * Provides a {@link Client} that calls the catalog handlers in this process.
- *
- * Supply a SQLite client and `SecureRandom`. Build the layer once per host
- * so all readers receive changes from the same in-memory publisher.
- */
-export const layer = Layer.effect(
-  Client,
-  RpcTest.makeClient(Rpcs, { spanPrefix: "Catalog", disableFatalDefects: true }),
-).pipe(Layer.provide(layerRpcHandlers));
