@@ -4,8 +4,12 @@
  *
  * The application chooses which notebooks to list. Register each project
  * before its notebooks and reuse their IDs across scans, even after a rename.
- * Clients see a listing immediately. The host waits until it needs the contents
- * to call the storage service's `loadNotebook` method.
+ * Clients see a listing immediately. If you provide `Host.Storage`, the host
+ * calls its `loadNotebook` method when it first needs the contents.
+ *
+ * Use `Host.serveLocal` to let clients on this machine discover the host.
+ * Use `Host.routes` to mount the same API in an existing HTTP application
+ * with its own authentication.
  *
  * @example
  * Register a notebook in an in-memory host.
@@ -68,3 +72,4 @@ export { type Contents, Storage } from "./Storage.ts";
 export const layer = Notebook.layer.pipe(Layer.provideMerge(Catalog.layer));
 
 export { routes } from "./Http.ts";
+export { serveLocal } from "./Local.ts";
