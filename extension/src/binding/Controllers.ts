@@ -29,14 +29,14 @@ import * as Environments from "../python/Environments.ts";
 import * as CellOutputs from "./Controllers/CellOutputs.ts";
 
 /** The notebook has no selected Python kernel. */
-export class EnvironmentError extends Data.TaggedError(
+class EnvironmentError extends Data.TaggedError(
   "Controllers.EnvironmentError",
 )<{
   readonly message: string;
 }> {}
 
 /** The Python environment chosen for one notebook. */
-export interface Selection {
+interface Selection {
   readonly target: Notebook.RunTarget;
   /** Returns false after a switch, even if the user selects the same controller again. */
   readonly isCurrent: () => boolean;

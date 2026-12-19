@@ -703,7 +703,7 @@ export interface RunTarget {
 }
 
 /** A run accepted by the notebook kernel. */
-export interface Run {
+interface Run {
   readonly receipt: typeof S.Run.Type;
   /** The editor contents synchronized for this run. */
   readonly sources: Model["cells"];

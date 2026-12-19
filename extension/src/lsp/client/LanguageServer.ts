@@ -45,7 +45,7 @@ export interface Options {
 }
 
 /** The process could not start or the server failed to initialize. */
-export class StartError extends Data.TaggedError("LanguageServer.StartError")<{
+class StartError extends Data.TaggedError("LanguageServer.StartError")<{
   readonly cause:
     | PlatformError.PlatformError
     | Protocol.MessageError
@@ -57,7 +57,7 @@ export class StartError extends Data.TaggedError("LanguageServer.StartError")<{
 }
 
 /** An initialized server closed its connection without the caller stopping it. */
-export class DisconnectedError extends Data.TaggedError(
+class DisconnectedError extends Data.TaggedError(
   "LanguageServer.DisconnectedError",
 ) {
   override readonly message = "The language server disconnected unexpectedly.";

@@ -1,9 +1,9 @@
-import { Effect, Layer, Option } from "effect";
+import { Layer, Option } from "effect";
 
 import * as ExtensionContext from "../../src/platform/ExtensionContext.ts";
 import { Uri } from "./VsCode.ts";
 
-export class Memento {
+class Memento {
   #map = new Map<string, unknown>();
   keys() {
     return Array.from(this.#map.keys());
@@ -34,12 +34,5 @@ export const make = () => ({
   version: Option.none<string>(),
 });
 
-/** A new context for every caller, so state never leaks between tests. */
-export const get = Effect.sync(make);
-
 /** Provides a fresh context for every layer build. */
-export const layer = Layer.unwrap(
-  Effect.map(get, (context) =>
-    Layer.succeed(ExtensionContext.Service, context),
-  ),
-);
+export const layer = Layer.sync(ExtensionContext.Service, make);

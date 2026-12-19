@@ -3,11 +3,11 @@ import type * as vscode from "vscode";
 
 import * as ExtensionContext from "./ExtensionContext.ts";
 
-export class Error extends Data.TaggedError("Storage.Error")<{
+class Error extends Data.TaggedError("Storage.Error")<{
   readonly cause: unknown;
 }> {}
 
-export class DecodeError extends Data.TaggedError("Storage.DecodeError")<{
+class DecodeError extends Data.TaggedError("Storage.DecodeError")<{
   readonly cause: unknown;
 }> {}
 

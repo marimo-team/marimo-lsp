@@ -1,0 +1,28 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  "treatConfigHintsAsErrors": true,
+  "workspaces": {
+    ".": {
+      // GitHub Actions invokes these workspace scripts through pnpm filters.
+      "ignoreBinaries": ["build", "codegen"],
+    },
+    "extension": {
+      // Vite builds the frontend separately. VS Code and LSP tests load files by path.
+      "entry": ["bundle/index.ts", ".vscode-test.cjs", "tests/fixtures/lsp-*.cjs"],
+      // Resolve package imports before the first build.
+      "paths": { "#marimo-frontend": ["./bundle/index.ts"] },
+      "ignore": ["tests/vscode/disabled/**"],
+      // The desktop test runner resolves this package from the extension directory.
+      "ignoreDependencies": ["@vscode/test-electron"],
+      "ignoreBinaries": ["uv"],
+    },
+    "packages/host": {
+      "ignoreBinaries": ["uv"],
+    },
+    "packages/tools": {
+      // The Node and browser builds both provide this import through dist/.
+      "paths": { "#platform": ["./src/node.ts"] },
+      "ignoreBinaries": ["rustup", "rustfmt"],
+    },
+  },
+}

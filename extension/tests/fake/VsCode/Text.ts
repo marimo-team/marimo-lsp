@@ -231,7 +231,7 @@ class Selection extends Range implements vscode.Selection {
   }
 }
 
-export class TextDocument implements vscode.TextDocument {
+class TextDocument implements vscode.TextDocument {
   readonly uri: Uri;
   readonly fileName: string;
   readonly isUntitled: boolean;
@@ -296,7 +296,7 @@ export class TextDocument implements vscode.TextDocument {
   }
 }
 
-export class TextEditor implements vscode.TextEditor {
+class TextEditor implements vscode.TextEditor {
   readonly document: vscode.TextDocument;
   selections: readonly vscode.Selection[];
   visibleRanges: readonly vscode.Range[];

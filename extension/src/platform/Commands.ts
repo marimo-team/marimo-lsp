@@ -111,5 +111,3 @@ export const layer = Layer.effect(
     return Service.of({ executeVSCode, register });
   }),
 );
-
-export const defaultLayer = layer.pipe(Layer.provide(Window.layer));

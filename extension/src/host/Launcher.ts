@@ -45,7 +45,7 @@ const contract = makeHostContract([
 export type StreamEvent = typeof contract.events.NotebookStreamEvent.Type;
 
 /** A failure to launch the child or establish the host connection. */
-export class StartError extends Data.TaggedError("Launcher.StartError")<{
+class StartError extends Data.TaggedError("Launcher.StartError")<{
   readonly message: string;
 }> {}
 

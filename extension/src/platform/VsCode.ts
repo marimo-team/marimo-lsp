@@ -137,7 +137,7 @@ export const layer = Layer.effect(
   Layer.provide([
     Window.layer,
     Workspace.layer,
-    Commands.defaultLayer,
+    Commands.layer.pipe(Layer.provide(Window.layer)),
     Env.layer,
     Languages.layer,
     Notebooks.layer,
