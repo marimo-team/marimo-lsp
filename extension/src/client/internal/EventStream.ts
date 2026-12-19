@@ -1,8 +1,9 @@
 /**
- * Follows the host catalog across snapshots, live updates and reconnects.
+ * Follows a catalog or notebook across snapshots, live updates and reconnects.
  * @module
  */
 import type * as Host from "@marimo-team/host-protocol/Host";
+import type * as Notebook from "@marimo-team/host-protocol/Notebook";
 import { Data, Effect, Result, Schedule, type Scope, Stream } from "effect";
 import { HttpClient, HttpClientError } from "effect/http";
 
@@ -27,12 +28,15 @@ interface Options<Model, Event, OpenError, StreamError> {
   >;
 
   readonly update: (model: Model, event: Event) => Model;
+
+  /** Which live events finish an update. Snapshots and replays always finish at ready. */
+  readonly publish?: (event: Event) => boolean;
 }
 
 /** Waits for the first snapshot and shares the latest model with each subscriber. */
 export const follow = Effect.fnUntraced(function* <
   Model,
-  Event extends Host.StreamEvent,
+  Event extends Host.StreamEvent | Notebook.StreamEvent,
   OpenError,
   StreamError,
 >(options: Options<Model, Event, OpenError, StreamError>) {
@@ -62,6 +66,7 @@ export const follow = Effect.fnUntraced(function* <
       default: {
         state = { ...state, model: options.update(state.model, event) };
         if (state._tag !== "Live") return Result.failVoid;
+        if (options.publish && !options.publish(event)) return Result.failVoid;
         return Result.succeed(state.model);
       }
     }

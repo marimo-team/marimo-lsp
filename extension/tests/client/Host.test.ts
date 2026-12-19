@@ -2,27 +2,33 @@ import { SqliteClient } from "@effect/sql-sqlite-node";
 import { expect } from "@effect/vitest";
 import * as Server from "@marimo-team/host";
 import * as Protocol from "@marimo-team/host-protocol/Host";
+import type * as NotebookProtocol from "@marimo-team/host-protocol/Notebook";
 import * as Problems from "@marimo-team/host-protocol/Problems";
 import * as S from "@marimo-team/host-protocol/Schemas";
 import {
   Context,
   Effect,
+  Exit,
   Fiber,
   HashMap,
   Layer,
   Option,
   Queue,
   Redacted,
+  Scope,
   Stream,
 } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Sse } from "effect/encoding";
 import {
   FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
   HttpEffect,
   HttpRouter,
   HttpServer,
 } from "effect/http";
+import { HttpApiClient } from "effect/http-api";
 import { TestClock } from "effect/testing";
 
 import * as Host from "../../src/client/Host.ts";
@@ -162,7 +168,104 @@ it.effect("subscribers share one request for the life of the scope", () =>
   }),
 );
 
-function encodeEvent(event: Protocol.StreamEvent) {
+it.effect("attachments share one stream until the last scope closes", () =>
+  Effect.gen(function* () {
+    yield* registerNotebook;
+    const http = yield* Transport;
+
+    const scope = yield* Effect.scope;
+    const owner = yield* Scope.fork(scope);
+    const host = yield* Host.connect(record).pipe(Scope.provide(owner));
+
+    const first = yield* Scope.fork(scope);
+    const second = yield* Scope.fork(scope);
+    const notebooks = yield* Effect.all(
+      [
+        host.attach(notebookId).pipe(Scope.provide(first)),
+        host.attach(notebookId).pipe(Scope.provide(second)),
+      ],
+      { concurrency: "unbounded" },
+    );
+
+    expect(notebooks[0]).toBe(notebooks[1]);
+    expect(http.requests).toHaveLength(2);
+
+    const stream = http.requests[1];
+    expect(new URL(stream.url).searchParams.get("kinds")).toBe("cell,document");
+
+    yield* Scope.close(first, Exit.void);
+    expect(stream.signal.aborted).toBe(false);
+
+    yield* Scope.close(second, Exit.void);
+    expect(stream.signal.aborted).toBe(true);
+
+    const next = yield* host.attach(notebookId);
+    expect(next).not.toBe(notebooks[0]);
+
+    yield* Scope.close(owner, Exit.void);
+    expect(http.requests[2].signal.aborted).toBe(true);
+  }),
+);
+
+it.effect("a failed attachment can be retried in the same scope", () =>
+  Effect.gen(function* () {
+    const host = yield* Host.connect(record);
+    const error = yield* Effect.flip(host.attach(notebookId));
+    expect(error.cause).toMatchObject({ _tag: "NotFoundProblem" });
+
+    yield* registerNotebook;
+    const notebook = yield* host.attach(notebookId);
+    expect(notebook.id).toBe(notebookId);
+  }),
+);
+
+it.effect("notebook subscribers see complete edits from another client", () =>
+  Effect.gen(function* () {
+    yield* registerNotebook;
+    const host = yield* Host.connect(record);
+    const notebook = yield* host.attach(notebookId);
+    const updates = yield* Stream.toQueue(notebook.changes, { capacity: 1 });
+
+    const initial = yield* Queue.take(updates);
+    expect(Option.getOrThrow(initial.document).order).toEqual([]);
+
+    const client = yield* HttpApiClient.make(Protocol.Api, {
+      baseUrl: record.url,
+      transformClient: HttpClient.mapRequest(
+        HttpClientRequest.bearerToken(record.token),
+      ),
+    });
+
+    const id = S.CellId.make("a");
+    const added = yield* client.Notebook.edit({
+      params: { notebookId },
+      headers: { idempotencyKey: "add" },
+      payload: { changes: [{ kind: "create_cell", cell: { id, code: "42" } }] },
+    });
+
+    const current = yield* Queue.take(updates);
+    expect(current.document).toEqual(Option.some(added.document));
+    const cell = Option.getOrThrow(HashMap.get(current.cells, id));
+    expect(cell.code).toBe("42");
+
+    const deleted = yield* client.Notebook.edit({
+      params: { notebookId },
+      headers: { idempotencyKey: "delete" },
+      payload: { changes: [{ kind: "delete_cell", id, base_etag: cell.etag }] },
+    });
+
+    const latest = yield* Queue.take(updates);
+    expect(latest.document).toEqual(Option.some(deleted.document));
+    expect(HashMap.isEmpty(latest.cells)).toBe(true);
+    expect(yield* Stream.runHead(notebook.changes)).toEqual(
+      Option.some(latest),
+    );
+  }),
+);
+
+function encodeEvent(
+  event: Protocol.StreamEvent | NotebookProtocol.StreamEvent,
+) {
   return Sse.encoder.write({
     _tag: "Event",
     event: event.event,
@@ -177,9 +280,87 @@ function sseResponse(body: BodyInit) {
   });
 }
 
-function eventStream(...events: Protocol.StreamEvent[]) {
+function eventStream(
+  ...events: (Protocol.StreamEvent | NotebookProtocol.StreamEvent)[]
+) {
   return sseResponse(events.map(encodeEvent).join(""));
 }
+
+const hiddenCell = S.Cell.make({
+  notebook_id: notebookId,
+  id: S.CellId.make("a"),
+  version: 1,
+  name: "_",
+  code: null,
+  code_fingerprint: S.CodeFingerprint.make("hidden"),
+  etag: S.Etag.make("cell"),
+  config: {
+    column: null,
+    disabled: false,
+    hide_code: false,
+    expand_output: false,
+  },
+});
+
+const originalDocument = S.Document.make({
+  notebook_id: notebookId,
+  version: 1,
+  order: [hiddenCell.id],
+  app_config: {},
+  saved_etag: null,
+  etag: S.Etag.make("v1"),
+  order_etag: S.Etag.make("order"),
+  app_config_etag: S.Etag.make("config"),
+});
+
+const emptyDocument = {
+  ...originalDocument,
+  version: 2,
+  order: [],
+  etag: S.Etag.make("v2"),
+  order_etag: S.Etag.make("empty"),
+};
+
+it.effect(
+  "a disconnect mid-edit keeps the last complete notebook visible",
+  () =>
+    Effect.gen(function* () {
+      const host = yield* Host.connect(record);
+      const http = yield* Transport;
+
+      // The connection drops after the removal, before the closing document.
+      http.responses.push(
+        eventStream(
+          { event: "document", data: { document: originalDocument } },
+          { event: "cell", data: { cell: hiddenCell } },
+          { event: "ready", id: "first", data: {} },
+          { event: "cell.removed", id: "partial", data: { id: hiddenCell.id } },
+        ),
+        eventStream(
+          {
+            event: "document",
+            id: "edited",
+            data: { document: emptyDocument },
+          },
+          { event: "ready", id: "second", data: {} },
+        ),
+      );
+
+      const notebook = yield* host.attach(notebookId);
+      const updates = yield* Stream.toQueue(notebook.changes, { capacity: 1 });
+      const initial = yield* Queue.take(updates);
+      expect(initial.document).toEqual(Option.some(originalDocument));
+      expect(HashMap.get(initial.cells, hiddenCell.id)).toEqual(
+        Option.some(hiddenCell),
+      );
+
+      yield* TestClock.adjust("1 second");
+      const current = yield* Queue.take(updates);
+      expect(current.document).toEqual(Option.some(emptyDocument));
+      expect(HashMap.isEmpty(current.cells)).toBe(true);
+      expect(http.cursors).toEqual([null, null, "partial"]);
+    }),
+);
 
 const catalogSnapshot =
   encodeEvent({ event: "project", data: { project } }) +

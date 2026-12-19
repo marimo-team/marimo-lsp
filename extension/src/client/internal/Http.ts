@@ -3,6 +3,7 @@
  * @module
  */
 import * as Protocol from "@marimo-team/host-protocol/Host";
+import * as NotebookProtocol from "@marimo-team/host-protocol/Notebook";
 import type * as S from "@marimo-team/host-protocol/Schemas";
 import { Data, Effect, Schema, Stream } from "effect";
 import {
@@ -13,7 +14,7 @@ import {
 } from "effect/http";
 import { HttpApi, HttpApiClient } from "effect/http-api";
 
-/** A failure to follow the host catalog. */
+/** A failure to follow the host catalog or a notebook. */
 export class ConnectionError extends Data.TaggedError("Host.ConnectionError")<{
   readonly message: string;
   readonly cause?: unknown;
@@ -24,7 +25,10 @@ const idleTimeout = "45 seconds";
 // Only unfamiliar names can use the fallback. A malformed known event must
 // still fail validation against its protocol schema.
 const knownEvents = new Set<string>(
-  Protocol.StreamEvent.members.map((schema) => schema.fields.event.literal),
+  [
+    ...Protocol.StreamEvent.members,
+    ...NotebookProtocol.StreamEvent.members,
+  ].map((schema) => schema.fields.event.literal),
 );
 
 export const UnknownEvent = Schema.Struct({
@@ -37,9 +41,13 @@ export const UnknownEvent = Schema.Struct({
 });
 
 const CatalogEvent = Schema.Union([Protocol.StreamEvent, UnknownEvent]);
+const NotebookEvent = Schema.Union([
+  NotebookProtocol.StreamEvent,
+  UnknownEvent,
+]);
 
 const Api = HttpApi.make("Host")
-  .add(Protocol.group(CatalogEvent))
+  .add(Protocol.group(CatalogEvent), NotebookProtocol.group(NotebookEvent))
   .middleware(Protocol.RequestValidation)
   .middleware(Protocol.HostToken);
 
