@@ -12,7 +12,7 @@
   },
   "devDependencies": {
     "@effect/platform-node": "catalog:",
-    "@effect/sql-sqlite-node": "4.2.0",
+    "@effect/sql-sqlite-node": "catalog:",
     "@types/node": "^24.13.3",
     "vite-plus": "catalog:"
   }
