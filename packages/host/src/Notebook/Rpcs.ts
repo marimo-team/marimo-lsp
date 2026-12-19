@@ -19,7 +19,7 @@ import { Once } from "./Once.ts";
 export const Rpcs = RpcGroup.make(
   // notebook.create
   /**
-   * Creates an empty notebook in an existing project.
+   * Creates an empty notebook in a project without a filesystem root.
    *
    * Derive `id` from the creation key with `Notebook.idOf`. Once the retry
    * window expires, reusing the ID fails with `ConflictProblem` even if the
@@ -38,6 +38,7 @@ export const Rpcs = RpcGroup.make(
       Problems.NotFoundProblem,
       Problems.ConflictProblem,
       Problems.ForbiddenProblem,
+      Problems.UnsupportedOperationProblem,
     ]),
   }),
   // notebook.update
