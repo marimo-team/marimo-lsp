@@ -35,23 +35,22 @@ const initial: Model = {
 export function changes(
   events: Stream.Stream<readonly Protocol.StreamEvent[], Host.ConnectionError>,
 ) {
-  return events.pipe(
-    Stream.mapAccum(
-      () => initial,
-      (model, batch) => {
-        const next = batch.reduce(update, model);
+  return Stream.mapAccum(
+    events,
+    () => initial,
+    (model, batch) => {
+      const next = batch.reduce(update, model);
 
-        switch (batch.at(-1)?.event) {
-          case "ready":
-          case "document":
-          case "reset":
-            return [next, [next]] as const;
+      switch (batch.at(-1)?.event) {
+        case "ready":
+        case "document":
+        case "reset":
+          return [next, [next]] as const;
 
-          default:
-            return [next, []] as const;
-        }
-      },
-    ),
+        default:
+          return [next, []] as const;
+      }
+    },
   );
 }
 
@@ -65,6 +64,7 @@ function update(model: Model, event: Protocol.StreamEvent): Model {
 
     case "cell": {
       const cell = event.data.cell;
+
       return {
         ...model,
         cells: HashMap.set(model.cells, cell.id, cell),

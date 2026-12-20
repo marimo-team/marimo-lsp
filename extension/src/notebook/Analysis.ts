@@ -9,15 +9,16 @@ import type * as vscode from "vscode";
 
 import type * as Notebook from "./Notebook.ts";
 
-type Cells = Notebook.Model["cells"];
-
 /** Pairs findings with the exact cell sources and versions they describe. */
 export interface Snapshot {
-  readonly cells: Cells;
+  readonly cells: readonly Notebook.Cell[];
   readonly analysis: MarimoTools.Analysis;
 }
 
-function sameSources(previous: Cells, next: Cells) {
+function sameSources(
+  previous: readonly Notebook.Cell[],
+  next: readonly Notebook.Cell[],
+) {
   return (
     previous === next ||
     (previous.length === next.length &&

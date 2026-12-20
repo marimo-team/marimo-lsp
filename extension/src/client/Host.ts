@@ -91,17 +91,17 @@ export const connect = Effect.fn("Host.connect")(function* (
     }).pipe(Effect.flatMap(Http.catalogEvents)),
   );
 
-  const catalog = events.pipe(
-    Stream.mapAccum(
-      () => initial,
-      (model, batch) => {
-        const next = batch.reduce(update, model);
-        return [next, [next]] as const;
-      },
-    ),
+  const catalog = Stream.mapAccum(
+    events,
+    () => initial,
+    (model, batch) => {
+      const next = batch.reduce(update, model);
+
+      return [next, [next]] as const;
+    },
   );
 
-  const changes = yield* share(catalog, "the host catalog").pipe(acquire);
+  const changes = yield* acquire(share(catalog, "the host catalog"));
 
   const lookup = Effect.fnUntraced(function* (
     id: typeof S.NotebookId.Type,
@@ -126,6 +126,7 @@ export const connect = Effect.fn("Host.connect")(function* (
     );
 
     const changes = yield* share(models, `notebook ${id}`);
+
     return { id, changes };
   });
 
@@ -168,7 +169,9 @@ const share = Effect.fnUntraced(function* <A>(
 const acquire = Effect.fnUntraced(function* <A, E>(
   effect: Effect.Effect<A, E, Scope.Scope>,
 ) {
-  const scope = yield* Scope.fork(yield* Effect.scope);
+  const parent = yield* Effect.scope;
+  const scope = yield* Scope.fork(parent);
+
   return yield* effect.pipe(
     Scope.provide(scope),
     Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
@@ -191,6 +194,7 @@ function update(model: Model, event: Protocol.StreamEvent): Model {
 
     case "project": {
       const project = event.data.project;
+
       return {
         ...model,
         projects: HashMap.set(model.projects, project.id, project),
@@ -210,6 +214,7 @@ function update(model: Model, event: Protocol.StreamEvent): Model {
 
     case "notebook": {
       const notebook = event.data.notebook;
+
       return {
         ...model,
         notebooks: HashMap.set(model.notebooks, notebook.id, notebook),

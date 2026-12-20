@@ -34,7 +34,8 @@ export const make = Effect.fnUntraced(function* (
     });
   }
 
-  const httpClient = (yield* HttpClient.HttpClient).pipe(
+  const client = yield* HttpClient.HttpClient;
+  const httpClient = client.pipe(
     HttpClient.mapRequest(HttpClientRequest.bearerToken(record.token)),
     HttpClient.timeout(idleTimeout),
     HttpClient.withScope,
@@ -56,6 +57,7 @@ const knownEvents = new Set<string>(
 const decodeData = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Unknown),
 );
+
 const decodeFailure = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.toCodecJson(Schema.Cause(Schema.Never, Schema.Defect())),
@@ -75,6 +77,7 @@ function events<A>(group: "Host" | "Notebook", schema: Schema.Decoder<A>) {
     endpoint: "events",
   });
   const decode = Schema.decodeUnknownEffect(schema);
+
   const read = Effect.fnUntraced(function* (frame: Sse.Event) {
     // In response-only mode we must handle Effect's reserved failure event
     // before skipping unfamiliar marimo events.
@@ -87,10 +90,12 @@ function events<A>(group: "Host" | "Notebook", schema: Schema.Decoder<A>) {
       return frame;
     }
 
+    const data = yield* decodeData(frame.data);
+
     return yield* decode({
       event: frame.event,
       ...(frame.id === undefined ? {} : { id: frame.id }),
-      data: yield* decodeData(frame.data),
+      data,
     });
   });
 
@@ -103,6 +108,7 @@ function events<A>(group: "Host" | "Notebook", schema: Schema.Decoder<A>) {
         Effect.asVoid,
       );
     }
+
     const contentType = response.headers["content-type"]
       ?.split(";")[0]
       .trim()
@@ -124,4 +130,5 @@ function events<A>(group: "Host" | "Notebook", schema: Schema.Decoder<A>) {
 }
 
 export const catalogEvents = events("Host", Protocol.StreamEvent);
+
 export const notebookEvents = events("Notebook", NotebookProtocol.StreamEvent);
