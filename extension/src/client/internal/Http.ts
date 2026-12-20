@@ -1,12 +1,12 @@
 /**
- * Opens authenticated event streams on a local marimo host.
+ * Sends authenticated requests to a local marimo host.
  * @module
  */
 import { Event } from "@marimo-team/host-protocol/Events";
 import * as Protocol from "@marimo-team/host-protocol/Host";
 import * as NotebookProtocol from "@marimo-team/host-protocol/Notebook";
 import type * as S from "@marimo-team/host-protocol/Schemas";
-import { Data, Effect, Schema, Stream } from "effect";
+import { Data, Effect, Schema, type Scope, Stream } from "effect";
 import { Sse } from "effect/encoding";
 import {
   FetchHttpClient,
@@ -16,13 +16,19 @@ import {
 } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 
-/** A failure to follow the host catalog or a notebook. */
+/** A failure to communicate with the host. */
 export class ConnectionError extends Data.TaggedError("Host.ConnectionError")<{
   readonly message: string;
   readonly cause?: unknown;
 }> {}
 
-const idleTimeout = "45 seconds";
+export const idleTimeout = "45 seconds";
+
+export type Client = HttpApiClient.ForApi<
+  typeof Protocol.Api,
+  never,
+  Scope.Scope
+>;
 
 export const make = Effect.fnUntraced(function* (
   record: typeof S.HostRecord.Type,
