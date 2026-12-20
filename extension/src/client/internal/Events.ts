@@ -114,3 +114,25 @@ export function follow<
     );
   });
 }
+
+/** Waits for the first snapshot and replays the latest to each subscriber. */
+export const share = Effect.fnUntraced(function* <A>(
+  models: Stream.Stream<A, ConnectionError>,
+  name: string,
+) {
+  const changes = yield* models.pipe(
+    Stream.changes,
+    // Broadcast replays whole chunks. Keep only the latest snapshot.
+    Stream.rechunk(1),
+    Stream.broadcast({ capacity: 1, strategy: "sliding", replay: 1 }),
+  );
+
+  // Heartbeats alone must not keep the caller waiting forever.
+  yield* Effect.timeoutOrElse(Stream.runHead(changes), {
+    duration: "60 seconds",
+    orElse: () =>
+      new ConnectionError({ message: `Timed out waiting for ${name}.` }),
+  });
+
+  return changes;
+});

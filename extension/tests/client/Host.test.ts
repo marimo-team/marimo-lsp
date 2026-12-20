@@ -93,7 +93,7 @@ class Transport extends Context.Service<
   {
     readonly requests: readonly Request[];
     readonly cursors: readonly (string | null)[];
-    readonly responses: (Response | Error)[];
+    readonly responses: (Response | Error | "dropReply")[];
   }
 >()("@marimo/test/Host/Transport") {}
 
@@ -104,7 +104,7 @@ const transportLayer = Layer.unwrap(
     const routes = yield* HttpRouter.toHttpEffect(Server.routes);
     const handler = HttpEffect.toWebHandler(routes);
     const requests: Request[] = [];
-    const responses: (Response | Error)[] = [];
+    const responses: (Response | Error | "dropReply")[] = [];
 
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
@@ -112,6 +112,21 @@ const transportLayer = Layer.unwrap(
 
       const response = responses.shift();
       if (response instanceof Error) throw response;
+      if (response === "dropReply") {
+        const reply = await handler(request);
+        const bytes = new Uint8Array(await reply.arrayBuffer());
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(bytes.slice(0, bytes.length / 2));
+            },
+            pull(controller) {
+              controller.error(new TypeError("Connection closed"));
+            },
+          }),
+          reply,
+        );
+      }
 
       return response ?? handler(request);
     };
@@ -143,6 +158,7 @@ it.effect("connect fails when the host rejects the token", () =>
     const error = yield* Effect.flip(
       Host.connect({ ...record, token: "wrong" }),
     );
+    expect(error).toBeInstanceOf(Host.ConnectionError);
     expect(error.cause).toMatchObject({ _tag: "UnauthorizedProblem" });
   }),
 );
@@ -295,32 +311,104 @@ it.effect("notebook subscribers see complete edits from another client", () =>
     const initial = yield* Queue.take(updates);
     expect(Option.getOrThrow(initial.document).order).toEqual([]);
 
-    const client = yield* otherClient;
-
-    const id = S.CellId.make("a");
-    const added = yield* client.Notebook.edit({
-      params: { notebookId },
-      headers: { idempotencyKey: "add" },
-      payload: { changes: [{ kind: "create_cell", cell: { id, code: "42" } }] },
-    });
+    const otherHost = yield* Host.connect(record);
+    const writer = yield* otherHost.attach(notebookId);
+    const first = { id: S.CellId.make("a"), code: "42" };
+    const second = { id: S.CellId.make("b"), code: "1" };
+    const added = yield* writer.edit(
+      [
+        { kind: "create_cell", cell: first },
+        { kind: "create_cell", cell: second },
+      ],
+      { idempotencyKey: "add" },
+    );
 
     const current = yield* Queue.take(updates);
     expect(current.document).toEqual(Option.some(added.document));
-    const cell = Option.getOrThrow(HashMap.get(current.cells, id));
-    expect(cell.code).toBe("42");
+    const cell = HashMap.getUnsafe(current.cells, first.id);
+    expect(cell).toMatchObject(first);
+    expect(HashMap.getUnsafe(current.cells, second.id)).toMatchObject(second);
 
-    const deleted = yield* client.Notebook.edit({
-      params: { notebookId },
-      headers: { idempotencyKey: "delete" },
-      payload: { changes: [{ kind: "delete_cell", id, base_etag: cell.etag }] },
-    });
+    const deleted = yield* writer.edit(
+      [{ kind: "delete_cell", id: cell.id, base_etag: cell.etag }],
+      { idempotencyKey: "delete" },
+    );
 
     const latest = yield* Queue.take(updates);
     expect(latest.document).toEqual(Option.some(deleted.document));
-    expect(HashMap.isEmpty(latest.cells)).toBe(true);
+    expect(HashMap.has(latest.cells, first.id)).toBe(false);
+    expect(HashMap.has(latest.cells, second.id)).toBe(true);
 
     const replayed = yield* Stream.runHead(notebook.changes);
     expect(replayed).toEqual(Option.some(latest));
+  }),
+);
+
+it.effect("retrying with the same key recovers an interrupted reply", () =>
+  Effect.gen(function* () {
+    yield* registerNotebook;
+    const host = yield* Host.connect(record);
+    const notebook = yield* host.attach(notebookId);
+    const http = yield* Transport;
+    const id = S.CellId.make("a");
+    const changes = [
+      { kind: "create_cell", cell: { id, code: "42" } },
+    ] as const;
+
+    http.responses.push("dropReply");
+    const interrupted = yield* Effect.flip(
+      notebook.edit(changes, { idempotencyKey: "add" }),
+    );
+    expect(interrupted).toBeInstanceOf(Host.ConnectionError);
+
+    // A fresh key proves the first request committed despite the lost reply.
+    const duplicate = yield* Effect.flip(
+      notebook.edit(changes, { idempotencyKey: "duplicate" }),
+    );
+    const replayed = yield* notebook.edit(changes, { idempotencyKey: "add" });
+    expect(duplicate).toMatchObject({
+      _tag: "PreconditionFailedProblem",
+      index: 0,
+      cell: { id, code: "42" },
+      document: replayed.document,
+    });
+
+    const keys = http.requests
+      .filter((request) => request.method === "POST")
+      .map((request) => request.headers.get("idempotency-key"));
+    expect(keys).toEqual(["add", "duplicate", "add"]);
+  }),
+);
+
+it.effect("a stalled edit times out and releases the request", () =>
+  Effect.gen(function* () {
+    yield* registerNotebook;
+    const host = yield* Host.connect(record);
+    const notebook = yield* host.attach(notebookId);
+    const http = yield* Transport;
+    http.responses.push(
+      new Response(new ReadableStream(), {
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    const cell = { id: S.CellId.make("a"), code: "42" };
+    const edit = notebook.edit([{ kind: "create_cell", cell }], {
+      idempotencyKey: "add",
+    });
+    const pending = yield* Effect.forkScoped(Effect.flip(edit));
+    yield* TestClock.adjust("46 seconds");
+
+    const error = yield* Fiber.join(pending);
+    expect(error).toMatchObject({
+      _tag: "Host.ConnectionError",
+      cause: { _tag: "TimeoutError" },
+    });
+    const attempts = http.requests.filter(
+      (request) => request.method === "POST",
+    );
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0].signal.aborted).toBe(true);
   }),
 );
 
@@ -381,6 +469,36 @@ const emptyDocument = {
   etag: S.Etag.make("v2"),
   order_etag: S.Etag.make("empty"),
 };
+
+it.effect("an edit can finish before its revision reaches subscribers", () =>
+  Effect.gen(function* () {
+    const host = yield* Host.connect(record);
+    const http = yield* Transport;
+    http.responses.push(
+      eventStream(
+        { event: "document", data: { document: originalDocument } },
+        { event: "cell", data: { cell: hiddenCell } },
+        { event: "ready", id: "first", data: {} },
+      ),
+      Response.json({
+        document: emptyDocument,
+        cells: { [hiddenCell.id]: null },
+      }),
+    );
+
+    const notebook = yield* host.attach(notebookId);
+    const deleted = yield* notebook.edit(
+      [{ kind: "delete_cell", id: hiddenCell.id, base_etag: hiddenCell.etag }],
+      { idempotencyKey: "delete" },
+    );
+    expect(deleted.document).toEqual(emptyDocument);
+
+    const current = yield* Stream.runHead(notebook.changes);
+    expect(Option.getOrThrow(current).document).toEqual(
+      Option.some(originalDocument),
+    );
+  }),
+);
 
 it.effect(
   "a disconnect mid-edit keeps the last complete notebook visible",

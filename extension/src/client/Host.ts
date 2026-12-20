@@ -4,7 +4,7 @@
  */
 import type * as Protocol from "@marimo-team/host-protocol/Host";
 import type * as S from "@marimo-team/host-protocol/Schemas";
-import { Cause, Effect, Exit, HashMap, RcMap, Scope, Stream } from "effect";
+import { Effect, Exit, HashMap, RcMap, Scope, Stream } from "effect";
 import type { HttpClient } from "effect/http";
 
 import * as Events from "./internal/Events.ts";
@@ -101,67 +101,24 @@ export const connect = Effect.fn("Host.connect")(function* (
     },
   );
 
-  const changes = yield* acquire(share(catalog, "the host catalog"));
+  const changes = yield* acquire(Events.share(catalog, "the host catalog"));
 
-  const lookup = Effect.fnUntraced(function* (
-    id: typeof S.NotebookId.Type,
-  ): Effect.fn.Return<Notebook.Handle, Http.ConnectionError, Scope.Scope> {
-    const events = Events.follow((headers) =>
-      client.Notebook.events({
-        params: { notebookId: id },
-        query: { kinds: "cell,document" },
-        headers,
-        responseMode: "response-only",
-      }).pipe(Effect.flatMap(Http.notebookEvents)),
-    );
-
-    const models = Notebook.changes(events).pipe(
-      // A failed stream can still replay its last snapshot to new readers.
-      // Stop sharing it even if an earlier caller still holds a reference.
-      Stream.tapCause((cause) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.void
-          : RcMap.invalidate(notebooks, id),
-      ),
-    );
-
-    const changes = yield* share(models, `notebook ${id}`);
-
-    return { id, changes };
+  const notebooks: RcMap.RcMap<
+    typeof S.NotebookId.Type,
+    Notebook.Handle,
+    Http.ConnectionError
+  > = yield* RcMap.make({
+    lookup: (id: typeof S.NotebookId.Type) =>
+      Notebook.make(client, id, {
+        onStreamFailure: RcMap.invalidate(notebooks, id),
+      }),
   });
-
-  const notebooks = yield* RcMap.make({ lookup });
 
   const attach = Effect.fn("Host.attach")((id: typeof S.NotebookId.Type) =>
     acquire(RcMap.get(notebooks, id)),
   );
 
   return { changes, attach };
-});
-
-// Share the latest complete model. A slow reader may skip intermediate updates.
-const share = Effect.fnUntraced(function* <A>(
-  models: Stream.Stream<A, Http.ConnectionError>,
-  name: string,
-) {
-  const changes = yield* models.pipe(
-    Stream.changes,
-    // Broadcast replays whole chunks. Keep only the latest snapshot.
-    Stream.rechunk(1),
-    Stream.broadcast({ capacity: 1, strategy: "sliding", replay: 1 }),
-  );
-
-  // Heartbeats alone must not keep the caller waiting forever.
-  yield* Stream.runHead(changes).pipe(
-    Effect.timeout("60 seconds"),
-    Effect.catchTag(
-      "TimeoutError",
-      () =>
-        new Http.ConnectionError({ message: `Timed out waiting for ${name}.` }),
-    ),
-  );
-
-  return changes;
 });
 
 // Release a failed acquisition immediately, even if the caller catches the
