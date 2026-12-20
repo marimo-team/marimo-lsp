@@ -109,8 +109,10 @@ const transportLayer = Layer.unwrap(
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
       requests.push(request);
+
       const response = responses.shift();
       if (response instanceof Error) throw response;
+
       return response ?? handler(request);
     };
 
@@ -154,6 +156,7 @@ it.effect("subscribers share one request for the life of the scope", () =>
     yield* Effect.gen(function* () {
       const host = yield* Host.connect(record);
       const updates = yield* Stream.toQueue(host.changes, { capacity: 1 });
+
       const initial = yield* Queue.take(updates);
       expect(initial.operations).toContain("notebook.create");
       expect(HashMap.has(initial.projects, project.id)).toBe(true);
@@ -163,10 +166,13 @@ it.effect("subscribers share one request for the life of the scope", () =>
       const current = yield* Queue.take(updates);
       expect(HashMap.has(current.projects, project.id)).toBe(false);
       expect(HashMap.has(current.notebooks, notebookId)).toBe(false);
-      expect(yield* Stream.runHead(host.changes)).toEqual(Option.some(current));
+
+      const replayed = yield* Stream.runHead(host.changes);
+      expect(replayed).toEqual(Option.some(current));
       expect(http.requests).toHaveLength(1);
       expect(http.requests[0].redirect).toBe("error");
     }).pipe(Effect.scoped);
+
     expect(http.requests[0].signal.aborted).toBe(true);
   }),
 );
@@ -178,14 +184,14 @@ it.effect("attachments share one stream until the last scope closes", () =>
 
     const scope = yield* Effect.scope;
     const owner = yield* Scope.fork(scope);
-    const host = yield* Host.connect(record).pipe(Scope.provide(owner));
+    const host = yield* Scope.provide(Host.connect(record), owner);
 
     const first = yield* Scope.fork(scope);
     const second = yield* Scope.fork(scope);
     const notebooks = yield* Effect.all(
       [
-        host.attach(notebookId).pipe(Scope.provide(first)),
-        host.attach(notebookId).pipe(Scope.provide(second)),
+        Scope.provide(host.attach(notebookId), first),
+        Scope.provide(host.attach(notebookId), second),
       ],
       { concurrency: "unbounded" },
     );
@@ -312,9 +318,9 @@ it.effect("notebook subscribers see complete edits from another client", () =>
     const latest = yield* Queue.take(updates);
     expect(latest.document).toEqual(Option.some(deleted.document));
     expect(HashMap.isEmpty(latest.cells)).toBe(true);
-    expect(yield* Stream.runHead(notebook.changes)).toEqual(
-      Option.some(latest),
-    );
+
+    const replayed = yield* Stream.runHead(notebook.changes);
+    expect(replayed).toEqual(Option.some(latest));
   }),
 );
 
@@ -442,7 +448,9 @@ it.effect(
       expect(HashMap.has(initial.projects, project.id)).toBe(true);
 
       yield* TestClock.adjust("1 second");
-      expect(yield* Stream.runHead(host.changes)).toEqual(Option.some(initial));
+      const duringReplay = yield* Stream.runHead(host.changes);
+      expect(duringReplay).toEqual(Option.some(initial));
+
       yield* TestClock.adjust("1 second");
       const current = yield* Queue.take(updates);
       expect(HashMap.isEmpty(current.projects)).toBe(true);
@@ -475,7 +483,9 @@ it.effect(
       yield* TestClock.adjust("1 second");
       const cleared = yield* Queue.take(updates);
       expect(HashMap.isEmpty(cleared.projects)).toBe(true);
-      expect(yield* Stream.runHead(host.changes)).toEqual(Option.some(cleared));
+
+      const replayed = yield* Stream.runHead(host.changes);
+      expect(replayed).toEqual(Option.some(cleared));
 
       // The first attempt to replace the interrupted snapshot fails.
       yield* TestClock.adjust("1 second");
@@ -516,8 +526,10 @@ it.effect(
         ),
         eventStream({ event: "ready", id: "newer", data: {} }),
       );
+
       const host = yield* Host.connect(record);
       yield* TestClock.adjust("1 second");
+
       const current = yield* Stream.runHead(host.changes).pipe(
         Effect.flatMap(Effect.fromOption),
       );
@@ -544,6 +556,7 @@ it.effect("an Effect stream failure reaches the caller during a snapshot", () =>
 it.effect("malformed known events fail the connection", () =>
   Effect.gen(function* () {
     const http = yield* Transport;
+
     for (const frame of [
       "event: project\ndata: {}\n\n",
       "event: ready\ndata: {}\n\n",
@@ -551,6 +564,7 @@ it.effect("malformed known events fail the connection", () =>
       'event: reset\ndata: {"extra":true}\n\n',
     ]) {
       http.responses.push(sseResponse(frame));
+
       const error = yield* Effect.flip(Host.connect(record));
       expect(error.cause).toMatchObject({ _tag: "SchemaError" });
     }

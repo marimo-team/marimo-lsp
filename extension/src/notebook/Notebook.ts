@@ -67,7 +67,7 @@ function hasExecution(records: ExecutionRecords): records is ExecutionResult {
 
 const decodeCells = Schema.decodeUnknownEffect(Schema.Array(LocalCell));
 const Metadata = Schema.Record(Schema.String, Schema.Unknown);
-const CellSnapshot = Schema.Struct({
+const Cell = Schema.Struct({
   id: S.CellId,
   /** The live VS Code cell. Read `code` for the text captured in this snapshot. */
   cell: VsCode.Schema.NotebookCell,
@@ -76,7 +76,8 @@ const CellSnapshot = Schema.Struct({
   /** The text document version when the source was read. */
   version: Schema.Number,
 });
-type CellSnapshot = typeof CellSnapshot.Type;
+/** The source, metadata, and document version captured for a live VS Code cell. */
+export type Cell = typeof Cell.Type;
 
 const Results = Schema.HashMap(S.CellId, Schema.Array(ExecutionResult));
 type Results = typeof Results.Type;
@@ -92,7 +93,7 @@ export const Model = Schema.Struct({
   /** The notebook URI as a string. Different windows can have the same notebook ID. */
   id: S.NotebookId,
   /** Cells in editor order, including unsaved edits. */
-  cells: Schema.Array(CellSnapshot),
+  cells: Schema.Array(Cell),
   /** Notebook-wide metadata from VS Code, including the marimo app configuration. */
   metadata: Metadata,
   /** The runtime most recently reported by the kernel, if one is available. */
@@ -135,7 +136,7 @@ const emptyKernelState: Omit<Model, "id" | "cells" | "metadata" | "retained"> =
 function readCells(
   document: vscode.NotebookDocument,
   pendingCellIds: Set<CellId>,
-  previous: readonly CellSnapshot[] = [],
+  previous: readonly Cell[] = [],
   reload?: number,
 ) {
   const sources = new Map(previous.map((source) => [source.cell, source]));
@@ -631,7 +632,7 @@ const makeNotebookState = Effect.fnUntraced(function* (
 
   const follow = Effect.fnUntraced(function* (
     receipt: typeof S.Run.Type,
-    sources: Model["cells"],
+    sources: readonly Cell[],
     ended: Effect.Effect<void>,
   ) {
     // The receipt and the event stream can arrive in either order. Keep
@@ -706,7 +707,7 @@ export interface RunTarget {
 interface Run {
   readonly receipt: typeof S.Run.Type;
   /** The editor contents synchronized for this run. */
-  readonly sources: Model["cells"];
+  readonly sources: readonly Cell[];
   /**
    * Streams the current snapshot and subsequent changes until the run completes.
    *

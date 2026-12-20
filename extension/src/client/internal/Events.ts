@@ -44,8 +44,10 @@ export function follow<
     const connect = Effect.gen(function* () {
       // An interrupted snapshot starts over. A replay keeps its pending events.
       if (Option.isNone(cursor)) pending = [];
+
       const headers = Option.isSome(cursor) ? { cursor: cursor.value } : {};
       const events = yield* open(headers);
+
       let live = false;
 
       function receive(event: Event | Sse.Event) {
@@ -53,12 +55,14 @@ export function follow<
         if (Option.isSome(cursor) && event.id !== undefined) {
           cursor = Option.some(event.id);
         }
+
         if ("_tag" in event) return Result.failVoid;
 
         if (event.event === "reset") {
           cursor = Option.none();
           pending = [];
           live = false;
+
           return connected ? Result.succeed([event]) : Result.failVoid;
         }
 
@@ -70,8 +74,10 @@ export function follow<
         cursor = Option.some(event.id);
         connected = true;
         live = true;
+
         const batch = pending;
         pending = [];
+
         return Result.succeed(batch);
       }
 
@@ -89,8 +95,10 @@ export function follow<
         }
 
         // A reset clears the cursor but keeps the subscription active.
-        if (connected && HttpClient.isTransientError(cause))
+        if (connected && HttpClient.isTransientError(cause)) {
           return Stream.empty;
+        }
+
         if (cause instanceof ConnectionError) return Stream.fail(cause);
 
         return Stream.fail(
@@ -101,7 +109,7 @@ export function follow<
         );
       }),
       Stream.repeat(
-        Schedule.forever.pipe(Schedule.addDelay(() => Effect.succeed(delay))),
+        Schedule.addDelay(Schedule.forever, () => Effect.succeed(delay)),
       ),
     );
   });
