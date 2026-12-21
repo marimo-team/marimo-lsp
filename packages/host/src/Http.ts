@@ -135,13 +135,40 @@ const notebookRoutes = HttpApiBuilder.group(api, "Notebook", (handlers) =>
           key: headers.idempotencyKey,
         }),
       open: unsupportedOperation,
-      reply: unsupportedOperation,
-      interrupt: unsupportedOperation,
-      cancel: unsupportedOperation,
+      reply: ({ params, headers, payload }) =>
+        notebooks.Reply({
+          id: params.notebookId,
+          key: headers.idempotencyKey,
+          input: params.inputId,
+          value: payload.value,
+        }),
+      interrupt: ({ params, headers }) =>
+        notebooks.Interrupt({
+          id: params.notebookId,
+          key: headers.idempotencyKey,
+        }),
+      cancel: Effect.fnUntraced(function* ({ params, headers }) {
+        const result = yield* notebooks.Cancel({
+          id: params.notebookId,
+          key: headers.idempotencyKey,
+          run: params.runId,
+        });
+        return result.run;
+      }),
       restart: ({ params, headers }) =>
         notebooks.Restart({ id: params.notebookId, key: headers.idempotencyKey }),
-      run: unsupportedOperation,
-      execute: unsupportedOperation,
+      run: ({ params, headers, payload }) =>
+        notebooks.Run({
+          id: params.notebookId,
+          key: headers.idempotencyKey,
+          cells: payload.cells,
+        }),
+      execute: ({ params, headers, payload }) =>
+        notebooks.Execute({
+          id: params.notebookId,
+          key: headers.idempotencyKey,
+          code: payload.code,
+        }),
       start: Effect.fnUntraced(function* ({ params, headers, payload }) {
         const result = yield* notebooks.Start({
           id: params.notebookId,

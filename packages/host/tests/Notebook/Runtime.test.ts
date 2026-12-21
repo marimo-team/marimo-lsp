@@ -82,10 +82,6 @@ const createNotebook = Effect.fnUntraced(function* (
 
   const queueTwoRuns = Effect.gen(function* () {
     const start = yield* startRuntime;
-    yield* host.registerNotebook({
-      ...notebook,
-      operations: ["runtime.execute", "runtime.stop", "runtime.cancel", "runtime.interrupt"],
-    });
     const first = { id, key: "first", code: "1" };
     const second = { id, key: "second", code: "2" };
     const firstRun = yield* client.Execute(first);
@@ -96,10 +92,6 @@ const createNotebook = Effect.fnUntraced(function* (
   const startWithPrompt = Effect.gen(function* () {
     const start = yield* startRuntime;
     const work = makeCellRun(start);
-    yield* host.registerNotebook({
-      ...notebook,
-      operations: ["runtime.cancel", "runtime.interrupt", "runtime.execute"],
-    });
     yield* Queue.offerAll(start.reports, [
       ...work.reports,
       record({ event: "input", data: { input: work.input } }),
@@ -768,10 +760,6 @@ it.effect("a delayed prompt carries the cancelling request key only on cancellat
     const start = yield* ctx.startRuntime;
     const work = makeCellRun(start);
     const id = ctx.notebook.id;
-    yield* ctx.host.registerNotebook({
-      ...ctx.notebook,
-      operations: ["runtime.execute", "runtime.cancel"],
-    });
     const run = yield* ctx.client.Execute({
       id,
       key: "scratch",
@@ -878,6 +866,10 @@ it.effect("reply delivers the text once and replays the answer after execution r
       input: work.input.id,
       value: "  a line of text\t",
     };
+    yield* ctx.host.registerNotebook({
+      ...ctx.notebook,
+      operations: ["runtime.execute"],
+    });
     const denied = yield* Effect.flip(ctx.client.Reply(request));
     assert.strictEqual(denied._tag, "ForbiddenProblem");
     yield* ctx.host.registerNotebook({
@@ -913,10 +905,6 @@ it.effect("an empty answer stays answered when the runtime exits at the next pro
   Effect.gen(function* () {
     const ctx = yield* makeContext();
     const work = yield* ctx.startWithPrompt;
-    yield* ctx.host.registerNotebook({
-      ...ctx.notebook,
-      operations: ["input.reply"],
-    });
     const request = {
       id: ctx.notebook.id,
       key: "empty",
@@ -997,10 +985,6 @@ it.effect("an exit fails queued runs", () =>
 it.effect("a rejected run updates the original receipt", () =>
   Effect.gen(function* () {
     const ctx = yield* makeContext();
-    yield* ctx.host.registerNotebook({
-      ...ctx.notebook,
-      operations: ["runtime.start", "runtime.execute"],
-    });
     const request = { id: ctx.notebook.id, key: "scratch", code: "1" };
     const missing = yield* Effect.flip(ctx.client.Execute(request));
     assert.strictEqual(missing._tag, "NoRuntimeProblem");
@@ -1035,7 +1019,6 @@ it.effect("early reports advance the original run and retries survive result rem
     const ctx = yield* makeContext();
     const command = yield* ctx.startRuntime;
     const id = ctx.notebook.id;
-    yield* ctx.host.registerNotebook({ ...ctx.notebook, operations: ["runtime.execute"] });
     const request = { id, key: "scratch", code: "42" };
     const run = yield* ctx.client.Execute(request);
     const work = makeCellRun(command);
@@ -1077,7 +1060,6 @@ it.effect("an earlier run cannot overwrite the reply for a reused key", () =>
   Effect.gen(function* () {
     const ctx = yield* makeContext();
     const start = yield* ctx.startRuntime;
-    yield* ctx.host.registerNotebook({ ...ctx.notebook, operations: ["runtime.execute"] });
     const request = { id: ctx.notebook.id, key: "scratch", code: "1" };
     const first = yield* ctx.client.Execute(request);
     yield* TestClock.adjust("5 minutes");

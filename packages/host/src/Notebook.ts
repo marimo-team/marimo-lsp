@@ -196,13 +196,7 @@ export const layer = Layer.effectContext(
     // readers. A failed load leaves no partial snapshot behind.
     const openNotebook = Effect.fnUntraced(function* (
       id: NotebookId,
-      operation?:
-        | (typeof defaultOperations)[number]
-        | "runtime.run"
-        | "runtime.execute"
-        | "runtime.cancel"
-        | "runtime.interrupt"
-        | "input.reply",
+      operation?: (typeof defaultOperations)[number],
     ) {
       const records = yield* makeRecords(id);
       const maybeStored = yield* records.get(Notebooks, id);

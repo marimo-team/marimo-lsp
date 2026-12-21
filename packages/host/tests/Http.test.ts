@@ -2,7 +2,7 @@ import { SqliteClient } from "@effect/sql-sqlite-node";
 import * as EffectVitest from "@effect/vitest";
 import * as Protocol from "@marimo-team/host-protocol";
 import { Problems, Schemas } from "@marimo-team/host-protocol";
-import { Context, Effect, Layer, Redacted, Schema, Stream } from "effect";
+import { Context, Effect, Layer, Queue, Redacted, Schema, Stream } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Sse } from "effect/encoding";
 import {
@@ -14,6 +14,7 @@ import {
   HttpRouter,
   HttpServer,
 } from "effect/http";
+import { TestClock } from "effect/testing";
 import * as Vitest from "vite-plus/test";
 
 import * as Host from "../src/index.ts";
@@ -62,7 +63,12 @@ const makeApp = Effect.gen(function* () {
     ),
   );
   const authenticated = client.pipe(HttpClient.mapRequest(HttpClientRequest.bearerToken("test")));
-  return { host: Context.get(services, Host.Service), client: authenticated, anonymous: client };
+  return {
+    host: Context.get(services, Host.Service),
+    client: authenticated,
+    anonymous: client,
+    runtimes,
+  };
 });
 
 const mutation = (key: string, body: unknown, headers: Record<string, string> = {}) => ({
@@ -145,6 +151,110 @@ it.effect("runtime routes distinguish a new start, reuse, and a stop during star
     assert.strictEqual(stop.status, 202);
     const stopping = yield* stop.json;
     assert.containsSubset(stopping, { id: runtime.id, state: { status: "stopping" } });
+  }),
+);
+
+const startRuntime = Effect.gen(function* () {
+  const app = yield* makeApp;
+  yield* app.host.registerProject(project);
+  const created = yield* app.client.post(
+    "/notebooks",
+    mutation("create", { project_id: project.id, name: "Report" }),
+  );
+  const notebook = yield* readNotebook(created);
+  const notebookPath = `/notebooks/${notebook.id}`;
+  const runtimePath = notebookPath + "/runtime";
+  const start = yield* app.client.put(runtimePath, mutation("start", {}));
+  expect(start.status).toBe(202);
+  const command = yield* app.runtimes.nextStart;
+  yield* Queue.offer(command.reports, { _tag: "Ready", marimoVersion: null });
+  yield* TestClock.adjust(0);
+  return { ...app, notebookPath, runtimePath, reports: command.reports };
+});
+
+it.effect("queues cells, cancels one run and interrupts the runtime over HTTP", () =>
+  Effect.gen(function* () {
+    const ctx = yield* startRuntime;
+    const edit = yield* ctx.client.post(
+      ctx.notebookPath + "/edits",
+      mutation("edit", { changes: [{ kind: "create_cell", cell: { id: "a", code: "42" } }] }),
+    );
+    expect(edit.status).toBe(200);
+    const runs = ctx.runtimePath + "/runs";
+    const stale = yield* ctx.client.post(
+      runs,
+      mutation("run", { cells: [{ id: "a", etag: "stale" }] }),
+    );
+    expect(stale.status).toBe(412);
+    const accepted = yield* ctx.client.post(runs, mutation("run", { cells: [{ id: "a" }] }));
+    expect(accepted.status).toBe(202);
+    const run = yield* HttpClientResponse.schemaBodyJson(Schemas.Run)(accepted);
+    expect(run.origin).toEqual({ kind: "cells", cell_ids: ["a"] });
+
+    const cancel = yield* ctx.client.del(`${runs}/${run.id}`, {
+      headers: { "idempotency-key": "cancel" },
+    });
+    expect(cancel.status).toBe(202);
+    expect(yield* cancel.json).toEqual(run);
+    const interrupt = yield* ctx.client.post(ctx.runtimePath + "/interrupt", {
+      headers: { "idempotency-key": "interrupt" },
+    });
+    expect(interrupt.status).toBe(202);
+    expect(yield* interrupt.json).toMatchObject({ id: run.runtime_id, state: { status: "ready" } });
+    expect(yield* Queue.clear(ctx.runtimes.commands)).toMatchObject([
+      { _tag: "Run", run },
+      { _tag: "Cancel", run: run.id, requestId: "cancel" },
+      { _tag: "Interrupt", requestId: "interrupt" },
+    ]);
+  }),
+);
+
+it.effect("answers a prompt from scratch code over HTTP", () =>
+  Effect.gen(function* () {
+    const ctx = yield* startRuntime;
+    const response = yield* ctx.client.post(
+      ctx.runtimePath + "/execute",
+      mutation("execute", { code: "input()" }),
+    );
+    expect(response.status).toBe(202);
+    const run = yield* HttpClientResponse.schemaBodyJson(Schemas.Run)(response);
+    expect(run.origin).toEqual({ kind: "code", code: "input()" });
+    const state = { status: "running", started_at: run.created_at } as const;
+    const execution = Schemas.Execution.make({
+      id: Schemas.ExecutionId.make("execution"),
+      runtime_id: run.runtime_id,
+      run_id: run.id,
+      cell_id: null,
+      caused_by_id: null,
+      code_fingerprint: Schemas.CodeFingerprint.make("source-sha256:abc"),
+      created_at: run.created_at,
+      state,
+    });
+    const input = Schemas.Input.make({
+      id: Schemas.ItemId.make("name"),
+      execution_id: execution.id,
+      seq: 0,
+      prompt: "Name?",
+      password: false,
+      status: "pending",
+    });
+    yield* Queue.offerAll(ctx.reports, [
+      { _tag: "Record", event: { event: "run", data: { run: { ...run, state } } } },
+      { _tag: "Record", event: { event: "execution", data: { execution } } },
+      { _tag: "Record", event: { event: "input", data: { input } } },
+    ]);
+    yield* TestClock.adjust(0);
+
+    const reply = yield* ctx.client.post(
+      `${ctx.runtimePath}/inputs/${input.id}/reply`,
+      mutation("reply", { value: "Ada" }),
+    );
+    expect(reply.status).toBe(200);
+    expect(yield* reply.json).toEqual({ ...input, status: "answered" });
+    expect(yield* Queue.clear(ctx.runtimes.commands)).toEqual([
+      { _tag: "Execute", runtime: run.runtime_id, run },
+      { _tag: "Reply", runtime: run.runtime_id, input: input.id, value: "Ada" },
+    ]);
   }),
 );
 
