@@ -364,6 +364,24 @@ export const make = Effect.fnUntraced(function* (options: {
     return runtime;
   });
 
+  const reply = Effect.fn("Notebook.reply")(function* (
+    { records }: OpenNotebook,
+    request: {
+      readonly input: typeof Schemas.ItemId.Type;
+      readonly value: string;
+      readonly key: string;
+    },
+  ) {
+    const answer = yield* Executions.answerInput(records, request.input, request.key);
+    yield* submit({
+      _tag: "Reply",
+      runtime: answer.runtime,
+      input: request.input,
+      value: request.value,
+    });
+    return answer.input;
+  });
+
   const requestStop = Effect.fnUntraced(function* (
     records: NotebookRecords,
     request: {
@@ -431,6 +449,7 @@ export const make = Effect.fnUntraced(function* (options: {
     submitRun,
     cancel,
     interrupt,
+    reply,
     remove,
   };
 });

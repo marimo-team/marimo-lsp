@@ -263,6 +263,30 @@ export const requireUnfinishedRun = Effect.fnUntraced(function* (
   return run.value;
 });
 
+/** Marks a pending input answered and identifies the runtime waiting for it. */
+export const answerInput = Effect.fnUntraced(function* (
+  records: NotebookRecords,
+  id: typeof Schemas.ItemId.Type,
+  key: string,
+) {
+  const input = yield* Effect.fromOption(
+    yield* records.get(Inputs, id),
+    () => new Problems.NotFoundProblem({ detail: `Input ${id} was not found.` }),
+  );
+  if (input.status !== "pending") {
+    return yield* new Problems.ConflictProblem({ detail: `Input ${id} is ${input.status}.` });
+  }
+
+  const execution = Option.getOrThrow(yield* records.get(Executions, input.execution_id));
+  if (execution.state.status !== "running" || execution.runtime_id === null) {
+    return yield* new Problems.ConflictProblem({ detail: `Input ${id} is no longer active.` });
+  }
+
+  const answered = { ...input, status: "answered" } as const;
+  yield* records.put(Inputs, answered, key);
+  return { input: answered, runtime: execution.runtime_id };
+});
+
 /** Cancels pending prompts for one run or the entire notebook. */
 export const cancelPendingInputs = Effect.fnUntraced(function* (
   records: NotebookRecords,

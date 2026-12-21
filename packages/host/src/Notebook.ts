@@ -201,7 +201,8 @@ export const layer = Layer.effectContext(
         | "runtime.run"
         | "runtime.execute"
         | "runtime.cancel"
-        | "runtime.interrupt",
+        | "runtime.interrupt"
+        | "input.reply",
     ) {
       const records = yield* makeRecords(id);
       const maybeStored = yield* records.get(Notebooks, id);
@@ -284,6 +285,10 @@ export const layer = Layer.effectContext(
       Interrupt: Effect.fnUntraced(function* ({ id, key }) {
         const opened = yield* openNotebook(id, "runtime.interrupt");
         return yield* runtimes.interrupt(opened, key);
+      }),
+      Reply: Effect.fnUntraced(function* (payload) {
+        const opened = yield* openNotebook(payload.id, "input.reply");
+        return yield* runtimes.reply(opened, payload);
       }),
       Events: (payload) => {
         if (payload.cursor === "") {

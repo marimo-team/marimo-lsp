@@ -107,11 +107,14 @@ export const Command = Schema.TaggedUnion({
     requestId: Schema.String,
   },
 
-  /** Deliver the answer only to the named input. */
+  /**
+   * Deliver the text unchanged to the named input. If delivery fails,
+   * report its execution as failed or cancelled. The input stays answered.
+   */
   Reply: {
     runtime,
     input: Schemas.ItemId,
-    value: Schema.String,
+    value: Schemas.InputReplyRequest.fields.value,
   },
 });
 
