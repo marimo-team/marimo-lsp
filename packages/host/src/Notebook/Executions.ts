@@ -42,9 +42,12 @@ const Variables = Records.kind("variable", Schemas.Variable, itemKeys);
 /** Indexes completed results by cell so a rerun only reads its own predecessor. */
 export const setup = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  yield* sql`CREATE INDEX IF NOT EXISTS host_results_by_cell
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS host_results_by_cell
     ON host_records (stream, json_extract(body, '$.cell_id'))
-    WHERE kind = 'execution' AND json_extract(body, '$.state.status') = 'completed'`;
+    WHERE kind = 'execution'
+      AND json_extract(body, '$.state.status') = 'completed'
+  `;
 }).pipe(Effect.orDie);
 
 /** Restores saved executions before the outputs and console entries that refer to them. */
@@ -81,11 +84,14 @@ const putExecution = Effect.fnUntraced(function* (
 
   const sql = yield* SqlClient.SqlClient;
   const previous = yield* sql<{ id: string }>`
-    SELECT id FROM host_records
-    WHERE stream = ${records.stream} AND kind = 'execution'
+    SELECT id
+    FROM host_records
+    WHERE stream = ${records.stream}
+      AND kind = 'execution'
       AND json_extract(body, '$.cell_id') = ${execution.cell_id}
       AND json_extract(body, '$.state.status') = 'completed'
-      AND id != ${execution.id}`;
+      AND id != ${execution.id}
+  `;
 
   for (const result of previous) {
     const variables = yield* records.all(Variables, { kind: Executions.name, id: result.id });

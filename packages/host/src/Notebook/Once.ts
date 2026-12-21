@@ -63,7 +63,8 @@ export const make = (writeLock: Semaphore.Semaphore) =>
         reply TEXT NOT NULL,
         created INTEGER NOT NULL,
         expires INTEGER NOT NULL
-      )`);
+      )
+    `);
 
     return Once.of(
       Effect.fnUntraced(function* (handleRequest, options) {
@@ -91,8 +92,11 @@ export const make = (writeLock: Semaphore.Semaphore) =>
             Effect.gen(function* () {
               const now = yield* Clock.currentTimeMillis;
               const rows = yield* sql<{ request: string; reply: string }>`
-                SELECT request, reply FROM host_receipts
-                WHERE key = ${key} AND expires > ${now}`;
+                SELECT request, reply
+                FROM host_receipts
+                WHERE key = ${key}
+                  AND expires > ${now}
+              `;
               const receipt = rows[0];
               if (receipt !== undefined) {
                 if (receipt.request !== requestHash) {
@@ -108,7 +112,10 @@ export const make = (writeLock: Semaphore.Semaphore) =>
               yield* sql`DELETE FROM host_receipts WHERE expires <= ${created}`;
               yield* sql`
                 INSERT INTO host_receipts (key, request, reply, created, expires)
-                VALUES (${key}, ${requestHash}, ${encodedReply}, ${created}, ${created + retryWindowMs})`;
+                VALUES (
+                  ${key}, ${requestHash}, ${encodedReply}, ${created}, ${created + retryWindowMs}
+                )
+              `;
               return reply;
             }),
           )

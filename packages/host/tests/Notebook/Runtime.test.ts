@@ -340,9 +340,14 @@ it.effect("the next catalog update repairs a missed runtime removal", () =>
     const first = yield* ctx.startRuntime;
     const listing = readCatalogRuntimes(ctx.catalog);
 
-    yield* ctx.sql`CREATE TRIGGER reject_removal BEFORE DELETE ON host_records
+    yield* ctx.sql`
+      CREATE TRIGGER reject_removal
+      BEFORE DELETE ON host_records
       WHEN OLD.stream = 'catalog' AND OLD.kind = 'runtime'
-      BEGIN SELECT RAISE(ABORT, 'removal failed'); END`;
+      BEGIN
+        SELECT RAISE(ABORT, 'removal failed');
+      END
+    `;
 
     const replacement = yield* ctx.client.Restart({ id: ctx.notebook.id, key: "restart" });
     yield* Queue.offer(first.reports, stoppedReport);
@@ -430,8 +435,13 @@ it.effect("rolling back a start receipt leaves no runtime or command", () =>
   Effect.gen(function* () {
     const ctx = yield* makeContext();
 
-    yield* ctx.sql`CREATE TRIGGER reject_start BEFORE INSERT ON host_receipts
-      BEGIN SELECT RAISE(ABORT, 'receipt unavailable'); END`;
+    yield* ctx.sql`
+      CREATE TRIGGER reject_start
+      BEFORE INSERT ON host_receipts
+      BEGIN
+        SELECT RAISE(ABORT, 'receipt unavailable');
+      END
+    `;
 
     const failed = yield* Effect.exit(ctx.client.Start({ id: ctx.notebook.id, key: "start" }));
     assert.strictEqual(Exit.hasDies(failed), true);

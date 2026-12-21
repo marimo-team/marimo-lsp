@@ -375,8 +375,14 @@ it.layer(Host.layer.pipe(Layer.provideMerge(layerDatabase)), {
       const created = yield* create(notebook, "create");
       const id = created.id;
       const before = yield* cursor(notebook, id);
-      yield* sql`CREATE TRIGGER reject_metadata BEFORE UPDATE ON host_records
-        WHEN NEW.stream != 'catalog' BEGIN SELECT RAISE(ABORT, 'write failed'); END`;
+      yield* sql`
+        CREATE TRIGGER reject_metadata
+        BEFORE UPDATE ON host_records
+        WHEN NEW.stream != 'catalog'
+        BEGIN
+          SELECT RAISE(ABORT, 'write failed');
+        END
+      `;
       const result = yield* Effect.exit(host.registerNotebook({ ...created, operations: [] }));
       Vitest.expect(Exit.hasDies(result)).toBe(true);
       Vitest.expect(yield* catalog.Notebook({ id })).toEqual(created);
@@ -426,8 +432,14 @@ it.layer(Host.layer.pipe(Layer.provideMerge(layerDatabase)), {
       const id = created.id;
       const before = yield* cursor(notebook, id);
 
-      yield* sql`CREATE TRIGGER reject_listing BEFORE UPDATE ON host_records
-        WHEN NEW.stream = 'catalog' BEGIN SELECT RAISE(ABORT, 'catalog unavailable'); END`;
+      yield* sql`
+        CREATE TRIGGER reject_listing
+        BEFORE UPDATE ON host_records
+        WHEN NEW.stream = 'catalog'
+        BEGIN
+          SELECT RAISE(ABORT, 'catalog unavailable');
+        END
+      `;
       yield* notebook.Rename({ id, name: "Plots", key: "k2" });
       yield* sql`DROP TRIGGER reject_listing`;
 
@@ -1062,8 +1074,13 @@ it.layer(layerDatabase, { buildPerTest: true })((it) => {
       const id = created.id;
       const before = yield* cursor(notebook, id);
 
-      yield* sql`CREATE TRIGGER reject_receipt BEFORE INSERT ON host_receipts
-        BEGIN SELECT RAISE(ABORT, 'receipt unavailable'); END`;
+      yield* sql`
+        CREATE TRIGGER reject_receipt
+        BEFORE INSERT ON host_receipts
+        BEGIN
+          SELECT RAISE(ABORT, 'receipt unavailable');
+        END
+      `;
       const result = yield* Effect.exit(notebook.Rename({ id, name: "Plots", key: "rename" }));
 
       Vitest.expect(Exit.hasDies(result)).toBe(true);

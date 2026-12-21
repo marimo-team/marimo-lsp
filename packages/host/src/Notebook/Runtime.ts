@@ -119,9 +119,13 @@ export const make = Effect.fnUntraced(function* (options: {
   const random = yield* SecureRandom.SecureRandom;
   const nextRuntimeId = Effect.provideService(Id.make("rt"), SecureRandom.SecureRandom, random);
 
-  yield* Effect.orDie(sql`CREATE TABLE IF NOT EXISTS host_runtime_requests (
-    runtime TEXT PRIMARY KEY, request_id TEXT NOT NULL, replacement TEXT
-  )`);
+  yield* Effect.orDie(sql`
+    CREATE TABLE IF NOT EXISTS host_runtime_requests (
+      runtime TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL,
+      replacement TEXT
+    )
+  `);
 
   const makeRuntime = Effect.fnUntraced(function* (notebook: Notebook) {
     const id = yield* nextRuntimeId;
@@ -147,8 +151,10 @@ export const make = Effect.fnUntraced(function* (options: {
   ): Effect.fn.Return<void> {
     const { runtime, key } = request;
 
-    yield* Effect.orDie(sql`INSERT INTO host_runtime_requests (runtime, request_id)
-      VALUES (${runtime.id}, ${key})`);
+    yield* Effect.orDie(sql`
+      INSERT INTO host_runtime_requests (runtime, request_id)
+      VALUES (${runtime.id}, ${key})
+    `);
     yield* records.put(runtimeRecords, runtime, key);
     yield* sql.afterCommit(
       followRuntime(runtime, backend.Start({ runtime: runtime.id, notebook })),
@@ -169,7 +175,10 @@ export const make = Effect.fnUntraced(function* (options: {
       let maybeRequest = Option.none<RuntimeRequestRow>();
       if (active.state.status !== "ready") {
         const requests = yield* sql<RuntimeRequestRow>`
-          SELECT request_id, replacement FROM host_runtime_requests WHERE runtime = ${runtime.id}`;
+          SELECT request_id, replacement
+          FROM host_runtime_requests
+          WHERE runtime = ${runtime.id}
+        `;
         maybeRequest = Array.head(requests);
       }
 
@@ -299,8 +308,10 @@ export const make = Effect.fnUntraced(function* (options: {
       encodedReplacement = yield* runtimeRecords.encode(replacement);
     }
 
-    yield* Effect.orDie(sql`INSERT OR REPLACE INTO host_runtime_requests (runtime, request_id, replacement)
-      VALUES (${runtime.id}, ${key}, ${encodedReplacement})`);
+    yield* Effect.orDie(sql`
+      INSERT OR REPLACE INTO host_runtime_requests (runtime, request_id, replacement)
+      VALUES (${runtime.id}, ${key}, ${encodedReplacement})
+    `);
     if (runtime.state.status === "stopping") {
       return runtime;
     }
