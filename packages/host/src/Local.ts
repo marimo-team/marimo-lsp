@@ -107,7 +107,7 @@ const publishRecord = Effect.fn("Host.publishRecord")(function* (
  * Use `Host.routes` directly to supply your own authentication and discovery.
  *
  * @example
- * Start a Node server on an available port and keep it running until interrupted.
+ * Serve notebooks without compute on an available port until interrupted.
  *
  * ```ts
  * import * as NodeHttp from "node:http";
@@ -120,6 +120,7 @@ const publishRecord = Effect.fn("Host.publishRecord")(function* (
  * const server = Host.serveLocal({ name: "Reports" }).pipe(
  *   Layer.provide(Host.layer),
  *   Layer.provide([
+ *     Host.Runtimes.layerUnavailable,
  *     NodeHttpServer.layer(() => NodeHttp.createServer(), { host: "127.0.0.1", port: 0 }),
  *     SqliteClient.layer({ filename: ":memory:" }),
  *     Digest.layerWebCrypto,

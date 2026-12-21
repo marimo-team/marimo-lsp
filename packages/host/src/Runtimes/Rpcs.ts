@@ -1,9 +1,10 @@
 /**
- * Connects the host to the application's notebook compute backend.
+ * Defines how the host sends work to a runtime and receives its reports.
  * @module
  *
- * The host assigns runtime and run IDs. Commands return when accepted.
- * The backend reports progress and results separately, in order per runtime.
+ * The host assigns runtime and run IDs. The backend decides where each
+ * runtime runs and how to reach it by ID. Commands return on acceptance.
+ * Progress and results arrive in order on that runtime's `Reports` stream.
  */
 import * as Notebook from "@marimo-team/host-protocol/Notebook";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
@@ -47,7 +48,7 @@ export const Report = Schema.TaggedUnion({
   Record: { event: ExecutionEvent },
   /** The next snapshot replaces this runtime's runs, executions and items. */
   Reset: {},
-  /** The runtime stopped at the host's request. */
+  /** The runtime discarded its memory at the host's request. */
   Stopped: {},
   /** The runtime failed to start or exited unexpectedly. */
   Exited: { message: Schema.NullOr(Schema.String) },
@@ -55,7 +56,12 @@ export const Report = Schema.TaggedUnion({
 
 export type Report = typeof Report.Type;
 
-/** Indicates that the backend could not accept a command. */
+/**
+ * Indicates that the backend could not accept a command.
+ *
+ * Use a message suitable for the person running the notebook. Once a
+ * command has been accepted, report its outcome through `Reports`.
+ */
 export class Unavailable extends Schema.TaggedError<
   Unavailable,
   { readonly brand: unique symbol }
@@ -67,15 +73,20 @@ const runtime = Schemas.RuntimeId;
 
 /** Defines the commands and report stream for one host's runtimes. */
 export const Rpcs = RpcGroup.make(
-  /** Starts a runtime under the ID assigned by the host. */
+  /** Accepts a new runtime ID and reports `Ready` when the kernel can take work. */
   Rpc.make("Start", {
     payload: { runtime, notebook: Schemas.Notebook },
     primaryKey: (payload) => payload.runtime,
     error: Unavailable,
   }),
 
-  /** Discards the runtime's memory. Safe to repeat. */
-  Rpc.make("Stop", { payload: { runtime }, error: Unavailable }),
+  /**
+   * Requests shutdown, including for a runtime that is still starting.
+   *
+   * Accept repeated requests and requests for unknown IDs. Report `Stopped`
+   * once the runtime has discarded its memory.
+   */
+  Rpc.make("Stop", { payload: { runtime } }),
 
   /** Runs the requested cells using the document snapshot taken at acceptance. */
   Rpc.make("Run", {
@@ -109,10 +120,14 @@ export const Rpcs = RpcGroup.make(
   }),
 
   /**
-   * Streams reports from start through the final Stopped or Exited report.
+   * Streams one runtime's reports through its final `Stopped` or `Exited` report.
    *
-   * The host subscribes after Start succeeds. Retain early reports until it
-   * subscribes. Cancelling the subscription does not request a stop.
+   * The host subscribes after `Start` succeeds. Retain early reports until
+   * it subscribes. Cancelling a subscription leaves the runtime running.
+   *
+   * When the host reattaches by ID, replay missed reports or send the
+   * current state followed by `Reset` and a fresh snapshot. If the runtime
+   * has ended, send its final report. For an unknown ID, send `Exited`.
    */
   Rpc.make("Reports", { payload: { runtime }, success: Report, stream: true }),
 );

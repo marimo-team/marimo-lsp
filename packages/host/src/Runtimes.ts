@@ -1,26 +1,31 @@
 /**
- * Provides compute backends for a notebook host.
+ * Supplies the runtime backend required by `Host.layer`.
  * @module
  */
 import { Effect, Layer, Stream } from "effect";
 
-import { layerInProcess, Rpcs, Unavailable } from "./Runtimes/Rpcs.ts";
+import * as Runtimes from "./Runtimes/Rpcs.ts";
 
-const unavailable = () =>
-  Effect.fail(new Unavailable({ message: "This host has no compute backend configured." }));
+const unavailableMessage = "This host does not have a compute backend configured.";
 
-/** Rejects every command for applications that serve notebooks without compute. */
-export const layerUnavailable = layerInProcess.pipe(
-  Layer.provide(
-    Rpcs.toLayer({
-      Start: unavailable,
-      Stop: unavailable,
-      Run: unavailable,
-      Execute: unavailable,
-      Cancel: unavailable,
-      Interrupt: unavailable,
-      Reply: unavailable,
-      Reports: () => Stream.empty,
-    }),
-  ),
+const rejectCommand = () => Effect.fail(new Runtimes.Unavailable({ message: unavailableMessage }));
+
+/**
+ * Lets an application serve notebooks without a kernel.
+ *
+ * Permitted start requests produce a failed runtime. To deny start requests
+ * entirely, omit `runtime.start` when registering the notebook.
+ */
+export const layerUnavailable = Layer.provide(
+  Runtimes.layerInProcess,
+  Runtimes.Rpcs.toLayer({
+    Start: rejectCommand,
+    Stop: () => Effect.void,
+    Run: rejectCommand,
+    Execute: rejectCommand,
+    Cancel: rejectCommand,
+    Interrupt: rejectCommand,
+    Reply: rejectCommand,
+    Reports: () => Stream.make(Runtimes.Report.cases.Exited.make({ message: unavailableMessage })),
+  }),
 );

@@ -41,7 +41,7 @@ Vitest.test(
 );
 
 it.layer(Host.Runtimes.layerUnavailable)((it) => {
-  it.effect("a host without compute rejects every command and has no reports", () =>
+  it.effect("a host without compute accepts stop and rejects commands that require compute", () =>
     Effect.gen(function* () {
       const client = yield* Runtimes.Service;
       const cell = Schemas.CellId.make("cell_1");
@@ -56,14 +56,18 @@ it.layer(Host.Runtimes.layerUnavailable)((it) => {
         client.Cancel({ runtime, run: run.id }),
         client.Interrupt({ runtime }),
         client.Reply({ runtime, input: Schemas.ItemId.make("input_1"), value: "" }),
-        client.Stop({ runtime }),
       ];
       for (const command of commands) {
         const error = yield* Effect.flip(command);
-        Vitest.expect(error).toBeInstanceOf(Runtimes.Unavailable);
-        Vitest.expect(error.message).toContain("no compute backend");
+        EffectVitest.assert.instanceOf(error, Runtimes.Unavailable);
+        EffectVitest.assert.include(error.message, "compute backend");
       }
-      Vitest.expect(yield* Stream.runCollect(client.Reports({ runtime }))).toEqual([]);
+
+      yield* client.Stop({ runtime });
+      const reports = yield* Stream.runCollect(client.Reports({ runtime }));
+      EffectVitest.assert.deepStrictEqual(reports, [
+        { _tag: "Exited", message: "This host does not have a compute backend configured." },
+      ]);
     }),
   );
 });
