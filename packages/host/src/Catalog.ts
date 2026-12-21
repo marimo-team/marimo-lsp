@@ -1,15 +1,16 @@
 /**
- * Lists the projects and notebooks available on a host.
+ * Lists the host's projects, notebooks and runtimes.
  * @module
  *
- * Clients read listings through the catalog RPCs. The application updates
- * them through `Host.Service`, even before it loads a notebook.
+ * Applications register projects and notebooks through `Host.Service`.
+ * Each listed notebook also publishes its runtime here so clients can
+ * follow its status without opening the notebook.
  */
 import * as Experimental from "@marimo-team/host-protocol/experimental";
 import * as Protocol from "@marimo-team/host-protocol/Host";
 import * as Problems from "@marimo-team/host-protocol/Problems";
 import * as Schemas from "@marimo-team/host-protocol/Schemas";
-import { Context, Effect, Equal, Layer, Option, Schema, Stream } from "effect";
+import { Array, Context, Effect, Equal, Layer, Option, Schema, Stream } from "effect";
 import { Rpc, type RpcClient, RpcGroup, RpcTest } from "effect/rpc";
 import { SqlClient } from "effect/sql";
 
@@ -19,13 +20,13 @@ import { defaultOperations } from "./Notebook/Operations.ts";
 import * as Readers from "./Readers.ts";
 import * as Records from "./Records.ts";
 
-/** Defines the read-only catalog RPCs. */
+/** Defines catalog queries and the runtime updates sent by notebooks. */
 const Rpcs = RpcGroup.make(
   /**
    * Streams the catalog and subsequent changes.
    *
-   * The initial snapshot lists each project before its notebooks. The
-   * `ready` event marks the end of the snapshot and carries its cursor.
+   * The initial snapshot lists projects before their notebooks and notebooks
+   * before their runtimes. The `ready` event carries the snapshot's cursor.
    * A `reset` means the next snapshot replaces the client's catalog.
    */
   Rpc.make("Events", {
@@ -39,25 +40,32 @@ const Rpcs = RpcGroup.make(
     error: Problems.InvalidRequestProblem,
     stream: true,
   }),
+
   /** Returns a project by ID. The host checks the project before creating a notebook. */
   Rpc.make("Project", {
     payload: { id: Schemas.ProjectId },
     success: Schemas.Project,
     error: Problems.NotFoundProblem,
   }),
+
   /** Returns a notebook's listing without loading its contents. */
   Rpc.make("Notebook", {
     payload: { id: Schemas.NotebookId },
     success: Schemas.Notebook,
     error: Problems.NotFoundProblem,
   }),
+
+  /** Updates a listed notebook's runtime and removes any previous runtime with a different ID. */
+  Rpc.make("PutRuntime", {
+    payload: { runtime: Schemas.Runtime, requestId: Schema.optional(Schema.String) },
+  }),
 );
 
 /**
- * Lists projects and notebooks and looks them up by ID.
+ * Streams the catalog and looks up projects and notebooks by ID.
  *
- * The catalog lists notebook IDs and names. Use the notebook's own event
- * stream to read its cells.
+ * The catalog includes runtime status. Use the notebook stream to read
+ * cells and results.
  */
 export class Client extends Context.Service<
   Client,
@@ -77,11 +85,15 @@ const Notebooks = Records.kind("notebook", Schemas.Notebook, {
   owner: (notebook) => ({ kind: "project", id: notebook.project_id }),
 });
 
+const Runtimes = Records.kind("runtime", Schemas.Runtime, {
+  id: (runtime) => runtime.id,
+  owner: (runtime) => ({ kind: "notebook", id: runtime.notebook_id }),
+});
+
 /**
- * Builds the read-only catalog client and the methods that maintain its listings.
+ * Builds the catalog client and the methods that maintain its listings.
  *
- * The host creates a default project named `Notebooks` when the database has
- * no projects. The project ID survives restarts with the same database.
+ * The default project keeps its ID across restarts with the same database.
  */
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
@@ -135,12 +147,6 @@ export const layer = Layer.effectContext(
       Effect.orDie,
     );
 
-    const unregisterProject = Effect.fn("Catalog.unregisterProject")(function* (
-      id: typeof Schemas.ProjectId.Type,
-    ) {
-      yield* records.remove(Projects, id);
-    });
-
     const registerNotebook = Effect.fn("Catalog.registerNotebook")(
       function* (notebook: typeof Schemas.Notebook.Type, requestId?: string) {
         yield* get(Projects, notebook.project_id);
@@ -157,12 +163,48 @@ export const layer = Layer.effectContext(
       Effect.catchTag("SqlError", Effect.die),
     );
 
-    const unregisterNotebook = Effect.fn("Catalog.unregisterNotebook")(function* (
-      id: typeof Schemas.NotebookId.Type,
-      requestId?: string,
-    ) {
-      yield* records.remove(Notebooks, id, requestId);
+    // Publish the old runtime's removal and its replacement in one transaction.
+    // Readers filtering on runtime also need the removal when a listing goes away.
+    const setRuntime = Effect.fnUntraced(function* (update: {
+      readonly notebookId: typeof Schemas.NotebookId.Type;
+      readonly runtime?: typeof Schemas.Runtime.Type;
+      readonly requestId?: string | undefined;
+    }) {
+      const { notebookId, runtime, requestId } = update;
+      const listings = yield* records.all(Runtimes, { kind: Notebooks.name, id: notebookId });
+      const maybePrevious = Array.head(listings);
+      if (Option.isSome(maybePrevious)) {
+        const previous = maybePrevious.value;
+        if (Equal.equals(previous, runtime)) {
+          return;
+        }
+
+        if (previous.id !== runtime?.id) yield* records.remove(Runtimes, previous.id, requestId);
+      }
+
+      if (runtime) yield* records.put(Runtimes, runtime, requestId);
     });
+
+    const unregisterNotebook = Effect.fn("Catalog.unregisterNotebook")(
+      function* (id: typeof Schemas.NotebookId.Type, requestId?: string) {
+        yield* setRuntime({ notebookId: id, requestId });
+        yield* records.remove(Notebooks, id, requestId);
+      },
+      sql.withTransaction,
+      Effect.orDie,
+    );
+
+    const unregisterProject = Effect.fn("Catalog.unregisterProject")(
+      function* (id: typeof Schemas.ProjectId.Type) {
+        // Project removal already withdraws its notebooks in one event.
+        const notebooks = yield* records.all(Notebooks, { kind: Projects.name, id });
+        for (const notebook of notebooks) yield* setRuntime({ notebookId: notebook.id });
+
+        yield* records.remove(Projects, id);
+      },
+      sql.withTransaction,
+      Effect.orDie,
+    );
 
     const handlers = yield* Rpcs.toHandlers({
       Events: (payload) => {
@@ -176,6 +218,18 @@ export const layer = Layer.effectContext(
       },
       Project: (payload) => get(Projects, payload.id),
       Notebook: (payload) => get(Notebooks, payload.id),
+      PutRuntime: Effect.fnUntraced(
+        function* ({ runtime, requestId }) {
+          const maybeNotebook = yield* records.get(Notebooks, runtime.notebook_id);
+          if (Option.isNone(maybeNotebook)) {
+            return;
+          }
+
+          yield* setRuntime({ notebookId: runtime.notebook_id, runtime, requestId });
+        },
+        sql.withTransaction,
+        Effect.orDie,
+      ),
     });
     const client = yield* RpcTest.makeClient(Rpcs, {
       spanPrefix: "Catalog",

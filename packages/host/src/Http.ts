@@ -139,11 +139,23 @@ const notebookRoutes = HttpApiBuilder.group(api, "Notebook", (handlers) =>
       reply: unsupportedOperation,
       interrupt: unsupportedOperation,
       cancel: unsupportedOperation,
-      restart: unsupportedOperation,
+      restart: ({ params, headers }) =>
+        notebooks.Restart({ id: params.notebookId, key: headers.idempotencyKey }),
       run: unsupportedOperation,
       execute: unsupportedOperation,
-      start: unsupportedOperation,
-      stop: unsupportedOperation,
+      start: Effect.fnUntraced(function* ({ params, headers, payload }) {
+        const result = yield* notebooks.Start({
+          id: params.notebookId,
+          key: headers.idempotencyKey,
+          ...payload,
+        });
+
+        return result.started
+          ? { status: 202 as const, body: result.runtime }
+          : { status: 200 as const, body: result.runtime };
+      }),
+      stop: ({ params, headers }) =>
+        notebooks.Stop({ id: params.notebookId, key: headers.idempotencyKey }),
     });
   }),
 );
@@ -151,14 +163,13 @@ const notebookRoutes = HttpApiBuilder.group(api, "Notebook", (handlers) =>
 /**
  * Mounts the host API at `/api/marimo/v1` on an Effect HTTP router.
  *
- * Supply the same host layer used for registration and a `HostToken` middleware
- * that authenticates each request. The routes stream catalog and notebook
- * events and accept document edits, saves, renames and deletes. Clients can
- * create notebooks in projects without a root directory. File moves and
- * runtime operations return HTTP 501.
+ * Supply the same host layer used for registration and `HostToken` middleware
+ * to authenticate requests. Follow the notebook or catalog stream for runtime
+ * state changes after a command is accepted.
  *
  * @example
- * Pass requests to the returned `handler` and call `dispose()` at shutdown.
+ * Serve notebooks without compute. Pass requests to the returned `handler`
+ * and call `dispose()` at shutdown.
  *
  * ```ts
  * import { SqliteClient } from "@effect/sql-sqlite-node";
@@ -173,6 +184,7 @@ const notebookRoutes = HttpApiBuilder.group(api, "Notebook", (handlers) =>
  *     Layer.provide(Host.layer),
  *     Layer.provide([
  *       auth,
+ *       Host.Runtimes.layerUnavailable,
  *       SqliteClient.layer({ filename: ":memory:" }),
  *       Digest.layerWebCrypto,
  *       SecureRandom.layerWebCrypto,

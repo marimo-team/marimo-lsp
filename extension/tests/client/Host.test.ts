@@ -80,6 +80,7 @@ const auth = Layer.succeed(
 // Each test gets a fresh database. Registration and HTTP requests share the same host.
 const serverLayer = Server.layer.pipe(
   Layer.provideMerge([
+    Server.Runtimes.layerUnavailable,
     SqliteClient.layer({ filename: ":memory:" }),
     Digest.layerWebCrypto,
     SecureRandom.layerWebCrypto,

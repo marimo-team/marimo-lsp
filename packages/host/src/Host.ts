@@ -16,7 +16,7 @@ export interface Interface {
   /** Adds a project or updates its metadata under the same ID. */
   readonly registerProject: (project: typeof Schemas.Project.Type) => Effect.Effect<void>;
 
-  /** Withdraws the project and all its listings while preserving loaded notebook data. */
+  /** Withdraws the project and its listings without closing notebooks or stopping runtimes. */
   readonly unregisterProject: (id: typeof Schemas.ProjectId.Type) => Effect.Effect<void>;
 
   /**
@@ -26,6 +26,10 @@ export interface Interface {
    * you update its name, path or permissions. Moving an existing ID to another
    * project or reusing a deleted ID fails with `ConflictProblem`. Use a new
    * ID to register a replacement.
+   *
+   * The notebook's `operations` list controls what clients may request.
+   * Grant `runtime.start`, `runtime.stop` and `runtime.restart` to let clients
+   * manage its runtime. Changing permissions does not stop a running kernel.
    */
   readonly registerNotebook: (
     notebook: typeof Schemas.Notebook.Type,
@@ -35,8 +39,9 @@ export interface Interface {
   /**
    * Removes a listing while preserving the notebook and any external file.
    *
-   * Clients can continue editing a loaded notebook by ID. Register it again
-   * to make it discoverable and allow clients to rename it.
+   * Clients can still access a loaded notebook by ID. Its runtime keeps
+   * running. Register the notebook again to restore both listings and
+   * allow clients to rename it.
    */
   readonly unregisterNotebook: (
     id: typeof Schemas.NotebookId.Type,

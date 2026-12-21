@@ -61,7 +61,9 @@ export const Rpcs = RpcGroup.make(
   }),
   // notebook.delete
   /**
-   * Deletes the notebook's records and asks the catalog to remove its listing.
+   * Deletes a notebook.
+   *
+   * If the notebook has a runtime, its state must be `ended`.
    *
    * The notebook's cursors expire and open streams end after their queues drain.
    * Deleting an unopened notebook skips loading and leaves any external file intact.
@@ -69,7 +71,7 @@ export const Rpcs = RpcGroup.make(
   Rpc.make("Delete", {
     payload: { id: Schemas.NotebookId, key: Schema.String },
     primaryKey: (payload) => payload.key,
-    error: Problems.Common,
+    error: Schema.Union([...Problems.Common.members, Problems.ConflictProblem]),
   }),
   // notebook.edit
   /**
@@ -113,6 +115,38 @@ export const Rpcs = RpcGroup.make(
       ...Problems.Common.members,
       Problems.PreconditionFailedProblem,
       Problems.DecisionRequiredProblem,
+    ]),
+  }),
+
+  /** Reuses a live runtime or starts a new one. */
+  Rpc.make("Start", {
+    payload: {
+      id: Schemas.NotebookId,
+      key: Schema.String,
+      decisions: Schemas.StartRuntimeRequest.fields.decisions,
+    },
+    primaryKey: (payload) => payload.key,
+    success: Schema.Struct({ runtime: Schemas.Runtime, started: Schema.Boolean }),
+    error: Problems.Common,
+  }),
+
+  /** Requests shutdown and cancels any pending replacement. */
+  Rpc.make("Stop", {
+    payload: { id: Schemas.NotebookId, key: Schema.String },
+    primaryKey: (payload) => payload.key,
+    success: Schemas.Runtime,
+    error: Schema.Union([...Problems.Common.members, Problems.NoRuntimeProblem]),
+  }),
+
+  /** Reserves a new ID and starts the replacement once the current runtime ends. */
+  Rpc.make("Restart", {
+    payload: { id: Schemas.NotebookId, key: Schema.String },
+    primaryKey: (payload) => payload.key,
+    success: Schemas.Runtime,
+    error: Schema.Union([
+      ...Problems.Common.members,
+      Problems.NoRuntimeProblem,
+      Problems.ConflictProblem,
     ]),
   }),
 )

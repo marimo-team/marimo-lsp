@@ -25,6 +25,7 @@ const localHost = (stateDir: string, server = loopback) =>
     Layer.provideMerge(Host.layer),
     Layer.provide([
       server,
+      Host.Runtimes.layerUnavailable,
       SqliteClient.layer({ filename: ":memory:" }),
       Digest.layerWebCrypto,
       SecureRandom.layerWebCrypto,

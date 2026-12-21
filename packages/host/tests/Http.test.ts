@@ -18,6 +18,7 @@ import {
 import * as Vitest from "vite-plus/test";
 
 import * as Host from "../src/index.ts";
+import * as FakeRuntimes from "./fake/Runtimes.ts";
 
 const it = EffectVitest.makeMethods(Vitest.it);
 const expect = Vitest.expect;
@@ -34,10 +35,12 @@ const testAuth = Layer.succeed(
 
 /** Gives each test its own host, shared by registration and the Fetch handler. */
 const makeApp = Effect.gen(function* () {
+  const runtimes = yield* FakeRuntimes.make();
   const services = yield* Layer.build(
     Host.layer.pipe(
       Layer.provideMerge([
         testAuth,
+        runtimes.layer,
         SqliteClient.layer({ filename: ":memory:" }),
         Digest.layerWebCrypto,
         SecureRandom.layerWebCrypto,
@@ -105,6 +108,46 @@ const project = Schemas.Project.make({
   message: null,
   operations: ["notebook.create"],
 });
+
+it.effect("runtime routes distinguish a new start, reuse, and a stop during startup", () =>
+  Effect.gen(function* () {
+    const assert = EffectVitest.assert;
+    const app = yield* makeApp;
+    yield* app.host.registerProject(project);
+    const created = yield* app.client.post(
+      "/notebooks",
+      mutation("create", { project_id: project.id, name: "Report" }),
+    );
+    const notebook = yield* readNotebook(created);
+    const path = `/notebooks/${notebook.id}/runtime`;
+
+    const start = yield* app.client.put(
+      path,
+      mutation("start", { decisions: { environment: "default" } }),
+    );
+    assert.strictEqual(start.status, 202);
+    const runtime = yield* HttpClientResponse.schemaBodyJson(Schemas.Runtime)(start);
+    assert.strictEqual(runtime.state.status, "starting");
+
+    const deletion = yield* app.client.del(`/notebooks/${notebook.id}`, {
+      headers: { "idempotency-key": "delete" },
+    });
+    assert.strictEqual(deletion.status, 409);
+
+    const reuse = yield* app.client.put(path, mutation("reuse", {}));
+    assert.strictEqual(reuse.status, 200);
+    const reused = yield* reuse.json;
+    assert.deepStrictEqual(reused, runtime);
+
+    const restart = yield* app.client.post(path + "/restart", mutation("restart", {}));
+    assert.strictEqual(restart.status, 409);
+
+    const stop = yield* app.client.del(path, { headers: { "idempotency-key": "stop" } });
+    assert.strictEqual(stop.status, 202);
+    const stopping = yield* stop.json;
+    assert.containsSubset(stopping, { id: runtime.id, state: { status: "stopping" } });
+  }),
+);
 
 it.effect("replays a successful create after its project is withdrawn", () =>
   Effect.gen(function* () {

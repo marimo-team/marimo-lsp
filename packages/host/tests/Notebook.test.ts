@@ -17,6 +17,7 @@ const it = EffectVitest.makeMethods(Vitest.it);
 
 /** An in-memory database and the other services the handlers need. */
 const layerDatabase = Layer.mergeAll(
+  Host.Runtimes.layerUnavailable,
   SqliteClient.layer({ filename: ":memory:" }),
   SecureRandom.layerWebCrypto,
   Digest.layerWebCrypto,
@@ -167,27 +168,55 @@ it.layer(Host.layer.pipe(Layer.provideMerge(layerDatabase)), {
     modified_at: null,
   });
 
+  it.effect("a host without compute reports a failed start on the notebook stream", () =>
+    Effect.gen(function* () {
+      const client = yield* Notebook.Client;
+      const notebook = yield* create(client, "create");
+      const reader = yield* connect(client, { id: notebook.id, kinds: ["runtime"] });
+      yield* takeUntil(reader);
+
+      const start = yield* client.Start({ id: notebook.id, key: "start" });
+      const starting = yield* Queue.take(reader);
+      const ended = yield* Queue.take(reader);
+
+      EffectVitest.assert.containsSubset(starting.data, { runtime: start.runtime });
+      const outcome = {
+        kind: "failed",
+        message: "This host does not have a compute backend configured.",
+      };
+      EffectVitest.assert.containsSubset(ended.data, {
+        request_id: "start",
+        runtime: { id: start.runtime.id, state: { status: "ended", outcome } },
+      });
+    }),
+  );
+
   it.effect("the application can list notebooks in a project that forbids client creation", () =>
     Effect.gen(function* () {
       const host = yield* Host.Service;
       const notebook = yield* Notebook.Client;
       const missingProject = yield* Effect.flip(host.registerNotebook(report));
-      Vitest.expect(missingProject._tag).toBe("NotFoundProblem");
+      EffectVitest.assert.strictEqual(missingProject._tag, "NotFoundProblem");
 
       yield* host.registerProject(workspace);
+      const id = yield* Notebook.idOf("report");
       const denied = yield* Effect.flip(
         notebook.Create({
           project: workspace.id,
-          id: yield* Notebook.idOf("report"),
+          id,
           name: report.name,
           key: "report",
         }),
       );
-      Vitest.expect(denied._tag).toBe("ForbiddenProblem");
+      EffectVitest.assert.strictEqual(denied._tag, "ForbiddenProblem");
 
       yield* host.registerNotebook(report);
+      const start = yield* Effect.flip(notebook.Start({ id: report.id, key: "start" }));
+      EffectVitest.assert.strictEqual(start._tag, "ForbiddenProblem");
+
       const catalog = yield* Catalog.Client;
-      Vitest.expect(yield* catalog.Notebook({ id: report.id })).toEqual(report);
+      const listed = yield* catalog.Notebook({ id: report.id });
+      EffectVitest.assert.deepStrictEqual(listed, report);
     }),
   );
 
@@ -248,7 +277,15 @@ it.layer(Host.layer.pipe(Layer.provideMerge(layerDatabase)), {
         name: "Untitled",
         path: null,
         modified_at: null,
-        operations: ["notebook.update", "notebook.delete", "notebook.edit", "notebook.save"],
+        operations: [
+          "notebook.update",
+          "notebook.delete",
+          "notebook.edit",
+          "notebook.save",
+          "runtime.start",
+          "runtime.stop",
+          "runtime.restart",
+        ],
       });
       const snapshot = yield* readInitialEvents(notebook, { id });
       Vitest.expect(lines(snapshot)).toMatchInlineSnapshot(`

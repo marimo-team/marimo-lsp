@@ -140,8 +140,8 @@ export interface Interface<E> {
   /** Looks up a record by kind and ID. */
   readonly get: <A>(kind: Kind<A>, id: string) => Effect.Effect<Option.Option<A>>;
 
-  /** Returns every record of this kind in unspecified order. */
-  readonly all: <A>(kind: Kind<A>) => Effect.Effect<ReadonlyArray<A>>;
+  /** Lists records of this kind in unspecified order, optionally filtered by their direct owner. */
+  readonly all: <A>(kind: Kind<A>, owner?: Owner) => Effect.Effect<ReadonlyArray<A>>;
 
   /**
    * Reads a consistent snapshot or resumes after the last cursor the reader processed.
@@ -281,6 +281,18 @@ export const setup = Effect.gen(function* () {
     { discard: true },
   );
 }).pipe(Effect.orDie);
+
+/** Reads records of one kind across streams with the given name prefix. */
+export const allInStreams = Effect.fnUntraced(function* <A>(kind: Kind<A>, prefix: string) {
+  const client = yield* SqlClient.SqlClient;
+  const sql = client.withoutTransforms();
+  const rows = yield* sql<{ readonly body: string }>`
+    SELECT body FROM host_records
+    WHERE stream IN (SELECT stream FROM host_streams WHERE instr(stream, ${prefix}) = 1)
+      AND kind = ${kind.name}`;
+
+  return yield* Effect.forEach(rows, (row) => kind.decode(row.body));
+}, Effect.orDie);
 
 /**
  * Opens a SQLite record store for one stream.
@@ -546,10 +558,13 @@ export const make = Effect.fnUntraced(function* <
       return Option.some(yield* kind.decode(row.body));
     }, Effect.orDie),
 
-    all: Effect.fn("Records.all")(function* (kind) {
+    all: Effect.fn("Records.all")(function* (kind, owner) {
+      const ownerFilter = owner
+        ? sql`AND owner_kind = ${owner.kind} AND owner_id = ${owner.id}`
+        : sql``;
       const rows = yield* sql<{ readonly body: string }>`
         SELECT body FROM host_records
-        WHERE stream = ${stream} AND kind = ${kind.name}`;
+        WHERE stream = ${stream} AND kind = ${kind.name} ${ownerFilter}`;
       return yield* Effect.forEach(rows, (row) => kind.decode(row.body));
     }, Effect.orDie),
 
