@@ -11,4 +11,9 @@ export const defaultOperations = [
   "runtime.start",
   "runtime.stop",
   "runtime.restart",
+  "runtime.run",
+  "runtime.execute",
+  "runtime.cancel",
+  "runtime.interrupt",
+  "input.reply",
 ] as const;

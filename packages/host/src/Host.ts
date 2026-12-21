@@ -27,8 +27,8 @@ export interface Interface {
    * ID to register a replacement.
    *
    * The notebook's `operations` list controls what clients may request.
-   * Grant `runtime.start`, `runtime.stop` and `runtime.restart` to let clients
-   * manage its runtime. Changing permissions does not stop a running kernel.
+   * Managing the runtime, running code and answering prompts each require
+   * their own permissions. Changing permissions does not stop a running kernel.
    */
   readonly registerNotebook: (
     notebook: typeof Schemas.Notebook.Type,

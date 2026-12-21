@@ -284,6 +284,11 @@ it.layer(Host.layer.pipe(Layer.provideMerge(layerDatabase)), {
           "runtime.start",
           "runtime.stop",
           "runtime.restart",
+          "runtime.run",
+          "runtime.execute",
+          "runtime.cancel",
+          "runtime.interrupt",
+          "input.reply",
         ],
       });
       const snapshot = yield* readInitialEvents(notebook, { id });
