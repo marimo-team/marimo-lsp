@@ -18,13 +18,16 @@ const eventNames = Schema.Literals([
   "console.removed",
   "variable.removed",
 ] satisfies ReadonlyArray<Protocol.Notebook.StreamEvent["event"]>);
-const isExecutionEvent = Schema.is(eventNames);
+
+/** Checks whether a notebook event name belongs to an execution record or removal. */
+export const isExecutionEventName = Schema.is(eventNames);
+
 type Member = (typeof Protocol.Notebook.StreamEvent.members)[number];
 
 const ExecutionEvent = Schema.Union(
   Protocol.Notebook.StreamEvent.members.filter(
     (member): member is Extract<Member, { Type: { event: typeof eventNames.Type } }> =>
-      isExecutionEvent(member.fields.event.ast.literal),
+      isExecutionEventName(member.fields.event.ast.literal),
   ),
 );
 
