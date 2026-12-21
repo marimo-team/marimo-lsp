@@ -4,23 +4,13 @@
  */
 import type * as Protocol from "@marimo-team/host-protocol";
 import { Problems, Schemas } from "@marimo-team/host-protocol";
-import {
-  Array,
-  DateTime,
-  Effect,
-  Match,
-  MutableHashMap,
-  Option,
-  Queue,
-  Semaphore,
-  Stream,
-} from "effect";
+import { Array, DateTime, Effect, Match, Option, Semaphore, Stream } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 
 import * as Id from "../Id.ts";
 import * as Records from "../Records.ts";
-import * as Runtimes from "../Runtimes/Rpcs.ts";
+import * as Runtimes from "../Runtimes/Protocol.ts";
 import * as Executions from "./Executions.ts";
 
 type RuntimeId = typeof Schemas.RuntimeId.Type;
@@ -28,19 +18,6 @@ type Runtime = typeof Schemas.Runtime.Type;
 type Notebook = typeof Schemas.Notebook.Type;
 type NotebookRecords = Records.Interface<Protocol.Notebook.StreamEvent>;
 type RunId = typeof Schemas.RunId.Type;
-
-type Submission = {
-  readonly run: RunId;
-  readonly send: Effect.Effect<void, Runtimes.Unavailable>;
-};
-
-type Rejected = {
-  readonly _tag: "Rejected";
-  readonly run: RunId;
-  readonly message: string;
-};
-
-type Report = Runtimes.Report | Runtimes.Unavailable | Rejected;
 
 type RuntimeRequestRow = {
   readonly request_id: string;
@@ -85,7 +62,7 @@ const requireReady = Effect.fnUntraced(function* (opened: OpenNotebook) {
 const applyReport = (
   records: NotebookRecords,
   runtime: Runtime,
-  report: Report,
+  report: Runtimes.Report,
   requestId: string | undefined,
 ) => {
   const stopping = runtime.state.status === "stopping";
@@ -124,7 +101,6 @@ const applyReport = (
 
       return ended({ kind: "failed", message });
     },
-    "Runtimes.Unavailable": ({ message }) => ended({ kind: "failed", message }),
     Rejected: ({ run, message }) =>
       Effect.gen(function* () {
         if (!stopping) {
@@ -132,17 +108,19 @@ const applyReport = (
         }
         return Option.none();
       }),
-    Record: ({ event }) =>
-      Effect.as(Executions.applyEvent(records, { event, runtime, requestId }), Option.none()),
+    Record: ({ event, cancelledBy }) =>
+      Effect.as(
+        Executions.applyEvent(records, { event, runtime, requestId, cancelledBy }),
+        Option.none(),
+      ),
   });
 };
 
 /**
  * Builds the runtime handlers and resumes subscriptions for active runtimes.
  *
- * Call the handlers inside the notebook's write transaction. Closing the
- * host scope fails unsent submissions and leaves work already sent to the
- * runtime for the next host to follow.
+ * Call the handlers inside the notebook's write transaction. Commands pass
+ * to the backend in commit order before the host releases its write lock.
  */
 export const make = Effect.fnUntraced(function* (options: {
   readonly streamPrefix: string;
@@ -179,22 +157,15 @@ export const make = Effect.fnUntraced(function* (options: {
     });
   });
 
-  const workers = MutableHashMap.empty<
-    RuntimeId,
-    {
-      readonly stop: Effect.Effect<void>;
-      readonly submissions: Queue.Queue<Submission>;
-    }
-  >();
+  const subscriptions = new Set<RuntimeId>();
 
-  const getWorker = Effect.fnUntraced(function* (id: RuntimeId) {
-    const worker = MutableHashMap.get(workers, id);
-    if (Option.isNone(worker)) {
+  const submit = Effect.fnUntraced(function* (command: Runtimes.Command) {
+    if (!subscriptions.has(command.runtime)) {
       return yield* new Problems.InternalProblem({
         detail: "Lost contact with the notebook's runtime.",
       });
     }
-    return worker.value;
+    return yield* sql.afterCommit(backend.submit(command));
   });
 
   const attach = Effect.fnUntraced(function* (
@@ -212,13 +183,20 @@ export const make = Effect.fnUntraced(function* (options: {
     `);
     yield* records.put(runtimeRecords, runtime, key);
     yield* sql.afterCommit(
-      followRuntime(runtime, backend.Start({ runtime: runtime.id, notebook })),
+      Effect.andThen(
+        backend.submit({
+          _tag: "Start",
+          runtime: runtime.id,
+          notebook,
+        }),
+        followRuntime(runtime),
+      ),
     );
   });
 
   // Readers see a batch only after every change in it has committed.
   const applyReports = Effect.fn("Notebook.applyReports")(
-    function* (runtime: Runtime, reports: ReadonlyArray<Report>) {
+    function* (runtime: Runtime, reports: ReadonlyArray<Runtimes.Report>) {
       const id = runtime.notebook_id;
       const records = yield* options.recordsFor(id);
       const maybeRuntime = yield* records.get(runtimeRecords, runtime.id);
@@ -275,73 +253,18 @@ export const make = Effect.fnUntraced(function* (options: {
     Effect.orDie,
   );
 
-  const followRuntime = Effect.fnUntraced(function* (
-    runtime: Runtime,
-    startCommand: Effect.Effect<void, Runtimes.Unavailable>,
-  ) {
+  const followRuntime = Effect.fnUntraced(function* (runtime: Runtime) {
     const id = runtime.id;
-    const accepted = yield* Effect.cached(startCommand);
-    const sendStop = accepted.pipe(
-      Effect.matchEffect({
-        onSuccess: () => backend.Stop({ runtime: id }),
-        onFailure: () => Effect.void,
-      }),
-      Effect.forkIn(scope),
-      Effect.asVoid,
-    );
-    const submissions = yield* Queue.unbounded<Submission>();
-    const stop = Effect.andThen(Queue.clear(submissions), sendStop);
-    MutableHashMap.set(workers, id, { stop, submissions });
-
-    const publish = (reports: ReadonlyArray<Report>) => applyReports(runtime, reports);
-    const dispatch = Effect.forever(
-      Effect.gen(function* () {
-        const submission = yield* Queue.take(submissions);
-        yield* Effect.catch(submission.send, ({ message }) =>
-          Effect.uninterruptible(publish([{ _tag: "Rejected", run: submission.run, message }])),
-        );
-      }),
-    );
-
-    // A writer can hold the worker until its afterCommit callback enqueues the run.
-    const detach = Effect.gen(function* () {
-      yield* Semaphore.withPermit(options.writeLock)(
-        Effect.sync(() => MutableHashMap.remove(workers, id)),
-      );
-      const unsent = yield* Queue.clear(submissions);
-      if (unsent.length > 0) {
-        yield* publish(
-          unsent.map(({ run }): Rejected => ({
-            _tag: "Rejected",
-            run,
-            message: "The host lost contact with the runtime before sending this run.",
-          })),
-        );
-      }
-    });
-
-    const consumeReports = backend
-      .Reports({ runtime: id })
-      .pipe(
-        Stream.onEnd(Effect.logError("Runtime report stream ended without Stopped or Exited")),
-        Stream.takeUntil(isTerminal),
-        Stream.runForEachArray(publish),
-      );
-
-    yield* accepted.pipe(
-      Effect.matchEffect({
-        onFailure: (error) => publish([error]),
-        onSuccess: () => Effect.raceFirst(consumeReports, dispatch),
-      }),
-      Effect.catchCause((cause) => Effect.logError("Runtime worker failed", cause)),
+    subscriptions.add(id);
+    yield* backend.reports(id).pipe(
+      Stream.onEnd(Effect.logError("Runtime report stream ended without Stopped or Exited")),
+      Stream.takeUntil(isTerminal),
+      Stream.runForEachArray((reports) => applyReports(runtime, reports)),
+      Effect.catchCause((cause) => Effect.logError("Runtime report stream failed", cause)),
       Effect.annotateLogs({ runtimeId: id }),
-      Effect.ensuring(detach),
+      Effect.ensuring(Effect.sync(() => subscriptions.delete(id))),
       Effect.forkIn(scope),
     );
-
-    if (runtime.state.status === "stopping") {
-      yield* sendStop;
-    }
   });
 
   const stored = yield* Records.allInStreams(runtimeRecords, options.streamPrefix);
@@ -350,7 +273,10 @@ export const make = Effect.fnUntraced(function* (options: {
       continue;
     }
 
-    yield* followRuntime(runtime, Effect.void);
+    yield* followRuntime(runtime);
+    if (runtime.state.status === "stopping") {
+      yield* backend.submit({ _tag: "Stop", runtime: runtime.id });
+    }
   }
 
   const start = Effect.fn("Notebook.start")(function* (opened: OpenNotebook, key: string) {
@@ -370,7 +296,7 @@ export const make = Effect.fnUntraced(function* (options: {
     return { runtime, started: true };
   });
 
-  const submit = Effect.fn("Notebook.submit")(function* (
+  const submitRun = Effect.fn("Notebook.submitRun")(function* (
     opened: OpenNotebook,
     runtime: Runtime,
     request:
@@ -384,7 +310,6 @@ export const make = Effect.fnUntraced(function* (options: {
           readonly cells: ReadonlyArray<typeof Schemas.Cell.Type>;
         },
   ) {
-    const worker = yield* getWorker(runtime.id);
     const run = Schemas.Run.make({
       id: Schemas.RunId.make(yield* nextRunId),
       notebook_id: opened.notebook.id,
@@ -395,14 +320,48 @@ export const make = Effect.fnUntraced(function* (options: {
     });
     yield* Executions.begin(opened.records, run, request.key);
 
-    let send: Submission["send"];
     if ("cells" in request) {
-      send = backend.Run({ runtime: runtime.id, run, cells: request.cells });
+      yield* submit({
+        _tag: "Run",
+        runtime: runtime.id,
+        run,
+        cells: request.cells,
+      });
     } else {
-      send = backend.Execute({ runtime: runtime.id, run });
+      yield* submit({
+        _tag: "Execute",
+        runtime: runtime.id,
+        run,
+      });
     }
-    yield* sql.afterCommit(Effect.asVoid(Queue.offer(worker.submissions, { run: run.id, send })));
     return run;
+  });
+
+  const cancel = Effect.fn("Notebook.cancel")(function* (
+    { records }: OpenNotebook,
+    id: RunId,
+    key: string,
+  ) {
+    const run = yield* Executions.requireUnfinishedRun(records, id);
+    yield* Executions.cancelPendingInputs(records, key, id);
+    yield* submit({
+      _tag: "Cancel",
+      runtime: run.runtime_id,
+      run: id,
+      requestId: key,
+    });
+    return { run };
+  });
+
+  const interrupt = Effect.fn("Notebook.interrupt")(function* (opened: OpenNotebook, key: string) {
+    const runtime = yield* requireReady(opened);
+    yield* Executions.cancelPendingInputs(opened.records, key);
+    yield* submit({
+      _tag: "Interrupt",
+      runtime: runtime.id,
+      requestId: key,
+    });
+    return runtime;
   });
 
   const requestStop = Effect.fnUntraced(function* (
@@ -415,7 +374,6 @@ export const make = Effect.fnUntraced(function* (options: {
   ) {
     const { runtime, key, replacement } = request;
 
-    const worker = yield* getWorker(runtime.id);
     let encodedReplacement: string | null = null;
     if (replacement) {
       encodedReplacement = yield* runtimeRecords.encode(replacement);
@@ -429,7 +387,7 @@ export const make = Effect.fnUntraced(function* (options: {
       return runtime;
     }
 
-    yield* sql.afterCommit(worker.stop);
+    yield* submit({ _tag: "Stop", runtime: runtime.id });
     const stopping: Runtime = { ...runtime, state: { status: "stopping" } };
     yield* records.put(runtimeRecords, stopping, key);
     yield* Executions.cancelPendingInputs(records, key);
@@ -465,5 +423,14 @@ export const make = Effect.fnUntraced(function* (options: {
     return yield* records.remove(runtimeRecords, maybeRuntime.value.id, key);
   });
 
-  return { start, stop, restart, requireReady, submit, remove };
+  return {
+    start,
+    stop,
+    restart,
+    requireReady,
+    submitRun,
+    cancel,
+    interrupt,
+    remove,
+  };
 });
