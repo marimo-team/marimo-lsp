@@ -207,6 +207,7 @@ export const make = Effect.fnUntraced(function* (options: {
         break;
       }
     },
+    Effect.provideService(SqlClient.SqlClient, sql),
     sql.withTransaction,
     Semaphore.withPermit(options.writeLock),
     Effect.orDie,

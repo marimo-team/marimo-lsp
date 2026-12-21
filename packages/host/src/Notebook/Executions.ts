@@ -11,6 +11,7 @@
 import type * as Protocol from "@marimo-team/host-protocol";
 import { Schemas } from "@marimo-team/host-protocol";
 import { Effect, Match } from "effect";
+import { SqlClient } from "effect/sql";
 
 import * as Records from "../Records.ts";
 import type * as Runtimes from "../Runtimes/Rpcs.ts";
@@ -38,6 +39,14 @@ const Console = Records.kind("console", Schemas.Console, itemKeys);
 const Inputs = Records.kind("input", Schemas.Input, itemKeys);
 const Variables = Records.kind("variable", Schemas.Variable, itemKeys);
 
+/** Indexes completed results by cell so a rerun only reads its own predecessor. */
+export const setup = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE INDEX IF NOT EXISTS host_results_by_cell
+    ON host_records (stream, json_extract(body, '$.cell_id'))
+    WHERE kind = 'execution' AND json_extract(body, '$.state.status') = 'completed'`;
+}).pipe(Effect.orDie);
+
 /** Restores saved executions before the outputs and console entries that refer to them. */
 export const restore = Effect.fnUntraced(function* (
   records: NotebookRecords,
@@ -58,6 +67,48 @@ export const restore = Effect.fnUntraced(function* (
   }
 });
 
+// Snapshots can list a running execution before the result it will replace.
+// Only a completed execution of the same cell can be the previous result.
+const putExecution = Effect.fnUntraced(function* (
+  records: NotebookRecords,
+  execution: typeof Schemas.Execution.Type,
+) {
+  const state = execution.state;
+  if (execution.cell_id === null) {
+    yield* records.put(Executions, execution);
+    return;
+  }
+
+  const sql = yield* SqlClient.SqlClient;
+  const previous = yield* sql<{ id: string }>`
+    SELECT id FROM host_records
+    WHERE stream = ${records.stream} AND kind = 'execution'
+      AND json_extract(body, '$.cell_id') = ${execution.cell_id}
+      AND json_extract(body, '$.state.status') = 'completed'
+      AND id != ${execution.id}`;
+
+  for (const result of previous) {
+    const variables = yield* records.all(Variables, { kind: Executions.name, id: result.id });
+    for (const variable of variables) {
+      yield* records.remove(Variables, variable.id);
+    }
+  }
+
+  yield* records.put(Executions, execution);
+  if (state.status !== "completed") {
+    return;
+  }
+
+  if (state.outcome.kind === "skipped" && state.outcome.reason === "superseded") {
+    yield* records.remove(Executions, execution.id);
+    return;
+  }
+
+  for (const result of previous) {
+    yield* records.remove(Executions, result.id);
+  }
+});
+
 /**
  * Applies one execution event using the notebook's own cursor and timestamp.
  *
@@ -74,7 +125,7 @@ export const applyEvent = (
   Match.value(options.event).pipe(
     Match.discriminatorsExhaustive("event")({
       run: ({ data }) => records.put(Runs, data.run),
-      execution: ({ data }) => records.put(Executions, data.execution),
+      execution: ({ data }) => putExecution(records, data.execution),
       output: ({ data }) => records.put(Outputs, data.output),
       console: ({ data }) => records.put(Console, data.console),
       input: ({ data }) => {
@@ -184,7 +235,7 @@ export const settle = Effect.fn("Notebook.Executions.settle")(function* (
       continue;
     }
 
-    yield* records.put(Executions, {
+    yield* putExecution(records, {
       ...execution,
       state: {
         status: "completed",

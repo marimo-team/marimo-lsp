@@ -76,6 +76,7 @@ const streamName = (id: NotebookId) => streamPrefix + id;
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
     yield* Records.setup;
+    yield* Executions.setup;
     const catalog = yield* Catalog.Client;
     const catalogWriter = yield* Host.Service;
     const random = yield* SecureRandom.SecureRandom;
