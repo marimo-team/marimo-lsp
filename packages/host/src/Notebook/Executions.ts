@@ -10,7 +10,7 @@
  */
 import type * as Protocol from "@marimo-team/host-protocol";
 import { Schemas } from "@marimo-team/host-protocol";
-import { Effect, Match } from "effect";
+import { Effect, Match, Option } from "effect";
 import { SqlClient } from "effect/sql";
 
 import * as Records from "../Records.ts";
@@ -115,6 +115,49 @@ const putExecution = Effect.fnUntraced(function* (
   }
 });
 
+const applyRun = Effect.fnUntraced(function* (
+  records: NotebookRecords,
+  runtime: typeof Schemas.Runtime.Type,
+  run: typeof Schemas.Run.Type,
+) {
+  const current = yield* records.get(Runs, run.id);
+  if (Option.isNone(current)) {
+    if (run.origin.kind === "runtime") {
+      yield* records.put(Runs, {
+        ...run,
+        notebook_id: runtime.notebook_id,
+        runtime_id: runtime.id,
+      });
+    }
+    return;
+  }
+
+  const stored = current.value;
+  if (stored.runtime_id !== runtime.id || stored.state.status === "completed") {
+    return;
+  }
+
+  if (
+    run.state.status === "completed" ||
+    (stored.state.status === "queued" && run.state.status === "running")
+  ) {
+    yield* records.put(Runs, { ...stored, state: run.state });
+  }
+});
+
+const removeCompleted = Effect.fnUntraced(function* <
+  A extends typeof Schemas.Run.Type | typeof Schemas.Execution.Type,
+>(records: NotebookRecords, kind: Records.Kind<A>, id: string, runtime: RuntimeId) {
+  const current = yield* records.get(kind, id);
+  if (
+    Option.isSome(current) &&
+    current.value.runtime_id === runtime &&
+    current.value.state.status === "completed"
+  ) {
+    yield* records.remove(kind, id);
+  }
+});
+
 /**
  * Applies one execution event using the notebook's own cursor and timestamp.
  *
@@ -125,53 +168,39 @@ export const applyEvent = (
   records: NotebookRecords,
   options: {
     readonly event: Runtimes.ExecutionEvent;
-    readonly stopping: boolean;
+    readonly requestId: string | undefined;
+    readonly runtime: typeof Schemas.Runtime.Type;
   },
 ) =>
   Match.value(options.event).pipe(
     Match.discriminatorsExhaustive("event")({
-      run: ({ data }) => records.put(Runs, data.run),
+      run: ({ data }) => applyRun(records, options.runtime, data.run),
       execution: ({ data }) => putExecution(records, data.execution),
       output: ({ data }) => records.put(Outputs, data.output),
       console: ({ data }) => records.put(Console, data.console),
-      input: ({ data }) => {
+      input: Effect.fnUntraced(function* ({ data }) {
         const input = data.input;
-
-        if (options.stopping && input.status === "pending") {
-          return records.put(Inputs, { ...input, status: "cancelled" as const });
+        const current = yield* records.get(Inputs, input.id);
+        if (Option.isSome(current) && current.value.status !== "pending") {
+          return;
         }
 
-        return records.put(Inputs, input);
-      },
+        if (options.runtime.state.status === "stopping" && input.status !== "answered") {
+          yield* records.put(Inputs, { ...input, status: "cancelled" as const }, options.requestId);
+          return;
+        }
+
+        yield* records.put(Inputs, input);
+      }),
       variable: ({ data }) => records.put(Variables, data.variable),
-      "run.removed": ({ data }) => records.remove(Runs, data.id),
-      "execution.removed": ({ data }) => records.remove(Executions, data.id),
+      "run.removed": ({ data }) => removeCompleted(records, Runs, data.id, options.runtime.id),
+      "execution.removed": ({ data }) =>
+        removeCompleted(records, Executions, data.id, options.runtime.id),
       "console.removed": ({ data }) => records.remove(Console, data.id),
       "variable.removed": ({ data }) => records.remove(Variables, data.id),
     }),
     Effect.asVoid,
   );
-
-/**
- * Removes one runtime's runs and executions before a new snapshot.
- *
- * Results from earlier runtimes and results without a runtime ID stay available.
- */
-export const reset = Effect.fnUntraced(function* (records: NotebookRecords, runtimeId: RuntimeId) {
-  const executions = yield* records.all(Executions);
-  for (const execution of executions) {
-    if (execution.runtime_id === runtimeId) {
-      yield* records.remove(Executions, execution.id);
-    }
-  }
-
-  const runs = yield* records.all(Runs);
-  for (const run of runs) {
-    if (run.runtime_id === runtimeId) {
-      yield* records.remove(Runs, run.id);
-    }
-  }
-});
 
 /** Cancels pending prompts and leaves answered prompts unchanged. */
 export const cancelPendingInputs = Effect.fnUntraced(function* (

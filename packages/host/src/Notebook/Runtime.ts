@@ -51,12 +51,10 @@ const requireLive = Effect.fnUntraced(function* (records: NotebookRecords) {
 /** Writes execution events directly and returns any runtime update for the caller to publish. */
 const applyReport = (
   records: NotebookRecords,
-  options: {
-    readonly runtime: Runtime;
-    readonly report: Report;
-  },
+  runtime: Runtime,
+  report: Report,
+  requestId: string | undefined,
 ) => {
-  const { runtime, report } = options;
   const stopping = runtime.state.status === "stopping";
 
   const update = (state: typeof Schemas.RuntimeState.Type, version = runtime.marimo_version) =>
@@ -95,8 +93,7 @@ const applyReport = (
     },
     "Runtimes.Unavailable": ({ message }) => ended({ kind: "failed", message }),
     Record: ({ event }) =>
-      Effect.as(Executions.applyEvent(records, { event, stopping }), Option.none()),
-    Reset: () => Effect.as(Executions.reset(records, runtime.id), Option.none()),
+      Effect.as(Executions.applyEvent(records, { event, runtime, requestId }), Option.none()),
   });
 };
 
@@ -172,18 +169,19 @@ export const make = Effect.fnUntraced(function* (options: {
       }
 
       let active = maybeRuntime.value;
-      let maybeRequest = Option.none<RuntimeRequestRow>();
+      let request: RuntimeRequestRow | undefined;
       if (active.state.status !== "ready") {
         const requests = yield* sql<RuntimeRequestRow>`
           SELECT request_id, replacement
           FROM host_runtime_requests
           WHERE runtime = ${runtime.id}
         `;
-        maybeRequest = Array.head(requests);
+        request = requests[0];
       }
 
       for (const report of reports) {
-        const maybeNextRuntime = yield* applyReport(records, { runtime: active, report });
+        const requestId = request?.request_id;
+        const maybeNextRuntime = yield* applyReport(records, active, report, requestId);
         if (Option.isNone(maybeNextRuntime)) {
           continue;
         }
@@ -193,17 +191,14 @@ export const make = Effect.fnUntraced(function* (options: {
           yield* Executions.settle(records, { runtimeId: active.id, end: active.state });
         }
 
-        const key = Option.getOrUndefined(maybeRequest)?.request_id;
-        yield* records.put(runtimeRecords, active, key);
-
-        if (Option.isNone(maybeRequest) || active.state.status === "starting") {
+        yield* records.put(runtimeRecords, active, requestId);
+        if (!request || active.state.status === "starting") {
           continue;
         }
 
-        const request = maybeRequest.value;
         yield* sql`DELETE FROM host_runtime_requests WHERE runtime = ${runtime.id}`;
-        maybeRequest = Option.none();
         if (active.state.status !== "ended" || !request.replacement) {
+          request = undefined;
           continue;
         }
 

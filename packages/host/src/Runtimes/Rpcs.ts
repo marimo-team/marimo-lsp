@@ -4,7 +4,8 @@
  *
  * The host assigns runtime and run IDs. The backend decides where each
  * runtime runs and how to reach it by ID. Commands return on acceptance.
- * Progress and results arrive in order on that runtime's `Reports` stream.
+ * For each runtime, execute cell runs and scratch code one at a time in
+ * acceptance order. Report progress and results in order on `Reports`.
  */
 import * as Protocol from "@marimo-team/host-protocol";
 import { Schemas } from "@marimo-team/host-protocol";
@@ -50,12 +51,12 @@ export const Report = Schema.TaggedUnion({
   /**
    * The runtime added, updated or removed a record.
    *
-   * Send each execution before its items, including in snapshots. The host
-   * uses the execution to find the run each item belongs to.
+   * Send each execution before its items. The host uses the execution to
+   * find the run each item belongs to. Only a runtime-initiated run may
+   * first appear in a report. For a host request, report progress using
+   * the run ID supplied with the command. Only remove completed work.
    */
   Record: { event: ExecutionEvent },
-  /** The next snapshot replaces this runtime's runs, executions and items. */
-  Reset: {},
   /** The runtime discarded its memory at the host's request. */
   Stopped: {},
   /** The runtime failed to start or exited unexpectedly. */
@@ -133,9 +134,9 @@ export const Rpcs = RpcGroup.make(
    * The host subscribes after `Start` succeeds. Retain early reports until
    * it subscribes. Cancelling a subscription leaves the runtime running.
    *
-   * When the host reattaches by ID, replay missed reports or send the
-   * current state followed by `Reset` and a fresh snapshot. If the runtime
-   * has ended, send its final report. For an unknown ID, send `Exited`.
+   * When the host reattaches by ID, report missed changes, including
+   * removals. If the runtime has ended, send its final report. For an
+   * unknown ID, send `Exited`.
    */
   Rpc.make("Reports", { payload: { runtime }, success: Report, stream: true }),
 );

@@ -652,7 +652,7 @@ it.effect("a rerun after restart keeps the old output until a replacement finish
   }),
 );
 
-it.effect("a crash retires only the previous result when a snapshot lists the rerun first", () =>
+it.effect("a crash retires only the previous result when a rerun arrives first", () =>
   Effect.gen(function* () {
     const ctx = yield* makeContext();
     const command = yield* ctx.startRuntime;
@@ -669,7 +669,6 @@ it.effect("a crash retires only the previous result when a snapshot lists the re
     });
 
     yield* Queue.offerAll(command.reports, [
-      Runtimes.Report.cases.Reset.make({}),
       ...work.reports,
       record({ event: "execution", data: { execution: previous } }),
       record({ event: "execution", data: { execution: otherCell } }),
@@ -708,6 +707,8 @@ it.effect("an exit closes prompts, fails running work and cancels queued executi
       ...work.reports,
       record({ event: "execution", data: { execution: queuedExecution } }),
       record({ event: "input", data: { input: work.input } }),
+      record({ event: "run.removed", data: { id: work.run.id } }),
+      record({ event: "execution.removed", data: { id: work.execution.id } }),
       Runtimes.Report.cases.Exited.make({ message: "Kernel crashed" }),
     ]);
     yield* Queue.takeN(ctx.events, 4);
@@ -733,7 +734,7 @@ it.effect("an exit closes prompts, fails running work and cancels queued executi
   }),
 );
 
-it.effect("restart cancels prompts and preserves results across a reset", () =>
+it.effect("restart cancels prompts and retains the interrupted work", () =>
   Effect.gen(function* () {
     const ctx = yield* makeContext();
     const first = yield* ctx.startRuntime;
@@ -753,31 +754,17 @@ it.effect("restart cancels prompts and preserves results across a reset", () =>
 
     const input = { ...original.input, id: Schemas.ItemId.make("late"), seq: 1 };
     yield* Queue.offerAll(first.reports, [
+      record({ event: "input", data: { input: { ...original.input, status: "cancelled" } } }),
       record({ event: "input", data: { input } }),
       stoppedReport,
     ]);
     const latePrompt = yield* Queue.take(ctx.events);
-    assert.containsSubset(latePrompt.data, { input: { id: input.id, status: "cancelled" } });
+    assert.containsSubset(latePrompt.data, {
+      request_id: "restart",
+      input: { id: input.id, status: "cancelled" },
+    });
 
-    const second = yield* ctx.runtimes.nextStart;
-    const next = makeCellRun(second);
-    yield* Queue.offerAll(second.reports, [
-      readyReport,
-      ...next.reports,
-      Runtimes.Report.cases.Reset.make({}),
-      record({ event: "run", data: { run: next.run } }),
-    ]);
-    const reset = yield* Stream.fromQueue(ctx.events).pipe(
-      Stream.dropWhile((event) => event.event !== "execution.removed"),
-      Stream.take(3),
-      Stream.runCollect,
-    );
-    assertEvents(reset, [
-      { event: "execution.removed", data: { id: next.execution.id } },
-      { event: "run.removed", data: { id: next.run.id } },
-      { event: "run", data: { run: next.run } },
-    ]);
-
+    yield* ctx.runtimes.nextStart;
     const snapshot = yield* ctx.readRun(original.run.id);
     const cancelled = { status: "completed", outcome: { kind: "cancelled" } };
     assert.containsSubset(snapshot, [
