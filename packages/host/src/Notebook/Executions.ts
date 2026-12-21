@@ -16,6 +16,7 @@ import { SqlClient } from "effect/sql";
 import * as Records from "../Records.ts";
 import type * as Runtimes from "../Runtimes/Rpcs.ts";
 import type * as Storage from "../Storage.ts";
+import * as Once from "./Once.ts";
 
 type NotebookRecords = Records.Interface<Protocol.Notebook.StreamEvent>;
 type RuntimeId = typeof Schemas.RuntimeId.Type;
@@ -70,6 +71,43 @@ export const restore = Effect.fnUntraced(function* (
   }
 });
 
+/** Publishes a queued run with the key of the request that created it. */
+export const begin = (records: NotebookRecords, run: typeof Schemas.Run.Type, key: string) =>
+  records.put(Runs, run, key);
+
+// An execution can outlive its run and still receive updates to its dependencies.
+const requestForRun = Effect.fnUntraced(function* (
+  records: NotebookRecords,
+  run: typeof Schemas.RunId.Type | null,
+  execution?: typeof Schemas.ExecutionId.Type,
+) {
+  if (run === null) {
+    return undefined;
+  }
+
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ request_id: string | null }>`
+    SELECT request_id
+    FROM host_records
+    WHERE stream = ${records.stream}
+      AND (kind, id) IN (('run', ${run}), ('execution', ${execution ?? null}))
+      AND request_id IS NOT NULL
+    LIMIT 1
+  `;
+  return row?.request_id ?? undefined;
+}, Effect.orDie);
+
+const putRun = Effect.fnUntraced(function* (
+  records: NotebookRecords,
+  run: typeof Schemas.Run.Type,
+) {
+  const key = yield* requestForRun(records, run.id);
+  yield* records.put(Runs, run, key);
+  if (key !== undefined) {
+    yield* Once.updateRun(key, run);
+  }
+});
+
 // Snapshots can list a running execution before the result it will replace.
 // Only a completed execution of the same cell can be the previous result.
 const putExecution = Effect.fnUntraced(function* (
@@ -77,8 +115,9 @@ const putExecution = Effect.fnUntraced(function* (
   execution: typeof Schemas.Execution.Type,
 ) {
   const state = execution.state;
+  const key = yield* requestForRun(records, execution.run_id, execution.id);
   if (execution.cell_id === null) {
-    yield* records.put(Executions, execution);
+    yield* records.put(Executions, execution, key);
     return;
   }
 
@@ -100,7 +139,7 @@ const putExecution = Effect.fnUntraced(function* (
     }
   }
 
-  yield* records.put(Executions, execution);
+  yield* records.put(Executions, execution, key);
   if (state.status !== "completed") {
     return;
   }
@@ -141,7 +180,7 @@ const applyRun = Effect.fnUntraced(function* (
     run.state.status === "completed" ||
     (stored.state.status === "queued" && run.state.status === "running")
   ) {
-    yield* records.put(Runs, { ...stored, state: run.state });
+    yield* putRun(records, { ...stored, state: run.state });
   }
 });
 
@@ -219,9 +258,39 @@ const startedAt = (state: typeof Schemas.RunState.Type | typeof Schemas.Executio
   if (state.status === "queued") {
     return null;
   }
-
   return state.started_at;
 };
+
+const completeRun = (
+  records: NotebookRecords,
+  run: typeof Schemas.Run.Type,
+  completedAt: typeof Schemas.Timestamp.Type,
+  outcome: typeof Schemas.RunOutcome.Type,
+) =>
+  putRun(records, {
+    ...run,
+    state: {
+      status: "completed",
+      started_at: startedAt(run.state),
+      completed_at: completedAt,
+      outcome,
+    },
+  });
+
+/** Fails a submission only while the host is still waiting for the run to start. */
+export const reject = Effect.fnUntraced(function* (
+  records: NotebookRecords,
+  id: typeof Schemas.RunId.Type,
+  message: string,
+  completedAt: typeof Schemas.Timestamp.Type,
+) {
+  const current = yield* records.get(Runs, id);
+  if (Option.isNone(current) || current.value.state.status !== "queued") {
+    return;
+  }
+
+  yield* completeRun(records, current.value, completedAt, { kind: "failed", message });
+});
 
 /**
  * Closes pending inputs, executions and runs in that order.
@@ -289,14 +358,6 @@ export const settle = Effect.fn("Notebook.Executions.settle")(function* (
       continue;
     }
 
-    yield* records.put(Runs, {
-      ...run,
-      state: {
-        status: "completed",
-        started_at: startedAt(state),
-        completed_at: end.ended_at,
-        outcome: runOutcome,
-      },
-    });
+    yield* completeRun(records, run, end.ended_at, runOutcome);
   }
 });

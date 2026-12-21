@@ -42,7 +42,7 @@ const layerDependencies = (layer: Layer.Layer<Runtimes.Service>) =>
   );
 
 const createNotebook = Effect.fnUntraced(function* (
-  nextStart: Effect.Effect<FakeRuntimes.StartCommand>,
+  runtimes: Effect.Success<ReturnType<typeof FakeRuntimes.make>>,
 ) {
   const client = yield* Notebook.Client;
   const host = yield* Host.Service;
@@ -65,7 +65,7 @@ const createNotebook = Effect.fnUntraced(function* (
   // Wait for the host to publish the ready runtime before returning the command.
   const startRuntime = Effect.gen(function* () {
     yield* client.Start({ id, key: "start" });
-    const first = yield* nextStart;
+    const first = yield* runtimes.nextStart;
     yield* Queue.offer(first.reports, readyReport);
     const startup = yield* Queue.takeN(events, 2);
     assert.containsSubset(startup[1], {
@@ -81,7 +81,19 @@ const createNotebook = Effect.fnUntraced(function* (
       Stream.runCollect,
     );
 
-  return { client, host, notebook, events, startRuntime, readRun };
+  // Block acceptance in the fake so only the first request reaches the backend.
+  const queueTwoRuns = Effect.gen(function* () {
+    const start = yield* startRuntime;
+    yield* host.registerNotebook({ ...notebook, operations: ["runtime.execute", "runtime.stop"] });
+    const first = { id, key: "first", code: "1" };
+    const second = { id, key: "second", code: "2" };
+    yield* client.Execute(first);
+    const submitted = yield* runtimes.nextExecute;
+    yield* client.Execute(second);
+    return { start, first, second, submitted };
+  });
+
+  return { client, host, notebook, events, startRuntime, readRun, queueTwoRuns };
 });
 
 const makeContext = Effect.fnUntraced(function* (options?: FakeRuntimes.Options) {
@@ -90,7 +102,7 @@ const makeContext = Effect.fnUntraced(function* (options?: FakeRuntimes.Options)
     Layer.provideMerge(Host.layer, layerDependencies(runtimes.layer)),
   );
 
-  const opened = yield* Effect.provideContext(createNotebook(runtimes.nextStart), services);
+  const opened = yield* Effect.provideContext(createNotebook(runtimes), services);
   const catalog = Context.get(services, Catalog.Client);
   const sql = Context.get(services, SqlClient.SqlClient);
 
@@ -302,7 +314,7 @@ it.effect("a rebuilt host follows an unlisted runtime and resumes its restart", 
     );
 
     const first = yield* Effect.gen(function* () {
-      const ctx = yield* createNotebook(runtimes.nextStart);
+      const ctx = yield* createNotebook(runtimes);
       const command = yield* ctx.startRuntime;
       const sql = Context.get(services, SqlClient.SqlClient);
       const pending = yield* sql`SELECT runtime FROM host_runtime_requests`;
@@ -508,10 +520,8 @@ const makeCellRun = (command: FakeRuntimes.StartCommand) => {
     preview: null,
     type: null,
   });
-  const results = [
-    record({ event: "output", data: { output } }),
-    record({ event: "variable", data: { variable } }),
-  ];
+  const outputReport = record({ event: "output", data: { output } });
+  const variableReport = record({ event: "variable", data: { variable } });
 
   const completed = {
     status: "completed",
@@ -525,8 +535,301 @@ const makeCellRun = (command: FakeRuntimes.StartCommand) => {
     record({ event: "run", data: { run: { ...run, state: completed } } }),
   ];
 
-  return { run, execution, input, variable, reports, results, completedExecution, completion };
+  return {
+    run,
+    execution,
+    input,
+    variable,
+    reports,
+    outputReport,
+    variableReport,
+    completedExecution,
+    completed,
+    completion,
+  };
 };
+
+it.effect("cell runs wait for scratch submissions and keep the accepted document", () =>
+  Effect.gen(function* () {
+    const accept = yield* Latch.make();
+    const ctx = yield* makeContext({ acceptExecute: accept.await });
+    const id = ctx.notebook.id;
+    const start = yield* ctx.startRuntime;
+    const a = Schemas.CellId.make("a");
+    const b = Schemas.CellId.make("b");
+    const edit = yield* ctx.client.Edit({
+      id,
+      key: "create-cells",
+      changes: [
+        { kind: "create_cell", cell: { id: a, code: "x" } },
+        { kind: "create_cell", cell: { id: b, code: "x = 42" } },
+        { kind: "set_order", base_etag: "*", order: [b, a] },
+      ],
+    });
+    yield* ctx.host.registerNotebook({ ...ctx.notebook, operations: ["runtime.execute"] });
+    const scratch = yield* ctx.client.Execute({ id, key: "scratch", code: "print(1)" });
+    const command = yield* ctx.runtimes.nextExecute;
+    assert.containsSubset(command, { runtime: start.runtime, run: scratch });
+    assert.deepStrictEqual(scratch.origin, { kind: "code", code: "print(1)" });
+
+    const version = yield* Effect.fromNullishOr(edit.cells[a]);
+    const request = { id, key: "run", cells: [{ id: a, etag: version.etag }] };
+    const denied = yield* Effect.flip(ctx.client.Run(request));
+    assert.strictEqual(denied._tag, "ForbiddenProblem");
+
+    yield* ctx.host.registerNotebook({
+      ...ctx.notebook,
+      operations: ["notebook.edit", "runtime.run"],
+    });
+    const run = yield* ctx.client.Run(request);
+    yield* ctx.client.Edit({
+      id,
+      key: "replace",
+      changes: [{ kind: "replace_cell", base_etag: "*", cell: { id: a, code: "x + 1" } }],
+    });
+    assertEvents(yield* Queue.takeN(ctx.events, 2), [
+      {
+        event: "run",
+        data: { request_id: "scratch", run: { id: scratch.id, state: { status: "queued" } } },
+      },
+      {
+        event: "run",
+        data: { request_id: "run", run: { id: run.id, state: { status: "queued" } } },
+      },
+    ]);
+    assert.strictEqual(yield* ctx.runtimes.pendingRunCount, 0);
+    yield* accept.open;
+    const submitted = yield* ctx.runtimes.nextRun;
+    assertEvents(yield* ctx.readRun(run.id), [
+      { event: "run", data: { run, request_id: request.key } },
+      { event: "ready" },
+    ]);
+    assert.deepStrictEqual(run.origin, { kind: "cells", cell_ids: [a] });
+    assert.deepStrictEqual(submitted.run, run);
+    assert.deepStrictEqual(yield* ctx.client.Run(request), run);
+    assert.deepStrictEqual(
+      submitted.cells.map((cell) => [cell.id, cell.code]),
+      [
+        [b, "x = 42"],
+        [a, "x"],
+      ],
+    );
+
+    const changed = yield* Effect.flip(
+      ctx.client.Run({ ...request, key: "changed", cells: [{ id: b }, ...request.cells] }),
+    );
+    assert.containsSubset(changed, {
+      _tag: "PreconditionFailedProblem",
+      index: 1,
+      cell: { id: a, code: "x + 1" },
+    });
+  }),
+);
+
+it.effect("stop cancels queued work even if the runtime rejects the in-flight command", () =>
+  Effect.gen(function* () {
+    const accept = yield* Latch.make();
+    const ctx = yield* makeContext({
+      acceptExecute: Effect.andThen(
+        accept.await,
+        Effect.fail(new Runtimes.Unavailable({ message: "Stopping" })),
+      ),
+    });
+    const runs = yield* ctx.queueTwoRuns;
+    yield* ctx.client.Stop({ id: ctx.notebook.id, key: "stop" });
+    yield* ctx.runtimes.nextStop;
+    yield* accept.open;
+    yield* TestClock.adjust(0);
+    assert.strictEqual(yield* ctx.runtimes.pendingExecuteCount, 0);
+    yield* Queue.offer(runs.start.reports, stoppedReport);
+    yield* Stream.fromQueue(ctx.events).pipe(
+      Stream.takeUntil(
+        (event) => event.event === "runtime" && event.data.runtime.state.status === "ended",
+      ),
+      Stream.runDrain,
+    );
+    for (const request of [runs.first, runs.second]) {
+      const retry = yield* ctx.client.Execute(request);
+      assert.containsSubset(retry.state, { outcome: { kind: "cancelled" } });
+    }
+  }),
+);
+
+it.effect("an exit fails runs still waiting for acceptance", () =>
+  Effect.gen(function* () {
+    const ctx = yield* makeContext({ acceptExecute: Effect.never });
+    const runs = yield* ctx.queueTwoRuns;
+    yield* Queue.offer(
+      runs.start.reports,
+      Runtimes.Report.cases.Exited.make({ message: "Lost the kernel" }),
+    );
+    yield* Stream.fromQueue(ctx.events).pipe(
+      Stream.takeUntil((event) => event.event === "runtime"),
+      Stream.runDrain,
+    );
+    for (const request of [runs.first, runs.second]) {
+      const retry = yield* ctx.client.Execute(request);
+      assert.containsSubset(retry.state, {
+        outcome: { kind: "failed", message: "Lost the kernel" },
+      });
+    }
+  }),
+);
+
+it.effect("closing a host fails unsent runs and leaves submitted work with the runtime", () =>
+  Effect.gen(function* () {
+    const runtimes = yield* FakeRuntimes.make({ acceptExecute: Effect.never });
+    const services = yield* Layer.build(layerDependencies(runtimes.layer));
+    const provideFreshHost = Effect.provide(
+      Layer.provide(Host.layer, Layer.succeedContext(services)),
+      { local: true },
+    );
+
+    const runs = yield* Effect.gen(function* () {
+      const ctx = yield* createNotebook(runtimes);
+      return yield* ctx.queueTwoRuns;
+    }).pipe(Effect.scoped, provideFreshHost);
+
+    yield* Effect.gen(function* () {
+      const client = yield* Notebook.Client;
+      const lost = yield* client.Execute(runs.second);
+      assert.containsSubset(lost.state, { outcome: { kind: "failed" }, started_at: null });
+      const run = runs.submitted.run;
+      const running = { ...run, state: { status: "running", started_at: run.created_at } } as const;
+      yield* Queue.offer(runs.start.reports, record({ event: "run", data: { run: running } }));
+      yield* client.Events({ id: runs.first.id, run: run.id }).pipe(
+        Stream.takeUntil(
+          (event) => event.event === "run" && event.data.run.state.status === "running",
+        ),
+        Stream.runDrain,
+      );
+      assert.deepStrictEqual(yield* client.Execute(runs.first), running);
+      const next = yield* client.Execute({ ...runs.first, key: "third", code: "3" });
+      assert.strictEqual((yield* runtimes.nextExecute).run.id, next.id);
+    }).pipe(provideFreshHost);
+  }),
+);
+
+it.effect("a rejected run stays failed when the report stream closes during a save", () =>
+  Effect.gen(function* () {
+    const reject = yield* Latch.make();
+    const saving = yield* Latch.make();
+    const release = yield* Latch.make();
+    const runtimes = yield* FakeRuntimes.make({
+      acceptExecute: Effect.andThen(
+        reject.await,
+        Effect.fail(new Runtimes.Unavailable({ message: "Queue full" })),
+      ),
+    });
+
+    const storage = Layer.succeed(Host.Storage, {
+      loadNotebook: () => Effect.die("Unexpected load"),
+      saveNotebook: () => Effect.andThen(saving.open, release.await),
+    });
+    const services = yield* Layer.build(
+      Layer.provide(Host.layer, [layerDependencies(runtimes.layer), storage]),
+    );
+    const ctx = yield* Effect.provideContext(createNotebook(runtimes), services);
+    yield* ctx.host.registerNotebook({
+      ...ctx.notebook,
+      operations: ["runtime.start", "runtime.execute", "notebook.save"],
+    });
+    const request = { id: ctx.notebook.id, key: "scratch", code: "1" };
+    const missing = yield* Effect.flip(ctx.client.Execute(request));
+    assert.strictEqual(missing._tag, "NoRuntimeProblem");
+
+    const start = yield* ctx.startRuntime;
+    const queued = yield* ctx.client.Execute(request);
+    yield* runtimes.nextExecute;
+
+    yield* Effect.forkScoped(ctx.client.Save({ id: ctx.notebook.id, key: "save" }));
+    yield* saving.await;
+    yield* reject.open;
+    yield* TestClock.adjust(0);
+    yield* Queue.end(start.reports);
+    yield* TestClock.adjust(0);
+    yield* release.open;
+
+    const changes = yield* Queue.takeN(ctx.events, 2);
+    const retry = yield* ctx.client.Execute(request);
+    assert.containsSubset(retry, {
+      id: queued.id,
+      state: {
+        status: "completed",
+        started_at: null,
+        outcome: { kind: "failed", message: "Queue full" },
+      },
+    });
+    assertEvents(changes, [
+      { event: "run", data: { run: queued } },
+      { event: "run", data: { run: retry, request_id: request.key } },
+    ]);
+    const snapshot = yield* ctx.readRun(queued.id);
+    assert.deepStrictEqual(snapshot[0].data, { run: retry });
+  }),
+);
+
+it.effect("early reports advance the original run and retries survive result removal", () =>
+  Effect.gen(function* () {
+    const ctx = yield* makeContext({ acceptExecute: Effect.never });
+    const command = yield* ctx.startRuntime;
+    const id = ctx.notebook.id;
+    yield* ctx.host.registerNotebook({ ...ctx.notebook, operations: ["runtime.execute"] });
+    const request = { id, key: "scratch", code: "42" };
+    const run = yield* ctx.client.Execute(request);
+    yield* ctx.runtimes.nextExecute;
+    const work = makeCellRun(command);
+    const execution = {
+      ...work.completedExecution,
+      run_id: run.id,
+      cell_id: null,
+    };
+    const running = { ...run, state: work.run.state };
+    const completed = { ...run, state: work.completed };
+    yield* Queue.offerAll(command.reports, [
+      record({ event: "run", data: { run: { ...work.run, id: run.id } } }),
+      record({ event: "run", data: { run } }),
+      record({ event: "execution", data: { execution } }),
+      work.outputReport,
+      record({ event: "run", data: { run: completed } }),
+      record({ event: "run", data: { run: running } }),
+      record({ event: "run.removed", data: { id: run.id } }),
+      record({ event: "execution.removed", data: { id: execution.id } }),
+    ]);
+    const changes = yield* Queue.takeN(ctx.events, 7);
+    assertEvents(changes, [
+      { event: "run", data: { run } },
+      { event: "run", data: { run: running } },
+      { event: "execution" },
+      { event: "output" },
+      { event: "run", data: { run: completed } },
+      { event: "run.removed" },
+      { event: "execution.removed" },
+    ]);
+    for (const change of changes) {
+      assert.strictEqual(change.data.request_id, request.key, change.event);
+    }
+    assert.deepStrictEqual(yield* ctx.client.Execute(request), completed);
+  }),
+);
+
+it.effect("an earlier run cannot overwrite the reply for a reused key", () =>
+  Effect.gen(function* () {
+    const ctx = yield* makeContext();
+    const start = yield* ctx.startRuntime;
+    yield* ctx.host.registerNotebook({ ...ctx.notebook, operations: ["runtime.execute"] });
+    const request = { id: ctx.notebook.id, key: "scratch", code: "1" };
+    const first = yield* ctx.client.Execute(request);
+    yield* TestClock.adjust("5 minutes");
+    const second = yield* ctx.client.Execute(request);
+    assert.notStrictEqual(first.id, second.id);
+
+    const run = { ...first, state: { status: "running", started_at: first.created_at } } as const;
+    yield* Queue.offer(start.reports, record({ event: "run", data: { run } }));
+    yield* Queue.takeN(ctx.events, 3);
+    assert.deepStrictEqual(yield* ctx.client.Execute(request), second);
+  }),
+);
 
 it.effect("removing a run preserves results until the execution is removed", () =>
   Effect.gen(function* () {
@@ -546,7 +849,8 @@ it.effect("removing a run preserves results until the execution is removed", () 
     yield* Queue.offerAll(command.reports, [
       ...work.reports,
       record({ event: "console", data: { console: entry } }),
-      ...work.results,
+      work.outputReport,
+      work.variableReport,
       ...work.completion,
     ]);
     const changes = yield* Queue.takeN(ctx.events, 7);
@@ -585,7 +889,8 @@ it.effect("a rerun after restart keeps the old output until a replacement finish
 
     yield* Queue.offerAll(first.reports, [
       ...original.reports,
-      ...original.results,
+      original.outputReport,
+      original.variableReport,
       ...original.completion,
     ]);
     yield* Queue.takeN(ctx.events, 6);

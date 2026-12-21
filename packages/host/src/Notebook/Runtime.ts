@@ -4,7 +4,17 @@
  */
 import type * as Protocol from "@marimo-team/host-protocol";
 import { Problems, Schemas } from "@marimo-team/host-protocol";
-import { Array, DateTime, Effect, Match, MutableHashMap, Option, Semaphore, Stream } from "effect";
+import {
+  Array,
+  DateTime,
+  Effect,
+  Match,
+  MutableHashMap,
+  Option,
+  Queue,
+  Semaphore,
+  Stream,
+} from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 
@@ -17,14 +27,28 @@ type RuntimeId = typeof Schemas.RuntimeId.Type;
 type Runtime = typeof Schemas.Runtime.Type;
 type Notebook = typeof Schemas.Notebook.Type;
 type NotebookRecords = Records.Interface<Protocol.Notebook.StreamEvent>;
-type Report = Runtimes.Report | Runtimes.Unavailable;
+type RunId = typeof Schemas.RunId.Type;
+
+type Submission = {
+  readonly run: RunId;
+  readonly send: Effect.Effect<void, Runtimes.Unavailable>;
+};
+
+type Rejected = {
+  readonly _tag: "Rejected";
+  readonly run: RunId;
+  readonly message: string;
+};
+
+type Report = Runtimes.Report | Runtimes.Unavailable | Rejected;
 
 type RuntimeRequestRow = {
   readonly request_id: string;
   readonly replacement: string | null;
 };
 
-type OpenNotebook = {
+/** Pairs a notebook with its writable stream. */
+export type OpenNotebook = {
   readonly notebook: Notebook;
   readonly records: NotebookRecords;
 };
@@ -46,6 +70,15 @@ const requireLive = Effect.fnUntraced(function* (records: NotebookRecords) {
   }
 
   return maybeRuntime.value;
+});
+
+const requireReady = Effect.fnUntraced(function* (opened: OpenNotebook) {
+  const runtime = yield* requireLive(opened.records);
+  if (runtime.state.status !== "ready") {
+    return yield* new Problems.ConflictProblem({ detail: "The runtime is not ready." });
+  }
+
+  return runtime;
 });
 
 /** Writes execution events directly and returns any runtime update for the caller to publish. */
@@ -92,6 +125,13 @@ const applyReport = (
       return ended({ kind: "failed", message });
     },
     "Runtimes.Unavailable": ({ message }) => ended({ kind: "failed", message }),
+    Rejected: ({ run, message }) =>
+      Effect.gen(function* () {
+        if (!stopping) {
+          yield* Executions.reject(records, run, message, yield* now);
+        }
+        return Option.none();
+      }),
     Record: ({ event }) =>
       Effect.as(Executions.applyEvent(records, { event, runtime, requestId }), Option.none()),
   });
@@ -101,7 +141,8 @@ const applyReport = (
  * Builds the runtime handlers and resumes subscriptions for active runtimes.
  *
  * Call the handlers inside the notebook's write transaction. Closing the
- * host scope ends its subscriptions without requesting a stop.
+ * host scope fails unsent submissions and leaves work already sent to the
+ * runtime for the next host to follow.
  */
 export const make = Effect.fnUntraced(function* (options: {
   readonly streamPrefix: string;
@@ -114,6 +155,7 @@ export const make = Effect.fnUntraced(function* (options: {
   const client = yield* SqlClient.SqlClient;
   const sql = client.withoutTransforms();
   const random = yield* SecureRandom.SecureRandom;
+  const nextRunId = Effect.provideService(Id.make("run"), SecureRandom.SecureRandom, random);
   const nextRuntimeId = Effect.provideService(Id.make("rt"), SecureRandom.SecureRandom, random);
 
   yield* Effect.orDie(sql`
@@ -137,7 +179,23 @@ export const make = Effect.fnUntraced(function* (options: {
     });
   });
 
-  const stopCommands = MutableHashMap.empty<RuntimeId, Effect.Effect<void>>();
+  const workers = MutableHashMap.empty<
+    RuntimeId,
+    {
+      readonly stop: Effect.Effect<void>;
+      readonly submissions: Queue.Queue<Submission>;
+    }
+  >();
+
+  const getWorker = Effect.fnUntraced(function* (id: RuntimeId) {
+    const worker = MutableHashMap.get(workers, id);
+    if (Option.isNone(worker)) {
+      return yield* new Problems.InternalProblem({
+        detail: "Lost contact with the notebook's runtime.",
+      });
+    }
+    return worker.value;
+  });
 
   const attach = Effect.fnUntraced(function* (
     { notebook, records }: OpenNotebook,
@@ -231,22 +289,53 @@ export const make = Effect.fnUntraced(function* (options: {
       Effect.forkIn(scope),
       Effect.asVoid,
     );
-    MutableHashMap.set(stopCommands, id, sendStop);
+    const submissions = yield* Queue.unbounded<Submission>();
+    const stop = Effect.andThen(Queue.clear(submissions), sendStop);
+    MutableHashMap.set(workers, id, { stop, submissions });
 
-    const consumeReports = backend.Reports({ runtime: id }).pipe(
-      Stream.onEnd(Effect.logError("Runtime report stream ended without Stopped or Exited")),
-      Stream.takeUntil(isTerminal),
-      Stream.runForEachArray((chunk) => applyReports(runtime, chunk)),
+    const publish = (reports: ReadonlyArray<Report>) => applyReports(runtime, reports);
+    const dispatch = Effect.forever(
+      Effect.gen(function* () {
+        const submission = yield* Queue.take(submissions);
+        yield* Effect.catch(submission.send, ({ message }) =>
+          Effect.uninterruptible(publish([{ _tag: "Rejected", run: submission.run, message }])),
+        );
+      }),
     );
+
+    // A writer can hold the worker until its afterCommit callback enqueues the run.
+    const detach = Effect.gen(function* () {
+      yield* Semaphore.withPermit(options.writeLock)(
+        Effect.sync(() => MutableHashMap.remove(workers, id)),
+      );
+      const unsent = yield* Queue.clear(submissions);
+      if (unsent.length > 0) {
+        yield* publish(
+          unsent.map(({ run }): Rejected => ({
+            _tag: "Rejected",
+            run,
+            message: "The host lost contact with the runtime before sending this run.",
+          })),
+        );
+      }
+    });
+
+    const consumeReports = backend
+      .Reports({ runtime: id })
+      .pipe(
+        Stream.onEnd(Effect.logError("Runtime report stream ended without Stopped or Exited")),
+        Stream.takeUntil(isTerminal),
+        Stream.runForEachArray(publish),
+      );
 
     yield* accepted.pipe(
       Effect.matchEffect({
-        onFailure: (error) => applyReports(runtime, [error]),
-        onSuccess: () => consumeReports,
+        onFailure: (error) => publish([error]),
+        onSuccess: () => Effect.raceFirst(consumeReports, dispatch),
       }),
       Effect.catchCause((cause) => Effect.logError("Runtime worker failed", cause)),
       Effect.annotateLogs({ runtimeId: id }),
-      Effect.ensuring(Effect.sync(() => MutableHashMap.remove(stopCommands, id))),
+      Effect.ensuring(detach),
       Effect.forkIn(scope),
     );
 
@@ -281,6 +370,41 @@ export const make = Effect.fnUntraced(function* (options: {
     return { runtime, started: true };
   });
 
+  const submit = Effect.fn("Notebook.submit")(function* (
+    opened: OpenNotebook,
+    runtime: Runtime,
+    request:
+      | {
+          readonly key: string;
+          readonly origin: typeof Schemas.RunCodeOrigin.Type;
+        }
+      | {
+          readonly key: string;
+          readonly origin: typeof Schemas.RunCellsOrigin.Type;
+          readonly cells: ReadonlyArray<typeof Schemas.Cell.Type>;
+        },
+  ) {
+    const worker = yield* getWorker(runtime.id);
+    const run = Schemas.Run.make({
+      id: Schemas.RunId.make(yield* nextRunId),
+      notebook_id: opened.notebook.id,
+      runtime_id: runtime.id,
+      origin: request.origin,
+      created_at: yield* now,
+      state: { status: "queued" },
+    });
+    yield* Executions.begin(opened.records, run, request.key);
+
+    let send: Submission["send"];
+    if ("cells" in request) {
+      send = backend.Run({ runtime: runtime.id, run, cells: request.cells });
+    } else {
+      send = backend.Execute({ runtime: runtime.id, run });
+    }
+    yield* sql.afterCommit(Effect.asVoid(Queue.offer(worker.submissions, { run: run.id, send })));
+    return run;
+  });
+
   const requestStop = Effect.fnUntraced(function* (
     records: NotebookRecords,
     request: {
@@ -291,13 +415,7 @@ export const make = Effect.fnUntraced(function* (options: {
   ) {
     const { runtime, key, replacement } = request;
 
-    const maybeStop = MutableHashMap.get(stopCommands, runtime.id);
-    if (Option.isNone(maybeStop)) {
-      return yield* new Problems.InternalProblem({
-        detail: "Lost contact with the notebook's runtime.",
-      });
-    }
-
+    const worker = yield* getWorker(runtime.id);
     let encodedReplacement: string | null = null;
     if (replacement) {
       encodedReplacement = yield* runtimeRecords.encode(replacement);
@@ -311,10 +429,10 @@ export const make = Effect.fnUntraced(function* (options: {
       return runtime;
     }
 
+    yield* sql.afterCommit(worker.stop);
     const stopping: Runtime = { ...runtime, state: { status: "stopping" } };
     yield* records.put(runtimeRecords, stopping, key);
     yield* Executions.cancelPendingInputs(records, key);
-    yield* sql.afterCommit(maybeStop.value);
 
     return stopping;
   });
@@ -325,10 +443,7 @@ export const make = Effect.fnUntraced(function* (options: {
   });
 
   const restart = Effect.fn("Notebook.restart")(function* (opened: OpenNotebook, key: string) {
-    const runtime = yield* requireLive(opened.records);
-    if (runtime.state.status !== "ready") {
-      return yield* new Problems.ConflictProblem({ detail: "Only a ready runtime can restart." });
-    }
+    const runtime = yield* requireReady(opened);
 
     const replacement = yield* makeRuntime(opened.notebook);
     yield* requestStop(opened.records, { runtime, key, replacement });
@@ -350,5 +465,5 @@ export const make = Effect.fnUntraced(function* (options: {
     return yield* records.remove(runtimeRecords, maybeRuntime.value.id, key);
   });
 
-  return { start, stop, restart, remove };
+  return { start, stop, restart, requireReady, submit, remove };
 });

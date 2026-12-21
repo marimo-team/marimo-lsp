@@ -66,6 +66,11 @@ type StreamEvent = Protocol.Notebook.StreamEvent;
 const streamPrefix = "notebook/";
 const streamName = (id: NotebookId) => streamPrefix + id;
 
+const readDocument = Effect.fnUntraced(function* (opened: Runtime.OpenNotebook) {
+  const record = Option.getOrThrow(yield* opened.records.get(Documents, opened.notebook.id));
+  return Document.fromRecords(record, yield* opened.records.all(Cells));
+});
+
 /**
  * Connects the notebook client to the catalog and its registration methods.
  *
@@ -191,7 +196,7 @@ export const layer = Layer.effectContext(
     // readers. A failed load leaves no partial snapshot behind.
     const openNotebook = Effect.fnUntraced(function* (
       id: NotebookId,
-      operation?: (typeof defaultOperations)[number],
+      operation?: (typeof defaultOperations)[number] | "runtime.run" | "runtime.execute",
     ) {
       const records = yield* makeRecords(id);
       const maybeStored = yield* records.get(Notebooks, id);
@@ -247,6 +252,25 @@ export const layer = Layer.effectContext(
       Restart: Effect.fnUntraced(function* ({ id, key }) {
         const opened = yield* openNotebook(id, "runtime.restart");
         return yield* runtimes.restart(opened, key);
+      }),
+      Run: Effect.fnUntraced(function* (payload) {
+        const opened = yield* openNotebook(payload.id, "runtime.run");
+        const runtime = yield* runtimes.requireReady(opened);
+        const document = yield* readDocument(opened);
+        const cells = yield* Document.cellsForRun(document, payload.cells);
+        return yield* runtimes.submit(opened, runtime, {
+          key: payload.key,
+          origin: { kind: "cells", cell_ids: payload.cells.map((cell) => cell.id) },
+          cells,
+        });
+      }),
+      Execute: Effect.fnUntraced(function* (payload) {
+        const opened = yield* openNotebook(payload.id, "runtime.execute");
+        const runtime = yield* runtimes.requireReady(opened);
+        return yield* runtimes.submit(opened, runtime, {
+          key: payload.key,
+          origin: { kind: "code", code: payload.code },
+        });
       }),
       Events: (payload) => {
         if (payload.cursor === "") {
@@ -315,12 +339,9 @@ export const layer = Layer.effectContext(
         return yield* records.clear;
       }),
       Edit: Effect.fnUntraced(function* (payload) {
-        const records = (yield* openNotebook(payload.id, "notebook.edit")).records;
-        const record = Option.getOrThrow(yield* records.get(Documents, payload.id));
-        const applied = yield* Document.apply(
-          Document.fromRecords(record, yield* records.all(Cells)),
-          payload.changes,
-        );
+        const opened = yield* openNotebook(payload.id, "notebook.edit");
+        const records = opened.records;
+        const applied = yield* Document.apply(yield* readDocument(opened), payload.changes);
         yield* Effect.forEach(
           applied.writes,
           Document.Write.$match({

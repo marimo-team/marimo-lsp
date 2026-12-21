@@ -29,7 +29,11 @@ export interface Kind<A> {
    * A record cannot change owners.
    */
   readonly owner?: (record: A) => Owner;
-  /** Identifies the run of a root record. Descendants inherit it and cannot change it. */
+  /**
+   * Identifies the run of a root record. Descendants inherit the run ID.
+   * Writes to descendants and removals inherit the request ID for that run
+   * unless the caller supplies one.
+   */
   readonly run?: (record: A) => string | undefined;
 }
 
@@ -103,7 +107,8 @@ export interface Opened<E> {
    * The initial events end with `ready`, whose ID is the cursor for this read.
    *
    * A snapshot lists owners before descendants and preserves write order
-   * at each depth. Snapshot records omit event IDs, timestamps and request IDs.
+   * at each depth. Snapshot records omit event IDs and timestamps. A run
+   * and its results carry the request ID while the run is in progress.
    *
    * A replay includes the latest version of each changed record, removals
    * and custom events in write order. If the host cannot resume, the first
@@ -408,8 +413,8 @@ export const make = Effect.fnUntraced(function* <
   });
 
   const getOwnerRun = Effect.fnUntraced(function* (owner: Owner) {
-    const [row] = yield* sql<Pick<Ownership, "run_id">>`
-      SELECT run_id
+    const [row] = yield* sql<Pick<EventRow, "run_id" | "request_id">>`
+      SELECT run_id, request_id
       FROM host_records
       WHERE stream = ${stream}
         AND kind = ${owner.kind}
@@ -420,7 +425,7 @@ export const make = Effect.fnUntraced(function* <
         new Error(`The ${owner.kind} ${owner.id} is not stored, so it owns nothing`),
       );
     }
-    return row.run_id;
+    return row;
   });
 
   const removeDescendants: (owner: Owner) => Effect.Effect<void, SqlError.SqlError> =
@@ -436,22 +441,31 @@ export const make = Effect.fnUntraced(function* <
     });
 
   const snapshot = Effect.fnUntraced(function* (filters: Filters | undefined) {
-    const rows = yield* sql<Ownership & Pick<EventRow, "kind" | "id"> & { readonly body: string }>`
-      SELECT kind, id, owner_kind, owner_id, run_id, body
-      FROM host_records
-      WHERE stream = ${stream}
-      ORDER BY sequence
+    const rows = yield* sql<
+      Ownership & Pick<EventRow, "kind" | "id" | "request_id"> & { readonly body: string }
+    >`
+      SELECT r.kind, r.id, r.owner_kind, r.owner_id, r.run_id, r.body, run.request_id
+      FROM host_records AS r
+      LEFT JOIN host_records AS run
+        ON run.stream = r.stream
+        AND run.kind = 'run'
+        AND run.id = r.run_id
+        AND json_extract(run.body, '$.state.status') != 'completed'
+      WHERE r.stream = ${stream}
+      ORDER BY r.sequence
     `;
     // The sort is stable, so records at one depth stay in the order they
     // were last written.
     const depth = makeDepthLookup(rows);
     return yield* Effect.forEach(
       rows.filter(matchesRow(filters)).toSorted((a, b) => depth(a) - depth(b)),
-      (row) =>
-        decodeEvent({
-          event: row.kind,
-          data: { [row.kind]: JSON.parse(row.body) },
-        }),
+      (row) => {
+        const data = { [row.kind]: JSON.parse(row.body) };
+        if (row.request_id !== null) {
+          data.request_id = row.request_id;
+        }
+        return decodeEvent({ event: row.kind, data });
+      },
     );
   });
 
@@ -502,8 +516,15 @@ export const make = Effect.fnUntraced(function* <
       const body = yield* kind.encode(record);
       const id = kind.id(record);
       const owner = kind.owner?.(record);
-      const run = owner === undefined ? (kind.run?.(record) ?? null) : yield* getOwnerRun(owner);
-      const request = requestId ?? null;
+      let run = kind.run?.(record) ?? null;
+      let request = requestId ?? null;
+      if (owner) {
+        const parent = yield* getOwnerRun(owner);
+        run = parent.run_id;
+        if (run !== null) {
+          request ??= parent.request_id;
+        }
+      }
       const position = yield* nextPosition;
       const time = yield* now;
       // Readers rely on stable ownership and run membership. SQLite's IS
@@ -544,16 +565,19 @@ export const make = Effect.fnUntraced(function* <
     }, atomic),
 
     remove: Effect.fn("Records.remove")(function* (kind, id, requestId) {
-      const [row] = yield* sql<Pick<EventRow, "run_id">>`
+      const [row] = yield* sql<Pick<EventRow, "run_id" | "request_id">>`
         DELETE FROM host_records
         WHERE stream = ${stream}
           AND kind = ${kind.name}
           AND id = ${id}
-        RETURNING run_id
+        RETURNING run_id, request_id
       `;
       if (row === undefined) return false;
       yield* removeDescendants({ kind: kind.name, id });
-      const request = requestId ?? null;
+      let request = requestId ?? null;
+      if (row.run_id !== null) {
+        request ??= row.request_id;
+      }
       const position = yield* nextPosition;
       const time = yield* now;
       yield* sql`

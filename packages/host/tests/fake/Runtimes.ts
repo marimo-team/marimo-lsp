@@ -4,20 +4,21 @@
  */
 import type { Schemas } from "@marimo-team/host-protocol";
 import { type Cause, Effect, Layer, MutableHashMap, Option, Queue, Stream } from "effect";
+import type { Rpc, RpcGroup } from "effect/rpc";
 
 import * as Runtimes from "../../src/Runtimes/Rpcs.ts";
 
+type Commands = Rpc.ByTag<RpcGroup.Rpcs<typeof Runtimes.Rpcs>>;
 type RuntimeId = typeof Schemas.RuntimeId.Type;
 type ReportQueue = Queue.Queue<Runtimes.Report, Cause.Done>;
-export type StartCommand = {
-  readonly runtime: RuntimeId;
-  readonly notebook: typeof Schemas.Notebook.Type;
+export type StartCommand = Rpc.Payload<Commands["Start"]> & {
   readonly reports: ReportQueue;
 };
 
 const unexpectedCommand = () => Effect.die(new Error("Unexpected execution command"));
 
 export interface Options {
+  readonly acceptExecute?: Effect.Effect<void, Runtimes.Unavailable>;
   readonly acceptStart?: Effect.Effect<void, Runtimes.Unavailable>;
 }
 
@@ -30,6 +31,8 @@ export const make = (options: Options = {}) =>
   Effect.gen(function* () {
     const starts = yield* Queue.unbounded<StartCommand>();
     const stops = yield* Queue.unbounded<RuntimeId>();
+    const runs = yield* Queue.unbounded<Rpc.Payload<Commands["Run"]>>();
+    const executions = yield* Queue.unbounded<Rpc.Payload<Commands["Execute"]>>();
     const reportQueues = MutableHashMap.empty<RuntimeId, ReportQueue>();
 
     const handlers = Runtimes.Rpcs.toLayer({
@@ -49,8 +52,11 @@ export const make = (options: Options = {}) =>
 
         return Stream.fromQueue(maybeReports.value);
       },
-      Run: unexpectedCommand,
-      Execute: unexpectedCommand,
+      Run: (command) => Effect.asVoid(Queue.offer(runs, command)),
+      Execute: Effect.fnUntraced(function* (command) {
+        yield* Queue.offer(executions, command);
+        yield* options.acceptExecute ?? Effect.void;
+      }),
       Cancel: unexpectedCommand,
       Interrupt: unexpectedCommand,
       Reply: unexpectedCommand,
@@ -60,6 +66,10 @@ export const make = (options: Options = {}) =>
       layer: Layer.provide(Runtimes.layerInProcess, handlers),
       nextStart: Queue.take(starts),
       nextStop: Queue.take(stops),
+      nextRun: Queue.take(runs),
+      nextExecute: Queue.take(executions),
+      pendingRunCount: Queue.size(runs),
+      pendingExecuteCount: Queue.size(executions),
       pendingStartCount: Queue.size(starts),
       pendingStopCount: Queue.size(stops),
     };
