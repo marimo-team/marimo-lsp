@@ -1,7 +1,7 @@
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import * as EffectVitest from "@effect/vitest";
-import * as Experimental from "@marimo-team/host-protocol/experimental";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import * as Protocol from "@marimo-team/host-protocol";
+import { Schemas } from "@marimo-team/host-protocol";
 import { Arbitrary, Cause, DateTime, Effect, Exit, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
@@ -385,10 +385,10 @@ it.layer(database, { buildPerTest: true })((it) => {
       const Consoles = Records.kind("console", Schemas.Console, {
         id: (console) => console.id,
       });
-      type StreamEvent = typeof Experimental.Notebook.StreamEvent.Type;
+      type StreamEvent = Protocol.Notebook.StreamEvent;
       const published: Array<StreamEvent> = [];
       const records = yield* Records.make("notebook/n", {
-        events: Experimental.Notebook.StreamEvent,
+        events: Protocol.Notebook.StreamEvent,
         publish: (written) =>
           Effect.sync(() => {
             published.push(written.event);

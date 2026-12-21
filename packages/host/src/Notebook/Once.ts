@@ -2,7 +2,7 @@
  * Handles retries of notebook writes using replies stored in SQLite.
  * @module
  */
-import * as Problems from "@marimo-team/host-protocol/Problems";
+import { Problems } from "@marimo-team/host-protocol";
 import { Clock, Duration, Effect, Function, PrimaryKey, Schema, Semaphore } from "effect";
 import { Digest } from "effect/crypto";
 import { type Rpc, RpcMiddleware } from "effect/rpc";

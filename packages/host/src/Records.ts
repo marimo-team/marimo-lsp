@@ -47,7 +47,7 @@ export interface Owner {
  *
  * @example
  * ```ts
- * import * as Schemas from "@marimo-team/host-protocol/Schemas";
+ * import { Schemas } from "@marimo-team/host-protocol";
  * import * as Records from "./Records.ts";
  *
  * const Notebooks = Records.kind("notebook", Schemas.Notebook, {

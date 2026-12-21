@@ -6,8 +6,8 @@
  * runtime runs and how to reach it by ID. Commands return on acceptance.
  * Progress and results arrive in order on that runtime's `Reports` stream.
  */
-import * as Notebook from "@marimo-team/host-protocol/Notebook";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import * as Protocol from "@marimo-team/host-protocol";
+import { Schemas } from "@marimo-team/host-protocol";
 import { Context, Layer, Schema } from "effect";
 import { Rpc, type RpcClient, RpcGroup, RpcTest } from "effect/rpc";
 
@@ -22,12 +22,12 @@ const eventNames = Schema.Literals([
   "execution.removed",
   "console.removed",
   "variable.removed",
-] satisfies ReadonlyArray<Notebook.StreamEvent["event"]>);
+] satisfies ReadonlyArray<Protocol.Notebook.StreamEvent["event"]>);
 const isExecutionEvent = Schema.is(eventNames);
-type Member = (typeof Notebook.StreamEvent.members)[number];
+type Member = (typeof Protocol.Notebook.StreamEvent.members)[number];
 
 const ExecutionEvent = Schema.Union(
-  Notebook.StreamEvent.members.filter(
+  Protocol.Notebook.StreamEvent.members.filter(
     (member): member is Extract<Member, { Type: { event: typeof eventNames.Type } }> =>
       isExecutionEvent(member.fields.event.ast.literal),
   ),

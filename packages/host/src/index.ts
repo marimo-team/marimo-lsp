@@ -20,7 +20,7 @@
  * ```ts
  * import { SqliteClient } from "@effect/sql-sqlite-node";
  * import * as Host from "@marimo-team/host";
- * import * as Schemas from "@marimo-team/host-protocol/Schemas";
+ * import { Schemas } from "@marimo-team/host-protocol";
  * import { Effect, Layer } from "effect";
  * import { Digest, SecureRandom } from "effect/crypto";
  *

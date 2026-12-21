@@ -8,15 +8,15 @@
  *
  * Call these functions inside the notebook's write transaction.
  */
-import type * as Experimental from "@marimo-team/host-protocol/experimental";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import type * as Protocol from "@marimo-team/host-protocol";
+import { Schemas } from "@marimo-team/host-protocol";
 import { Effect, Match } from "effect";
 
 import * as Records from "../Records.ts";
 import type * as Runtimes from "../Runtimes/Rpcs.ts";
 import type * as Storage from "../Storage.ts";
 
-type NotebookRecords = Records.Interface<typeof Experimental.Notebook.StreamEvent.Type>;
+type NotebookRecords = Records.Interface<Protocol.Notebook.StreamEvent>;
 type RuntimeId = typeof Schemas.RuntimeId.Type;
 type Item = Pick<typeof Schemas.Output.Type, "id" | "execution_id">;
 

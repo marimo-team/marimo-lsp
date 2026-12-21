@@ -9,9 +9,8 @@
  * transaction. The host then publishes the changes and updates the catalog.
  * A catalog failure leaves the committed notebook intact.
  */
-import * as Experimental from "@marimo-team/host-protocol/experimental";
-import * as Problems from "@marimo-team/host-protocol/Problems";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import * as Protocol from "@marimo-team/host-protocol";
+import { Problems, Schemas } from "@marimo-team/host-protocol";
 import { Array, Context, Effect, Equal, HashMap, Layer, Option, Semaphore, Stream } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { type RpcClient, type RpcGroup, RpcTest } from "effect/rpc";
@@ -62,7 +61,7 @@ const Documents = Records.kind("document", Schemas.Document, {
 const Cells = Records.kind("cell", Schemas.Cell, { id: (cell) => cell.id });
 
 type NotebookId = typeof Schemas.NotebookId.Type;
-type StreamEvent = typeof Experimental.Notebook.StreamEvent.Type;
+type StreamEvent = Protocol.Notebook.StreamEvent;
 
 const streamPrefix = "notebook/";
 const streamName = (id: NotebookId) => streamPrefix + id;
@@ -117,7 +116,7 @@ export const layer = Layer.effectContext(
     // Use the notebook database even when the caller supplies a different SQL client.
     const makeRecords = (id: NotebookId, onWrite = publish) =>
       Records.make(streamName(id), {
-        events: Experimental.Notebook.StreamEvent,
+        events: Protocol.Notebook.StreamEvent,
         publish: onWrite,
       }).pipe(
         Effect.provideService(SqlClient.SqlClient, sql),

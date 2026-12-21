@@ -2,7 +2,7 @@
  * Lets a test observe runtime commands and send reports before or after acceptance.
  * @module
  */
-import type * as Schemas from "@marimo-team/host-protocol/Schemas";
+import type { Schemas } from "@marimo-team/host-protocol";
 import { type Cause, Effect, Layer, MutableHashMap, Option, Queue, Stream } from "effect";
 
 import * as Runtimes from "../../src/Runtimes/Rpcs.ts";

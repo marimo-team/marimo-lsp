@@ -2,9 +2,8 @@
  * Defines the requests, replies and errors of the notebook protocol.
  * @module
  */
-import * as Experimental from "@marimo-team/host-protocol/experimental";
-import * as Problems from "@marimo-team/host-protocol/Problems";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import * as Protocol from "@marimo-team/host-protocol";
+import { Problems, Schemas } from "@marimo-team/host-protocol";
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 
@@ -168,13 +167,13 @@ export const Rpcs = RpcGroup.make(
         /** The last event ID processed with the same filters. */
         cursor: Schema.optional(Schema.String),
         /** Omit for all records and removals. An empty list selects only `ready` and `reset`. */
-        kinds: Schema.optional(Schema.Array(Experimental.Schemas.ObjectKind)),
+        kinds: Schema.optional(Schema.Array(Schemas.ObjectKind)),
         /** Restricts the stream to records belonging to this run. */
         run: Schema.optional(Schemas.RunId),
         /** The local host currently ignores attachment identity. */
         identity: Schema.optional(Schema.String),
       },
-      success: Experimental.Notebook.StreamEvent,
+      success: Protocol.Notebook.StreamEvent,
       error: Problems.Common,
       stream: true,
     }),

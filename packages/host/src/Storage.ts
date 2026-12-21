@@ -5,9 +5,8 @@
  * Provide this service to `Host.layer` when a file or another store supplies
  * the initial contents or needs a copy of explicitly saved revisions.
  */
-import type * as Experimental from "@marimo-team/host-protocol/experimental";
-import type * as Problems from "@marimo-team/host-protocol/Problems";
-import type * as Schemas from "@marimo-team/host-protocol/Schemas";
+import type * as Protocol from "@marimo-team/host-protocol";
+import type { Problems, Schemas } from "@marimo-team/host-protocol";
 import { Context, type Effect } from "effect";
 
 /** Describes the initial document and any results to restore when it opens. */
@@ -47,7 +46,7 @@ interface Interface {
    */
   readonly saveNotebook: (
     notebook: typeof Schemas.Notebook.Type,
-    snapshot: ReadonlyArray<Experimental.Notebook.StreamEvent>,
+    snapshot: ReadonlyArray<Protocol.Notebook.StreamEvent>,
     request: {
       readonly key: string;
       readonly decisions: typeof Schemas.SaveRequest.Type.decisions;

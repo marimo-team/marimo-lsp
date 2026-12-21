@@ -2,9 +2,8 @@
  * Manages the runtime attached to each notebook.
  * @module
  */
-import type * as Experimental from "@marimo-team/host-protocol/experimental";
-import * as Problems from "@marimo-team/host-protocol/Problems";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import type * as Protocol from "@marimo-team/host-protocol";
+import { Problems, Schemas } from "@marimo-team/host-protocol";
 import { Array, DateTime, Effect, Match, MutableHashMap, Option, Semaphore, Stream } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
@@ -17,7 +16,7 @@ import * as Executions from "./Executions.ts";
 type RuntimeId = typeof Schemas.RuntimeId.Type;
 type Runtime = typeof Schemas.Runtime.Type;
 type Notebook = typeof Schemas.Notebook.Type;
-type NotebookRecords = Records.Interface<typeof Experimental.Notebook.StreamEvent.Type>;
+type NotebookRecords = Records.Interface<Protocol.Notebook.StreamEvent>;
 type Report = Runtimes.Report | Runtimes.Unavailable;
 
 type RuntimeRequestRow = {
