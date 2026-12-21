@@ -19,8 +19,16 @@ type Runtime = typeof Schemas.Runtime.Type;
 type Notebook = typeof Schemas.Notebook.Type;
 type NotebookRecords = Records.Interface<typeof Experimental.Notebook.StreamEvent.Type>;
 type Report = Runtimes.Report | Runtimes.Unavailable;
-type RuntimeRequestRow = { readonly request_id: string; readonly replacement: string | null };
-type OpenNotebook = { readonly notebook: Notebook; readonly records: NotebookRecords };
+
+type RuntimeRequestRow = {
+  readonly request_id: string;
+  readonly replacement: string | null;
+};
+
+type OpenNotebook = {
+  readonly notebook: Notebook;
+  readonly records: NotebookRecords;
+};
 
 const isTerminal = Runtimes.Report.isAnyOf(["Stopped", "Exited"]);
 
@@ -44,8 +52,12 @@ const requireLive = Effect.fnUntraced(function* (records: NotebookRecords) {
 /** Writes execution events directly and returns any runtime update for the caller to publish. */
 const applyReport = (
   records: NotebookRecords,
-  { runtime, report }: { readonly runtime: Runtime; readonly report: Report },
+  options: {
+    readonly runtime: Runtime;
+    readonly report: Report;
+  },
 ) => {
+  const { runtime, report } = options;
   const stopping = runtime.state.status === "stopping";
 
   const update = (state: typeof Schemas.RuntimeState.Type, version = runtime.marimo_version) =>
@@ -129,8 +141,13 @@ export const make = Effect.fnUntraced(function* (options: {
 
   const attach = Effect.fnUntraced(function* (
     { notebook, records }: OpenNotebook,
-    { runtime, key }: { readonly runtime: Runtime; readonly key: string },
+    request: {
+      readonly runtime: Runtime;
+      readonly key: string;
+    },
   ): Effect.fn.Return<void> {
+    const { runtime, key } = request;
+
     yield* Effect.orDie(sql`INSERT INTO host_runtime_requests (runtime, request_id)
       VALUES (${runtime.id}, ${key})`);
     yield* records.put(runtimeRecords, runtime, key);

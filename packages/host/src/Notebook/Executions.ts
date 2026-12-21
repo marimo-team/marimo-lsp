@@ -66,7 +66,10 @@ export const restore = Effect.fnUntraced(function* (
  */
 export const applyEvent = (
   records: NotebookRecords,
-  options: { readonly event: Runtimes.ExecutionEvent; readonly stopping: boolean },
+  options: {
+    readonly event: Runtimes.ExecutionEvent;
+    readonly stopping: boolean;
+  },
 ) =>
   Match.value(options.event).pipe(
     Match.discriminatorsExhaustive("event")({
@@ -143,7 +146,10 @@ const startedAt = (state: typeof Schemas.RunState.Type | typeof Schemas.Executio
  */
 export const settle = Effect.fn("Notebook.Executions.settle")(function* (
   records: NotebookRecords,
-  options: { readonly runtimeId: RuntimeId; readonly end: typeof Schemas.RuntimeEnded.Type },
+  options: {
+    readonly runtimeId: RuntimeId;
+    readonly end: typeof Schemas.RuntimeEnded.Type;
+  },
 ) {
   yield* cancelPendingInputs(records);
 
