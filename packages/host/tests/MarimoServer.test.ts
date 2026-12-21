@@ -192,6 +192,67 @@ it.live(
 );
 
 it.live(
+  "reactive executions keep the kernel revision until the edited cell runs",
+  () =>
+    Effect.gen(function* () {
+      const ctx = yield* startNotebook;
+      const id = ctx.id;
+      const a = Schemas.CellId.make("a");
+      const b = Schemas.CellId.make("b");
+      const c = Schemas.CellId.make("c");
+      const initial = yield* ctx.client.Edit({
+        id,
+        key: "create-cells",
+        changes: [
+          { kind: "create_cell", cell: { id: a, code: "x = 1" } },
+          { kind: "create_cell", cell: { id: b, code: "x + 1" } },
+          { kind: "create_cell", cell: { id: c, code: "x * 2" } },
+        ],
+      });
+      const run = yield* ctx.client.Run({
+        id,
+        key: "all",
+        cells: [{ id: a }, { id: b }, { id: c }],
+      });
+      yield* ctx.eventsUntilComplete(run);
+
+      // Python gives both spellings of c the same fingerprint.
+      const edited = yield* ctx.client.Edit({
+        id,
+        key: "edit",
+        changes: [
+          { kind: "replace_cell", base_etag: "*", cell: { id: a, code: "x = 2" } },
+          { kind: "replace_cell", base_etag: "*", cell: { id: b, code: "x + 100" } },
+          { kind: "replace_cell", base_etag: "*", cell: { id: c, code: "x*2" } },
+        ],
+      });
+
+      const partial = yield* ctx.client.Run({ id, key: "partial", cells: [{ id: a }] });
+      const results = yield* ctx.eventsUntilComplete(partial);
+      const executions = results
+        .filter((event) => event.event === "execution")
+        .map((event) => event.data.execution);
+      for (const cell of [b, c]) {
+        const dependent = executions.filter((execution) => execution.cell_id === cell);
+        assert.isNotEmpty(dependent);
+        for (const execution of dependent) {
+          assert.strictEqual(execution.code_fingerprint, initial.cells[cell]?.code_fingerprint);
+        }
+      }
+
+      const explicit = yield* ctx.client.Run({ id, key: "explicit", cells: [{ id: c }] });
+      const updated = yield* ctx.eventsUntilComplete(explicit);
+      assert.containsSubset(updated, [
+        {
+          event: "execution",
+          data: { execution: { cell_id: c, code_fingerprint: edited.cells[c]?.code_fingerprint } },
+        },
+      ]);
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  45_000,
+);
+
+it.live(
   "cancelling during document sync wins even if the server rejects the edit",
   () => {
     const editing = Promise.withResolvers<void>();

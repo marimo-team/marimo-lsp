@@ -121,3 +121,53 @@ it.effect("a kernel-initiated run keeps its identity and dependencies without a 
     });
   }).pipe(Effect.provide(Digest.layerWebCrypto)),
 );
+
+it.effect("nested code without known source gets its own stable host fingerprint", () =>
+  Effect.gen(function* () {
+    const records = Records.make({ notebook, runtime, serverRuntime });
+    const run = Schemas.Run.make({
+      id: Schemas.RunId.make("host-run"),
+      notebook_id: notebook,
+      runtime_id: runtime,
+      origin: { kind: "code", code: "await run_child()" },
+      created_at: Schemas.Timestamp.make("2026-12-21T12:00:00Z"),
+      state: { status: "queued" },
+    });
+    const accepted = { ...run, id: Schemas.RunId.make("server-run"), runtime_id: serverRuntime };
+    yield* records.trackRun({ _tag: "Execute", runtime, run }, Effect.succeed(accepted));
+
+    const parent = { ...execution, run_id: accepted.id, runtime_id: serverRuntime, cell_id: null };
+    const submitted = yield* records.translate({
+      event: "execution",
+      id: "1",
+      data: { execution: parent },
+    });
+    assert(submitted?._tag === "Record" && submitted.event.event === "execution");
+    const parentFingerprint = submitted.event.data.execution.code_fingerprint;
+
+    const child = {
+      ...parent,
+      id: Schemas.ExecutionId.make("child"),
+      caused_by_id: parent.id,
+      code_fingerprint: Schemas.CodeFingerprint.make("py-ast-v1:child"),
+    };
+    const nested = yield* records.translate({
+      event: "execution",
+      id: "2",
+      data: { execution: child },
+    });
+    assert(nested?._tag === "Record" && nested.event.event === "execution");
+    const childFingerprint = nested.event.data.execution.code_fingerprint;
+    assert.notEqual(childFingerprint, parentFingerprint);
+    assert.notEqual(childFingerprint, child.code_fingerprint);
+
+    const inline = { ...child, id: Schemas.ExecutionId.make("inline"), cell_id: a };
+    const repeated = yield* records.translate({
+      event: "execution",
+      id: "3",
+      data: { execution: inline },
+    });
+    assert(repeated?._tag === "Record" && repeated.event.event === "execution");
+    assert.strictEqual(repeated.event.data.execution.code_fingerprint, childFingerprint);
+  }).pipe(Effect.provide(Digest.layerWebCrypto)),
+);

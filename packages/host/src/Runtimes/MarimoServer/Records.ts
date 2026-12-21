@@ -13,6 +13,7 @@ type RunId = typeof Schemas.RunId.Type;
 type ExecutionId = typeof Schemas.ExecutionId.Type;
 type ItemId = typeof Schemas.ItemId.Type;
 type CellId = typeof Schemas.CellId.Type;
+type Execution = typeof Schemas.Execution.Type;
 type Fingerprint = typeof Schemas.CodeFingerprint.Type;
 type RunCommand = Extract<Runtimes.Command, { _tag: "Run" | "Execute" }>;
 type ControlCommand = Extract<Runtimes.Command, { _tag: "Cancel" | "Interrupt" | "Reply" }>;
@@ -54,8 +55,9 @@ export function make(options: {
   const serverInputIds = new Map<ItemId, ItemId>();
   const submissions = new Map<string, RunCommand>();
 
-  const cellSources = new Map<CellId, string>();
-  const fingerprints = new Map<ExecutionId, Fingerprint>();
+  const serverCells = new Map<CellId, typeof Schemas.Cell.Type>();
+  const kernelFingerprints = new Map<CellId, { server: Fingerprint; host: Fingerprint }>();
+  const executionFingerprints = new Map<ExecutionId, Fingerprint>();
   const cancellations = new Map<string, string>();
 
   const bindRun = (serverId: RunId, hostId: RunId) => {
@@ -106,9 +108,51 @@ export function make(options: {
     execution_id: hostExecutionId(value.execution_id),
   });
 
-  const translateExecution = Effect.fnUntraced(function* (
-    execution: typeof Schemas.Execution.Type,
+  const resolveFingerprint = Effect.fnUntraced(function* (
+    execution: Execution,
+    submission: RunCommand | undefined,
   ) {
+    const cellId = execution.cell_id;
+    const server = execution.code_fingerprint;
+    const origin = submission?.run.origin;
+
+    if (cellId === null) {
+      if (execution.caused_by_id === null && origin?.kind === "code") {
+        return (yield* Code.identify(origin.code)).fingerprint;
+      }
+    } else {
+      // A formatting edit can change the host fingerprint while preserving
+      // Python's. Prefer the submitted source only for explicitly requested cells.
+      if (
+        execution.caused_by_id === null &&
+        submission?._tag === "Run" &&
+        origin?.kind === "cells" &&
+        origin.cell_ids.includes(cellId)
+      ) {
+        const cell = submission.cells.find((cell) => cell.id === cellId);
+        if (cell) {
+          kernelFingerprints.set(cellId, { server, host: cell.code_fingerprint });
+          return cell.code_fingerprint;
+        }
+      }
+
+      const previous = kernelFingerprints.get(cellId);
+      if (previous?.server === server) return previous.host;
+
+      const cell = serverCells.get(cellId);
+      if (cell?.code_fingerprint === server && cell.code !== null) {
+        const host = (yield* Code.identify(cell.code)).fingerprint;
+        kernelFingerprints.set(cellId, { server, host });
+        return host;
+      }
+    }
+
+    // Nested commands can execute source the host never received. Give it
+    // a stable identity that cannot match a document's source fingerprint.
+    return Schemas.CodeFingerprint.make(`runtime-sha256:${yield* Code.sha256(server)}`);
+  });
+
+  const translateExecution = Effect.fnUntraced(function* (execution: Execution) {
     const id = hostExecutionId(execution.id);
     const run = execution.run_id && hostRunIds.get(execution.run_id);
     if (!run) {
@@ -116,29 +160,10 @@ export function make(options: {
     }
 
     // A later edit must not change the fingerprint of an execution already in progress.
-    let fingerprint = fingerprints.get(id);
+    let fingerprint = executionFingerprints.get(id);
     if (!fingerprint) {
-      const submission = submissions.get(run);
-      if (execution.cell_id !== null) {
-        if (submission?._tag === "Run") {
-          fingerprint = submission.cells.find(
-            (cell) => cell.id === execution.cell_id,
-          )?.code_fingerprint;
-        }
-        // Scratch code and runtime-initiated runs can trigger a cell on the server.
-        const source = cellSources.get(execution.cell_id);
-        if (!fingerprint && source !== undefined) {
-          fingerprint = (yield* Code.identify(source)).fingerprint;
-        }
-      } else if (submission?.run.origin.kind === "code") {
-        fingerprint = (yield* Code.identify(submission.run.origin.code)).fingerprint;
-      }
-      if (!fingerprint) {
-        return yield* new Unavailable({
-          message: "The server did not provide the executed source.",
-        });
-      }
-      fingerprints.set(id, fingerprint);
+      fingerprint = yield* resolveFingerprint(execution, submissions.get(run));
+      executionFingerprints.set(id, fingerprint);
     }
 
     let state = execution.state;
@@ -202,16 +227,13 @@ export function make(options: {
       case "reset":
         return yield* new Unavailable({ message: "The server lost the runtime." });
 
-      case "cell": {
-        const cell = event.data.cell;
-        if (cell.code !== null) {
-          cellSources.set(cell.id, cell.code);
-        }
+      case "cell":
+        serverCells.set(event.data.cell.id, event.data.cell);
         return undefined;
-      }
 
       case "cell.removed":
-        cellSources.delete(event.data.id);
+        serverCells.delete(event.data.id);
+        kernelFingerprints.delete(event.data.id);
         return undefined;
 
       case "run": {
@@ -254,7 +276,7 @@ export function make(options: {
 
       case "execution.removed": {
         const id = hostExecutionId(event.data.id);
-        fingerprints.delete(id);
+        executionFingerprints.delete(id);
         return record({ event: "execution.removed", data: { id } });
       }
 
