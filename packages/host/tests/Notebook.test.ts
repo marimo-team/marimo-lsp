@@ -1,8 +1,7 @@
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import * as EffectVitest from "@effect/vitest";
-import type * as Experimental from "@marimo-team/host-protocol/experimental";
-import * as Problems from "@marimo-team/host-protocol/Problems";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import type * as Protocol from "@marimo-team/host-protocol";
+import { Problems, Schemas } from "@marimo-team/host-protocol";
 import { Context, Effect, Exit, Fiber, Latch, Layer, Queue, Result, Schema, Stream } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
@@ -28,7 +27,7 @@ type Client = typeof Notebook.Client.Service;
 type NotebookId = typeof Schemas.NotebookId.Type;
 const missingId = Schemas.NotebookId.make("missing");
 
-type Event = typeof Experimental.Notebook.StreamEvent.Type;
+type Event = Protocol.Notebook.StreamEvent;
 
 /** Formats events for snapshots, omitting timestamps and cursors that vary across runs. */
 const lines = (events: ReadonlyArray<Event>) =>

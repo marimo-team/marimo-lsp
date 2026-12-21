@@ -2,8 +2,7 @@
  * Manages the projects and notebooks a host advertises to clients.
  * @module
  */
-import type * as Problems from "@marimo-team/host-protocol/Problems";
-import type * as Schemas from "@marimo-team/host-protocol/Schemas";
+import type { Problems, Schemas } from "@marimo-team/host-protocol";
 import { Context, type Effect } from "effect";
 
 /**

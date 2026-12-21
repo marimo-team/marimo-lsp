@@ -1,7 +1,7 @@
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import * as EffectVitest from "@effect/vitest";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
-import { Context, Effect, Exit, Latch, Layer, Queue, Stream } from "effect";
+import { Schemas } from "@marimo-team/host-protocol";
+import { Array, Context, Effect, Exit, Latch, Layer, Queue, Stream } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
@@ -57,7 +57,8 @@ const createNotebook = Effect.fnUntraced(function* (
     operations: ["notebook.create"],
   });
   const notebook = yield* client.Create({ id, project, name: "Notebook", key: "create" });
-  const events = yield* Stream.toQueue(client.Events({ id, kinds: ["runtime"] }), { capacity: 16 });
+  const kinds = ["runtime", "run", "execution", "output", "console", "variable", "input"] as const;
+  const events = yield* Stream.toQueue(client.Events({ id, kinds }), { capacity: 16 });
   const snapshot = yield* Queue.take(events);
   assert.strictEqual(snapshot.event, "ready");
 
@@ -74,7 +75,13 @@ const createNotebook = Effect.fnUntraced(function* (
     return first;
   });
 
-  return { client, host, notebook, events, startRuntime };
+  const readRun = (run: typeof Schemas.RunId.Type) =>
+    client.Events({ id, run }).pipe(
+      Stream.takeUntil((event) => event.event === "ready"),
+      Stream.runCollect,
+    );
+
+  return { client, host, notebook, events, startRuntime, readRun };
 });
 
 const makeContext = Effect.fnUntraced(function* (options?: FakeRuntimes.Options) {
@@ -436,5 +443,337 @@ it.effect("rolling back a start receipt leaves no runtime or command", () =>
 
     const command = yield* ctx.runtimes.nextStart;
     assert.strictEqual(command.runtime, result.runtime.id);
+  }),
+);
+
+const record = (event: Runtimes.ExecutionEvent) => Runtimes.Report.cases.Record.make({ event });
+
+const makeCellRun = (command: FakeRuntimes.StartCommand) => {
+  const startedAt = Schemas.Timestamp.make("2026-12-21T12:00:00Z");
+  const run = Schemas.Run.make({
+    id: Schemas.RunId.make(`run_${command.runtime}`),
+    notebook_id: command.notebook.id,
+    runtime_id: command.runtime,
+    created_at: startedAt,
+    origin: { kind: "runtime" },
+    state: { status: "running", started_at: startedAt },
+  });
+  const execution = Schemas.Execution.make({
+    id: Schemas.ExecutionId.make(`execution_${command.runtime}`),
+    runtime_id: command.runtime,
+    run_id: run.id,
+    cell_id: Schemas.CellId.make("cell"),
+    caused_by_id: null,
+    code_fingerprint: Schemas.CodeFingerprint.make("source-sha256:abc"),
+    created_at: startedAt,
+    state: { status: "running", started_at: startedAt },
+  });
+  const input = Schemas.Input.make({
+    id: Schemas.ItemId.make(`input_${command.runtime}`),
+    execution_id: execution.id,
+    seq: 0,
+    prompt: "Name?",
+    password: false,
+    status: "pending",
+  });
+  const reports = [
+    record({
+      event: "run",
+      id: "inner",
+      data: { run, request_id: "inner", time: startedAt },
+    }),
+    record({ event: "execution", data: { execution } }),
+  ];
+
+  const output = Schemas.Output.make({
+    id: Schemas.ItemId.make(`output_${command.runtime}`),
+    execution_id: execution.id,
+    media: { mimetype: "text/plain", data: "42" },
+  });
+  const variable = Schemas.Variable.make({
+    id: Schemas.ItemId.make(`variable_${command.runtime}`),
+    execution_id: execution.id,
+    name: "x",
+    revision: { execution_id: execution.id, update: 0 },
+    preview: null,
+    type: null,
+  });
+  const results = [
+    record({ event: "output", data: { output } }),
+    record({ event: "variable", data: { variable } }),
+  ];
+
+  const completed = {
+    status: "completed",
+    started_at: startedAt,
+    completed_at: startedAt,
+    outcome: { kind: "succeeded" },
+  } as const;
+  const completedExecution = { ...execution, state: { ...completed, depends_on: {} } };
+  const completion = [
+    record({ event: "execution", data: { execution: completedExecution } }),
+    record({ event: "run", data: { run: { ...run, state: completed } } }),
+  ];
+
+  return { run, execution, input, variable, reports, results, completedExecution, completion };
+};
+
+it.effect("removing a run preserves results until the execution is removed", () =>
+  Effect.gen(function* () {
+    const ctx = yield* makeContext();
+    const command = yield* ctx.startRuntime;
+    const work = makeCellRun(command);
+    const executionId = work.execution.id;
+
+    const entry = Schemas.Console.make({
+      id: Schemas.ItemId.make("console"),
+      execution_id: executionId,
+      seq: 0,
+      content: { kind: "text", stream: "stdout", text: "Hello" },
+    });
+    const readRun = ctx.readRun(work.run.id);
+
+    yield* Queue.offerAll(command.reports, [
+      ...work.reports,
+      record({ event: "console", data: { console: entry } }),
+      ...work.results,
+      ...work.completion,
+    ]);
+    const changes = yield* Queue.takeN(ctx.events, 7);
+    assert.isString(changes[0].id);
+    assert.isString(changes[0].data.time);
+    assert.notStrictEqual(changes[0].id, "inner");
+    assert.notStrictEqual(changes[0].data.time, work.run.created_at);
+    assert.strictEqual(changes[0].data.request_id, undefined);
+
+    const results = yield* readRun;
+    const kinds = Array.map(results, (event) => event.event);
+    assert.sameMembers(kinds, ["run", "execution", "output", "console", "variable", "ready"]);
+
+    yield* Queue.offerAll(command.reports, [
+      record({ event: "console.removed", data: { id: entry.id } }),
+      record({ event: "variable.removed", data: { id: work.variable.id } }),
+      record({ event: "run.removed", data: { id: work.run.id } }),
+    ]);
+    yield* Queue.takeN(ctx.events, 3);
+    const retained = yield* readRun;
+    assertEvents(retained, [{ event: "execution" }, { event: "output" }, { event: "ready" }]);
+
+    const removal = record({ event: "execution.removed", data: { id: executionId } });
+    yield* Queue.offer(command.reports, removal);
+    yield* Queue.take(ctx.events);
+    const cleared = yield* readRun;
+    assertEvents(cleared, [{ event: "ready" }]);
+  }),
+);
+
+it.effect("a rerun after restart keeps the old output until a replacement finishes", () =>
+  Effect.gen(function* () {
+    const ctx = yield* makeContext();
+    const first = yield* ctx.startRuntime;
+    const original = makeCellRun(first);
+
+    yield* Queue.offerAll(first.reports, [
+      ...original.reports,
+      ...original.results,
+      ...original.completion,
+    ]);
+    yield* Queue.takeN(ctx.events, 6);
+
+    yield* ctx.client.Restart({ id: ctx.notebook.id, key: "restart" });
+    yield* Queue.offer(first.reports, stoppedReport);
+    const second = yield* ctx.runtimes.nextStart;
+    const next = makeCellRun(second);
+    const attempt = Schemas.Execution.make({
+      ...next.execution,
+      id: Schemas.ExecutionId.make("attempt"),
+      state: { status: "queued" },
+    });
+    const skipped = Schemas.Execution.make({
+      ...attempt,
+      state: {
+        status: "completed",
+        started_at: null,
+        completed_at: next.run.created_at,
+        depends_on: {},
+        outcome: { kind: "skipped", reason: "superseded", message: "Edited", related: [] },
+      },
+    });
+    yield* Queue.offerAll(second.reports, [
+      readyReport,
+      record({ event: "run", data: { run: { ...next.run, state: { status: "queued" } } } }),
+      record({ event: "execution", data: { execution: attempt } }),
+      record({ event: "execution", data: { execution: skipped } }),
+      ...next.reports,
+    ]);
+    const rerun = yield* Stream.fromQueue(ctx.events).pipe(
+      Stream.dropWhile((event) => event.event !== "run"),
+      Stream.takeUntil(
+        (event) => event.event === "execution" && event.data.execution.id === next.execution.id,
+      ),
+      Stream.runCollect,
+    );
+    assertEvents(rerun, [
+      { event: "run" },
+      { event: "variable.removed", data: { id: original.variable.id } },
+      { event: "execution", data: { execution: attempt } },
+      { event: "execution", data: { execution: skipped } },
+      { event: "execution.removed", data: { id: attempt.id } },
+      { event: "run" },
+      { event: "execution", data: { execution: next.execution } },
+    ]);
+
+    const retained = yield* ctx.readRun(original.run.id);
+    assert.containsSubset(retained, [{ data: { output: { media: { data: "42" } } } }]);
+
+    yield* Queue.offerAll(second.reports, [
+      record({ event: "execution.removed", data: { id: attempt.id } }),
+      ...next.completion,
+    ]);
+    const finished = yield* Stream.fromQueue(ctx.events).pipe(
+      Stream.takeUntil((event) => event.event === "run"),
+      Stream.runCollect,
+    );
+    assertEvents(finished, [
+      { event: "execution", data: { execution: next.completedExecution } },
+      { event: "execution.removed", data: { id: original.execution.id } },
+      { event: "run" },
+    ]);
+  }),
+);
+
+it.effect("a crash retires only the previous result when a snapshot lists the rerun first", () =>
+  Effect.gen(function* () {
+    const ctx = yield* makeContext();
+    const command = yield* ctx.startRuntime;
+    const work = makeCellRun(command);
+    const previous = Schemas.Execution.make({
+      ...work.completedExecution,
+      id: Schemas.ExecutionId.make("previous"),
+      run_id: Schemas.RunId.make("previous"),
+    });
+    const otherCell = Schemas.Execution.make({
+      ...previous,
+      id: Schemas.ExecutionId.make("other"),
+      cell_id: Schemas.CellId.make("other"),
+    });
+
+    yield* Queue.offerAll(command.reports, [
+      Runtimes.Report.cases.Reset.make({}),
+      ...work.reports,
+      record({ event: "execution", data: { execution: previous } }),
+      record({ event: "execution", data: { execution: otherCell } }),
+      Runtimes.Report.cases.Exited.make({ message: "Kernel crashed" }),
+    ]);
+    yield* Stream.fromQueue(ctx.events).pipe(
+      Stream.takeUntil((event) => event.event === "runtime"),
+      Stream.runDrain,
+    );
+
+    const executions = yield* ctx.client.Events({ id: ctx.notebook.id, kinds: ["execution"] }).pipe(
+      Stream.takeWhile((event) => event.event !== "ready"),
+      Stream.runCollect,
+    );
+    assert.lengthOf(executions, 2);
+    assert.containsSubset(executions, [
+      { data: { execution: otherCell } },
+      { data: { execution: { id: work.execution.id, state: { outcome: { kind: "failed" } } } } },
+    ]);
+  }),
+);
+
+it.effect("an exit closes prompts, fails running work and cancels queued executions", () =>
+  Effect.gen(function* () {
+    const ctx = yield* makeContext();
+    const command = yield* ctx.startRuntime;
+    const work = makeCellRun(command);
+    const queuedExecution = Schemas.Execution.make({
+      ...work.execution,
+      id: Schemas.ExecutionId.make("queued"),
+      cell_id: Schemas.CellId.make("next"),
+      state: { status: "queued" },
+    });
+
+    yield* Queue.offerAll(command.reports, [
+      ...work.reports,
+      record({ event: "execution", data: { execution: queuedExecution } }),
+      record({ event: "input", data: { input: work.input } }),
+      Runtimes.Report.cases.Exited.make({ message: "Kernel crashed" }),
+    ]);
+    yield* Queue.takeN(ctx.events, 4);
+    const changes = yield* Queue.takeN(ctx.events, 5);
+    assert.containsSubset(changes[0], { event: "input", data: { input: { status: "cancelled" } } });
+
+    const failed = {
+      status: "completed",
+      started_at: work.run.created_at,
+      outcome: { kind: "failed", error: { kind: "internal", message: "Kernel crashed" } },
+    };
+    const cancelled = { status: "completed", started_at: null, outcome: { kind: "cancelled" } };
+    assert.containsSubset(changes.slice(1, 3), [
+      { data: { execution: { id: work.execution.id, state: failed } } },
+      { data: { execution: { id: queuedExecution.id, state: cancelled } } },
+    ]);
+
+    const outcome = { kind: "failed", message: "Kernel crashed" };
+    assertEvents(changes.slice(3), [
+      { event: "run", data: { run: { state: { status: "completed", outcome } } } },
+      { event: "runtime", data: { runtime: { state: { status: "ended" } } } },
+    ]);
+  }),
+);
+
+it.effect("restart cancels prompts and preserves results across a reset", () =>
+  Effect.gen(function* () {
+    const ctx = yield* makeContext();
+    const first = yield* ctx.startRuntime;
+    const original = makeCellRun(first);
+    yield* Queue.offerAll(first.reports, [
+      ...original.reports,
+      record({ event: "input", data: { input: original.input } }),
+    ]);
+    yield* Queue.takeN(ctx.events, 3);
+
+    yield* ctx.client.Restart({ id: ctx.notebook.id, key: "restart" });
+    const stopping = yield* Queue.takeN(ctx.events, 2);
+    assert.containsSubset(stopping[1].data, {
+      request_id: "restart",
+      input: { status: "cancelled" },
+    });
+
+    const input = { ...original.input, id: Schemas.ItemId.make("late"), seq: 1 };
+    yield* Queue.offerAll(first.reports, [
+      record({ event: "input", data: { input } }),
+      stoppedReport,
+    ]);
+    const latePrompt = yield* Queue.take(ctx.events);
+    assert.containsSubset(latePrompt.data, { input: { id: input.id, status: "cancelled" } });
+
+    const second = yield* ctx.runtimes.nextStart;
+    const next = makeCellRun(second);
+    yield* Queue.offerAll(second.reports, [
+      readyReport,
+      ...next.reports,
+      Runtimes.Report.cases.Reset.make({}),
+      record({ event: "run", data: { run: next.run } }),
+    ]);
+    const reset = yield* Stream.fromQueue(ctx.events).pipe(
+      Stream.dropWhile((event) => event.event !== "execution.removed"),
+      Stream.take(3),
+      Stream.runCollect,
+    );
+    assertEvents(reset, [
+      { event: "execution.removed", data: { id: next.execution.id } },
+      { event: "run.removed", data: { id: next.run.id } },
+      { event: "run", data: { run: next.run } },
+    ]);
+
+    const snapshot = yield* ctx.readRun(original.run.id);
+    const cancelled = { status: "completed", outcome: { kind: "cancelled" } };
+    assert.containsSubset(snapshot, [
+      { data: { execution: { state: cancelled } } },
+      { data: { run: { state: cancelled } } },
+      { data: { input: { id: original.input.id, status: "cancelled" } } },
+    ]);
   }),
 );

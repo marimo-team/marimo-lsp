@@ -1,8 +1,7 @@
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import * as EffectVitest from "@effect/vitest";
-import * as Protocol from "@marimo-team/host-protocol/Host";
-import * as Problems from "@marimo-team/host-protocol/Problems";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import * as Protocol from "@marimo-team/host-protocol";
+import { Problems, Schemas } from "@marimo-team/host-protocol";
 import { Context, Effect, Layer, Redacted, Schema, Stream } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Sse } from "effect/encoding";
@@ -24,8 +23,8 @@ const it = EffectVitest.makeMethods(Vitest.it);
 const expect = Vitest.expect;
 
 const testAuth = Layer.succeed(
-  Protocol.HostToken,
-  Protocol.HostToken.of({
+  Protocol.Host.HostToken,
+  Protocol.Host.HostToken.of({
     hostToken: (next, { credential }) =>
       Redacted.value(credential) === "test"
         ? next

@@ -9,9 +9,8 @@
  * transaction. The host then publishes the changes and updates the catalog.
  * A catalog failure leaves the committed notebook intact.
  */
-import * as Experimental from "@marimo-team/host-protocol/experimental";
-import * as Problems from "@marimo-team/host-protocol/Problems";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import * as Protocol from "@marimo-team/host-protocol";
+import { Problems, Schemas } from "@marimo-team/host-protocol";
 import { Array, Context, Effect, Equal, HashMap, Layer, Option, Semaphore, Stream } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { type RpcClient, type RpcGroup, RpcTest } from "effect/rpc";
@@ -21,6 +20,7 @@ import * as Catalog from "./Catalog.ts";
 import * as Host from "./Host.ts";
 import * as Id from "./Id.ts";
 import * as Document from "./Notebook/Document.ts";
+import * as Executions from "./Notebook/Executions.ts";
 import { make as makeOnce, Once } from "./Notebook/Once.ts";
 import { defaultOperations } from "./Notebook/Operations.ts";
 import { Rpcs } from "./Notebook/Rpcs.ts";
@@ -59,21 +59,9 @@ const Documents = Records.kind("document", Schemas.Document, {
   id: (document) => document.notebook_id,
 });
 const Cells = Records.kind("cell", Schemas.Cell, { id: (cell) => cell.id });
-const Executions = Records.kind("execution", Schemas.Execution, {
-  id: (execution) => execution.id,
-  run: (execution) => execution.run_id ?? undefined,
-});
-const Outputs = Records.kind("output", Schemas.Output, {
-  id: (output) => output.id,
-  owner: (output) => ({ kind: "execution", id: output.execution_id }),
-});
-const Console = Records.kind("console", Schemas.Console, {
-  id: (entry) => entry.id,
-  owner: (entry) => ({ kind: "execution", id: entry.execution_id }),
-});
 
 type NotebookId = typeof Schemas.NotebookId.Type;
-type StreamEvent = typeof Experimental.Notebook.StreamEvent.Type;
+type StreamEvent = Protocol.Notebook.StreamEvent;
 
 const streamPrefix = "notebook/";
 const streamName = (id: NotebookId) => streamPrefix + id;
@@ -88,6 +76,7 @@ const streamName = (id: NotebookId) => streamPrefix + id;
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
     yield* Records.setup;
+    yield* Executions.setup;
     const catalog = yield* Catalog.Client;
     const catalogWriter = yield* Host.Service;
     const random = yield* SecureRandom.SecureRandom;
@@ -128,7 +117,7 @@ export const layer = Layer.effectContext(
     // Use the notebook database even when the caller supplies a different SQL client.
     const makeRecords = (id: NotebookId, onWrite = publish) =>
       Records.make(streamName(id), {
-        events: Experimental.Notebook.StreamEvent,
+        events: Protocol.Notebook.StreamEvent,
         publish: onWrite,
       }).pipe(
         Effect.provideService(SqlClient.SqlClient, sql),
@@ -240,10 +229,7 @@ export const layer = Layer.effectContext(
           ...document.record,
           saved_etag: contents.saved ? document.record.etag : null,
         });
-        for (const execution of contents.executions ?? [])
-          yield* initial.put(Executions, execution);
-        for (const output of contents.outputs ?? []) yield* initial.put(Outputs, output);
-        for (const entry of contents.console ?? []) yield* initial.put(Console, entry);
+        yield* Executions.restore(initial, contents);
       }
 
       return { records, notebook };

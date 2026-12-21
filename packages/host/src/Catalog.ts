@@ -6,10 +6,8 @@
  * Each listed notebook also publishes its runtime here so clients can
  * follow its status without opening the notebook.
  */
-import * as Experimental from "@marimo-team/host-protocol/experimental";
-import * as Protocol from "@marimo-team/host-protocol/Host";
-import * as Problems from "@marimo-team/host-protocol/Problems";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import * as Protocol from "@marimo-team/host-protocol";
+import { Problems, Schemas } from "@marimo-team/host-protocol";
 import { Array, Context, Effect, Equal, Layer, Option, Schema, Stream } from "effect";
 import { Rpc, type RpcClient, RpcGroup, RpcTest } from "effect/rpc";
 import { SqlClient } from "effect/sql";
@@ -34,9 +32,9 @@ const Rpcs = RpcGroup.make(
       /** The last event ID processed with the same filters. */
       cursor: Schema.optional(Schema.String),
       /** Omit for all records and removals. An empty list selects only `ready` and `reset`. */
-      kinds: Schema.optional(Schema.Array(Experimental.Schemas.ObjectKind)),
+      kinds: Schema.optional(Schema.Array(Schemas.ObjectKind)),
     },
-    success: Protocol.StreamEvent,
+    success: Protocol.Host.StreamEvent,
     error: Problems.InvalidRequestProblem,
     stream: true,
   }),
@@ -101,9 +99,9 @@ export const layer = Layer.effectContext(
     yield* Records.setup;
     const operations = ["notebook.create", ...defaultOperations];
 
-    const readers = Readers.make<typeof Protocol.StreamEvent.Type>();
+    const readers = Readers.make<Protocol.Host.StreamEvent>();
     const records = yield* Records.make("catalog", {
-      events: Protocol.StreamEvent,
+      events: Protocol.Host.StreamEvent,
       publish: readers.publish,
     });
 

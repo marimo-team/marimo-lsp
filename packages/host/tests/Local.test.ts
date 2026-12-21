@@ -3,7 +3,7 @@ import * as NodeHttp from "node:http";
 import { NodeHttpServer, NodeServices } from "@effect/platform-node";
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import * as EffectVitest from "@effect/vitest";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import { Schemas } from "@marimo-team/host-protocol";
 import { Context, Effect, FileSystem, Layer, Path, Schema, Sink, Stream } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Sse } from "effect/encoding";

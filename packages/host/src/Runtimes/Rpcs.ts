@@ -6,8 +6,8 @@
  * runtime runs and how to reach it by ID. Commands return on acceptance.
  * Progress and results arrive in order on that runtime's `Reports` stream.
  */
-import * as Notebook from "@marimo-team/host-protocol/Notebook";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import * as Protocol from "@marimo-team/host-protocol";
+import { Schemas } from "@marimo-team/host-protocol";
 import { Context, Layer, Schema } from "effect";
 import { Rpc, type RpcClient, RpcGroup, RpcTest } from "effect/rpc";
 
@@ -22,21 +22,24 @@ const eventNames = Schema.Literals([
   "execution.removed",
   "console.removed",
   "variable.removed",
-] satisfies ReadonlyArray<Notebook.StreamEvent["event"]>);
+] satisfies ReadonlyArray<Protocol.Notebook.StreamEvent["event"]>);
 const isExecutionEvent = Schema.is(eventNames);
-type Member = (typeof Notebook.StreamEvent.members)[number];
+type Member = (typeof Protocol.Notebook.StreamEvent.members)[number];
 
-/**
- * Selects the notebook records and removals that a runtime can produce.
- *
- * The host assigns the stream cursor, timestamp and originating request ID.
- */
 const ExecutionEvent = Schema.Union(
-  Notebook.StreamEvent.members.filter(
+  Protocol.Notebook.StreamEvent.members.filter(
     (member): member is Extract<Member, { Type: { event: typeof eventNames.Type } }> =>
       isExecutionEvent(member.fields.event.ast.literal),
   ),
 );
+
+/**
+ * A notebook event that adds, updates or removes a run, execution or item.
+ *
+ * The host assigns its own cursor, timestamp and request ID when applicable.
+ * It ignores these fields on incoming events.
+ */
+export type ExecutionEvent = typeof ExecutionEvent.Type;
 
 /** Describes a change to a runtime or its work. */
 export const Report = Schema.TaggedUnion({
@@ -44,7 +47,12 @@ export const Report = Schema.TaggedUnion({
   Starting: { message: Schema.NullOr(Schema.String) },
   /** The runtime accepts work and reports its marimo version if known. */
   Ready: { marimoVersion: Schema.NullOr(Schema.String) },
-  /** The runtime added, updated or removed a run, execution or item. */
+  /**
+   * The runtime added, updated or removed a record.
+   *
+   * Send each execution before its items, including in snapshots. The host
+   * uses the execution to find the run each item belongs to.
+   */
   Record: { event: ExecutionEvent },
   /** The next snapshot replaces this runtime's runs, executions and items. */
   Reset: {},

@@ -8,8 +8,7 @@
  * Use `make` for a new document or `fromRecords` to read a stored revision.
  * `apply` computes the next revision and the records changed by the edit.
  */
-import * as Problems from "@marimo-team/host-protocol/Problems";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import { Problems, Schemas } from "@marimo-team/host-protocol";
 import { Data, Effect, HashMap, Option } from "effect";
 import { Digest } from "effect/crypto";
 

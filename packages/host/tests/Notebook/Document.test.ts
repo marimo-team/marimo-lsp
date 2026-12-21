@@ -1,8 +1,7 @@
 import * as NodeChildProcess from "node:child_process";
 
 import * as EffectVitest from "@effect/vitest";
-import * as Problems from "@marimo-team/host-protocol/Problems";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import { Problems, Schemas } from "@marimo-team/host-protocol";
 import { Effect, HashMap, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import * as Vitest from "vite-plus/test";

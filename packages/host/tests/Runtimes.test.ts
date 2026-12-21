@@ -1,5 +1,5 @@
 import * as EffectVitest from "@effect/vitest";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import { Schemas } from "@marimo-team/host-protocol";
 import { Effect, Schema, Stream } from "effect";
 import * as Vitest from "vite-plus/test";
 

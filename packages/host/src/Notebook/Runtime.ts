@@ -2,9 +2,8 @@
  * Manages the runtime attached to each notebook.
  * @module
  */
-import type * as Experimental from "@marimo-team/host-protocol/experimental";
-import * as Problems from "@marimo-team/host-protocol/Problems";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import type * as Protocol from "@marimo-team/host-protocol";
+import { Problems, Schemas } from "@marimo-team/host-protocol";
 import { Array, DateTime, Effect, Match, MutableHashMap, Option, Semaphore, Stream } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
@@ -12,13 +11,23 @@ import { SqlClient } from "effect/sql";
 import * as Id from "../Id.ts";
 import * as Records from "../Records.ts";
 import * as Runtimes from "../Runtimes/Rpcs.ts";
+import * as Executions from "./Executions.ts";
 
 type RuntimeId = typeof Schemas.RuntimeId.Type;
 type Runtime = typeof Schemas.Runtime.Type;
 type Notebook = typeof Schemas.Notebook.Type;
-type NotebookRecords = Records.Interface<typeof Experimental.Notebook.StreamEvent.Type>;
+type NotebookRecords = Records.Interface<Protocol.Notebook.StreamEvent>;
 type Report = Runtimes.Report | Runtimes.Unavailable;
-type OpenNotebook = { readonly notebook: Notebook; readonly records: NotebookRecords };
+
+type RuntimeRequestRow = {
+  readonly request_id: string;
+  readonly replacement: string | null;
+};
+
+type OpenNotebook = {
+  readonly notebook: Notebook;
+  readonly records: NotebookRecords;
+};
 
 const isTerminal = Runtimes.Report.isAnyOf(["Stopped", "Exited"]);
 
@@ -39,31 +48,55 @@ const requireLive = Effect.fnUntraced(function* (records: NotebookRecords) {
   return maybeRuntime.value;
 });
 
-const transition = (runtime: Runtime, report: Report) => {
+/** Writes execution events directly and returns any runtime update for the caller to publish. */
+const applyReport = (
+  records: NotebookRecords,
+  options: {
+    readonly runtime: Runtime;
+    readonly report: Report;
+  },
+) => {
+  const { runtime, report } = options;
+  const stopping = runtime.state.status === "stopping";
+
   const update = (state: typeof Schemas.RuntimeState.Type, version = runtime.marimo_version) =>
     Effect.succeedSome({ ...runtime, state, marimo_version: version });
 
   const ended = (outcome: typeof Schemas.RuntimeOutcome.Type) =>
-    Effect.flatMap(now, (endedAt) => update({ status: "ended", ended_at: endedAt, outcome }));
+    Effect.gen(function* () {
+      const endedAt = yield* now;
+
+      return yield* update({ status: "ended", ended_at: endedAt, outcome });
+    });
 
   return Match.valueTags(report, {
-    Starting: ({ message }) =>
-      runtime.state.status === "starting"
-        ? update({ status: "starting", message })
-        : Effect.succeedNone,
-    Ready: ({ marimoVersion }) =>
-      runtime.state.status === "stopping"
-        ? Effect.succeedNone
-        : update({ status: "ready" }, marimoVersion),
+    Starting: ({ message }) => {
+      if (runtime.state.status !== "starting") {
+        return Effect.succeedNone;
+      }
+
+      return update({ status: "starting", message });
+    },
+    Ready: ({ marimoVersion }) => {
+      if (stopping) {
+        return Effect.succeedNone;
+      }
+
+      return update({ status: "ready" }, marimoVersion);
+    },
     Stopped: () => ended({ kind: "stopped" }),
-    // A kernel that exits during a requested shutdown counts as stopped.
-    Exited: ({ message }) =>
-      runtime.state.status === "stopping"
-        ? ended({ kind: "stopped" })
-        : ended({ kind: "failed", message }),
+    Exited: ({ message }) => {
+      // A kernel that exits during a requested shutdown counts as stopped.
+      if (stopping) {
+        return ended({ kind: "stopped" });
+      }
+
+      return ended({ kind: "failed", message });
+    },
     "Runtimes.Unavailable": ({ message }) => ended({ kind: "failed", message }),
-    Record: () => Effect.succeedNone,
-    Reset: () => Effect.succeedNone,
+    Record: ({ event }) =>
+      Effect.as(Executions.applyEvent(records, { event, stopping }), Option.none()),
+    Reset: () => Effect.as(Executions.reset(records, runtime.id), Option.none()),
   });
 };
 
@@ -107,8 +140,13 @@ export const make = Effect.fnUntraced(function* (options: {
 
   const attach = Effect.fnUntraced(function* (
     { notebook, records }: OpenNotebook,
-    { runtime, key }: { readonly runtime: Runtime; readonly key: string },
+    request: {
+      readonly runtime: Runtime;
+      readonly key: string;
+    },
   ): Effect.fn.Return<void> {
+    const { runtime, key } = request;
+
     yield* Effect.orDie(sql`INSERT INTO host_runtime_requests (runtime, request_id)
       VALUES (${runtime.id}, ${key})`);
     yield* records.put(runtimeRecords, runtime, key);
@@ -117,6 +155,7 @@ export const make = Effect.fnUntraced(function* (options: {
     );
   });
 
+  // Readers see a batch only after every change in it has committed.
   const applyReports = Effect.fn("Notebook.applyReports")(
     function* (runtime: Runtime, reports: ReadonlyArray<Report>) {
       const id = runtime.notebook_id;
@@ -127,21 +166,25 @@ export const make = Effect.fnUntraced(function* (options: {
       }
 
       let active = maybeRuntime.value;
-      const requests =
-        active.state.status === "ready"
-          ? []
-          : yield* sql<{ request_id: string; replacement: string | null }>`
-        SELECT request_id, replacement FROM host_runtime_requests WHERE runtime = ${runtime.id}`;
-      let maybeRequest = Array.head(requests);
+      let maybeRequest = Option.none<RuntimeRequestRow>();
+      if (active.state.status !== "ready") {
+        const requests = yield* sql<RuntimeRequestRow>`
+          SELECT request_id, replacement FROM host_runtime_requests WHERE runtime = ${runtime.id}`;
+        maybeRequest = Array.head(requests);
+      }
 
       for (const report of reports) {
-        const maybeNext = yield* transition(active, report);
-        if (Option.isNone(maybeNext)) {
+        const maybeNextRuntime = yield* applyReport(records, { runtime: active, report });
+        if (Option.isNone(maybeNextRuntime)) {
           continue;
         }
 
-        active = maybeNext.value;
-        const key = Option.isSome(maybeRequest) ? maybeRequest.value.request_id : undefined;
+        active = maybeNextRuntime.value;
+        if (active.state.status === "ended") {
+          yield* Executions.settle(records, { runtimeId: active.id, end: active.state });
+        }
+
+        const key = Option.getOrUndefined(maybeRequest)?.request_id;
         yield* records.put(runtimeRecords, active, key);
 
         if (Option.isNone(maybeRequest) || active.state.status === "starting") {
@@ -164,6 +207,7 @@ export const make = Effect.fnUntraced(function* (options: {
         break;
       }
     },
+    Effect.provideService(SqlClient.SqlClient, sql),
     sql.withTransaction,
     Semaphore.withPermit(options.writeLock),
     Effect.orDie,
@@ -202,7 +246,9 @@ export const make = Effect.fnUntraced(function* (options: {
       Effect.forkIn(scope),
     );
 
-    if (runtime.state.status === "stopping") yield* sendStop;
+    if (runtime.state.status === "stopping") {
+      yield* sendStop;
+    }
   });
 
   const stored = yield* Records.allInStreams(runtimeRecords, options.streamPrefix);
@@ -248,7 +294,11 @@ export const make = Effect.fnUntraced(function* (options: {
       });
     }
 
-    const encodedReplacement = replacement ? yield* runtimeRecords.encode(replacement) : null;
+    let encodedReplacement: string | null = null;
+    if (replacement) {
+      encodedReplacement = yield* runtimeRecords.encode(replacement);
+    }
+
     yield* Effect.orDie(sql`INSERT OR REPLACE INTO host_runtime_requests (runtime, request_id, replacement)
       VALUES (${runtime.id}, ${key}, ${encodedReplacement})`);
     if (runtime.state.status === "stopping") {
@@ -257,6 +307,7 @@ export const make = Effect.fnUntraced(function* (options: {
 
     const stopping: Runtime = { ...runtime, state: { status: "stopping" } };
     yield* records.put(runtimeRecords, stopping, key);
+    yield* Executions.cancelPendingInputs(records, key);
     yield* sql.afterCommit(maybeStop.value);
 
     return stopping;

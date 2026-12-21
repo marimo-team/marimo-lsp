@@ -1,6 +1,6 @@
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import * as EffectVitest from "@effect/vitest";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import { Schemas } from "@marimo-team/host-protocol";
 import { Effect, Layer, Stream } from "effect";
 import { SecureRandom } from "effect/crypto";
 import * as Vitest from "vite-plus/test";

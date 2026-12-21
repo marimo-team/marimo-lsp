@@ -2,9 +2,8 @@
  * Maps HTTP requests to the host catalog and notebook services.
  * @module
  */
-import * as Protocol from "@marimo-team/host-protocol/Host";
-import * as Problems from "@marimo-team/host-protocol/Problems";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import * as Protocol from "@marimo-team/host-protocol";
+import { Problems, Schemas } from "@marimo-team/host-protocol";
 import { Effect, Layer, Schema, Sink, Stream } from "effect";
 import { Digest } from "effect/crypto";
 import { Sse } from "effect/encoding";
@@ -15,7 +14,7 @@ import * as Catalog from "./Catalog.ts";
 import * as Notebook from "./Notebook.ts";
 
 export const prefix = "/api/marimo/v1";
-const api = Protocol.Api.prefix(prefix);
+const api = Protocol.Host.Api.prefix(prefix);
 const unsupportedOperation = () => Effect.fail(new Problems.UnsupportedOperationProblem());
 
 const parseKinds = Effect.fnUntraced(function* (kinds: string | undefined) {
@@ -174,12 +173,12 @@ const notebookRoutes = HttpApiBuilder.group(api, "Notebook", (handlers) =>
  * ```ts
  * import { SqliteClient } from "@effect/sql-sqlite-node";
  * import * as Host from "@marimo-team/host";
- * import type * as Protocol from "@marimo-team/host-protocol/Host";
+ * import type * as Protocol from "@marimo-team/host-protocol";
  * import { Layer } from "effect";
  * import { Digest, SecureRandom } from "effect/crypto";
  * import { HttpRouter, HttpServer } from "effect/http";
  *
- * function makeApp(auth: Layer.Layer<Protocol.HostToken>) {
+ * function makeApp(auth: Layer.Layer<Protocol.Host.HostToken>) {
  *   const routes = Host.routes.pipe(
  *     Layer.provide(Host.layer),
  *     Layer.provide([
@@ -197,6 +196,8 @@ const notebookRoutes = HttpApiBuilder.group(api, "Notebook", (handlers) =>
  */
 export const routes = HttpApiBuilder.layer(api).pipe(
   Layer.provide(
-    Layer.merge(hostRoutes, notebookRoutes).pipe(Layer.provide(Protocol.RequestValidation.layer)),
+    Layer.merge(hostRoutes, notebookRoutes).pipe(
+      Layer.provide(Protocol.Host.RequestValidation.layer),
+    ),
   ),
 );

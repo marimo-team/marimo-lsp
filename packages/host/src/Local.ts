@@ -2,9 +2,8 @@
  * Serves the marimo API to clients on the same machine.
  * @module
  */
-import * as Protocol from "@marimo-team/host-protocol/Host";
-import * as Problems from "@marimo-team/host-protocol/Problems";
-import * as Schemas from "@marimo-team/host-protocol/Schemas";
+import * as Protocol from "@marimo-team/host-protocol";
+import { Problems, Schemas } from "@marimo-team/host-protocol";
 import { Data, Effect, FileSystem, Layer, Option, Path, Redacted } from "effect";
 import { Mac, SecureRandom } from "effect/crypto";
 import { Hex } from "effect/encoding";
@@ -25,8 +24,8 @@ function layerHostToken(token: string) {
   const encoder = new TextEncoder();
   const expectedToken = encoder.encode(token);
   return Layer.succeed(
-    Protocol.HostToken,
-    Protocol.HostToken.of({
+    Protocol.Host.HostToken,
+    Protocol.Host.HostToken.of({
       hostToken: (next, { credential }) =>
         Effect.gen(function* () {
           const request = yield* HttpServerRequest.HttpServerRequest;
