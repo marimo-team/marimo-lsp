@@ -196,7 +196,12 @@ export const layer = Layer.effectContext(
     // readers. A failed load leaves no partial snapshot behind.
     const openNotebook = Effect.fnUntraced(function* (
       id: NotebookId,
-      operation?: (typeof defaultOperations)[number] | "runtime.run" | "runtime.execute",
+      operation?:
+        | (typeof defaultOperations)[number]
+        | "runtime.run"
+        | "runtime.execute"
+        | "runtime.cancel"
+        | "runtime.interrupt",
     ) {
       const records = yield* makeRecords(id);
       const maybeStored = yield* records.get(Notebooks, id);
@@ -258,7 +263,7 @@ export const layer = Layer.effectContext(
         const runtime = yield* runtimes.requireReady(opened);
         const document = yield* readDocument(opened);
         const cells = yield* Document.cellsForRun(document, payload.cells);
-        return yield* runtimes.submit(opened, runtime, {
+        return yield* runtimes.submitRun(opened, runtime, {
           key: payload.key,
           origin: { kind: "cells", cell_ids: payload.cells.map((cell) => cell.id) },
           cells,
@@ -267,10 +272,18 @@ export const layer = Layer.effectContext(
       Execute: Effect.fnUntraced(function* (payload) {
         const opened = yield* openNotebook(payload.id, "runtime.execute");
         const runtime = yield* runtimes.requireReady(opened);
-        return yield* runtimes.submit(opened, runtime, {
+        return yield* runtimes.submitRun(opened, runtime, {
           key: payload.key,
           origin: { kind: "code", code: payload.code },
         });
+      }),
+      Cancel: Effect.fnUntraced(function* ({ id, key, run }) {
+        const opened = yield* openNotebook(id, "runtime.cancel");
+        return yield* runtimes.cancel(opened, run, key);
+      }),
+      Interrupt: Effect.fnUntraced(function* ({ id, key }) {
+        const opened = yield* openNotebook(id, "runtime.interrupt");
+        return yield* runtimes.interrupt(opened, key);
       }),
       Events: (payload) => {
         if (payload.cursor === "") {

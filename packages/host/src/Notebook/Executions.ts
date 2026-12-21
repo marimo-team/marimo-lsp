@@ -9,12 +9,12 @@
  * Call these functions inside the notebook's write transaction.
  */
 import type * as Protocol from "@marimo-team/host-protocol";
-import { Schemas } from "@marimo-team/host-protocol";
+import { Problems, Schemas } from "@marimo-team/host-protocol";
 import { Effect, Match, Option } from "effect";
 import { SqlClient } from "effect/sql";
 
 import * as Records from "../Records.ts";
-import type * as Runtimes from "../Runtimes/Rpcs.ts";
+import type * as Runtimes from "../Runtimes/Protocol.ts";
 import type * as Storage from "../Storage.ts";
 import * as Once from "./Once.ts";
 
@@ -207,6 +207,7 @@ export const applyEvent = (
   records: NotebookRecords,
   options: {
     readonly event: Runtimes.ExecutionEvent;
+    readonly cancelledBy: string | undefined;
     readonly requestId: string | undefined;
     readonly runtime: typeof Schemas.Runtime.Type;
   },
@@ -229,6 +230,11 @@ export const applyEvent = (
           return;
         }
 
+        if (input.status === "cancelled") {
+          yield* records.put(Inputs, input, options.cancelledBy);
+          return;
+        }
+
         yield* records.put(Inputs, input);
       }),
       variable: ({ data }) => records.put(Variables, data.variable),
@@ -241,16 +247,41 @@ export const applyEvent = (
     Effect.asVoid,
   );
 
-/** Cancels pending prompts and leaves answered prompts unchanged. */
+/** Looks up a run that can still receive a cancellation request. */
+export const requireUnfinishedRun = Effect.fnUntraced(function* (
+  records: NotebookRecords,
+  id: typeof Schemas.RunId.Type,
+) {
+  const run = yield* records.get(Runs, id);
+  if (Option.isNone(run)) {
+    return yield* new Problems.NotFoundProblem({ detail: `Run ${id} was not found.` });
+  }
+  if (run.value.state.status === "completed") {
+    return yield* new Problems.ConflictProblem({ detail: `Run ${id} has already completed.` });
+  }
+
+  return run.value;
+});
+
+/** Cancels pending prompts for one run or the entire notebook. */
 export const cancelPendingInputs = Effect.fnUntraced(function* (
   records: NotebookRecords,
   requestId?: string,
+  runId?: typeof Schemas.RunId.Type,
 ) {
   const inputs = yield* records.all(Inputs);
   for (const input of inputs) {
-    if (input.status === "pending") {
-      yield* records.put(Inputs, { ...input, status: "cancelled" as const }, requestId);
+    if (input.status !== "pending") {
+      continue;
     }
+    if (runId !== undefined) {
+      const execution = yield* records.get(Executions, input.execution_id);
+      if (Option.getOrThrow(execution).run_id !== runId) {
+        continue;
+      }
+    }
+
+    yield* records.put(Inputs, { ...input, status: "cancelled" as const }, requestId);
   }
 });
 

@@ -186,6 +186,34 @@ export const Rpcs = RpcGroup.make(
       Problems.ConflictProblem,
     ]),
   }),
+
+  /** Requests cancellation of one run and returns its state at acceptance. */
+  Rpc.make("Cancel", {
+    payload: {
+      id: Schemas.NotebookId,
+      key: Schema.String,
+      run: Schemas.RunId,
+    },
+    primaryKey: (payload) => payload.key,
+    // Keep the acknowledgement separate from the run receipt updated by Once.updateRun.
+    success: Schema.Struct({ run: Schemas.Run }),
+    error: Schema.Union([...Problems.Common.members, Problems.ConflictProblem]),
+  }),
+
+  /** Interrupts current work and cancels queued runs. The runtime stays ready. */
+  Rpc.make("Interrupt", {
+    payload: {
+      id: Schemas.NotebookId,
+      key: Schema.String,
+    },
+    primaryKey: (payload) => payload.key,
+    success: Schemas.Runtime,
+    error: Schema.Union([
+      ...Problems.Common.members,
+      Problems.NoRuntimeProblem,
+      Problems.ConflictProblem,
+    ]),
+  }),
 )
   // Only writes have a request key. Events can resume from a cursor.
   .middleware(Once)

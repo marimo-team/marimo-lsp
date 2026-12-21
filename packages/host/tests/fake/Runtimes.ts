@@ -1,76 +1,57 @@
 /**
- * Lets a test observe runtime commands and send reports before or after acceptance.
+ * Records commands in submission order and keeps reports across host subscriptions.
  * @module
  */
 import type { Schemas } from "@marimo-team/host-protocol";
-import { type Cause, Effect, Layer, MutableHashMap, Option, Queue, Stream } from "effect";
-import type { Rpc, RpcGroup } from "effect/rpc";
+import { type Cause, Effect, Layer, Queue, Stream } from "effect";
 
-import * as Runtimes from "../../src/Runtimes/Rpcs.ts";
+import * as Runtimes from "../../src/Runtimes/Protocol.ts";
 
-type Commands = Rpc.ByTag<RpcGroup.Rpcs<typeof Runtimes.Rpcs>>;
 type RuntimeId = typeof Schemas.RuntimeId.Type;
 type ReportQueue = Queue.Queue<Runtimes.Report, Cause.Done>;
-export type StartCommand = Rpc.Payload<Commands["Start"]> & {
+
+export type StartCommand = typeof Runtimes.Command.cases.Start.Type & {
   readonly reports: ReportQueue;
 };
 
-const unexpectedCommand = () => Effect.die(new Error("Unexpected execution command"));
+/** Keeps the backend alive independently of the host under test. */
+export const make = Effect.fnUntraced(function* () {
+  const starts = yield* Queue.unbounded<StartCommand>();
+  const stops = yield* Queue.unbounded<RuntimeId>();
+  const commands = yield* Queue.unbounded<Runtimes.Command>();
+  const reports = new Map<RuntimeId, ReportQueue>();
 
-export interface Options {
-  readonly acceptExecute?: Effect.Effect<void, Runtimes.Unavailable>;
-  readonly acceptStart?: Effect.Effect<void, Runtimes.Unavailable>;
-}
-
-/**
- * Builds an in-process backend and effects for observing the commands it receives.
- *
- * Each `nextStart` yields the command and a queue for that runtime's reports.
- */
-export const make = (options: Options = {}) =>
-  Effect.gen(function* () {
-    const starts = yield* Queue.unbounded<StartCommand>();
-    const stops = yield* Queue.unbounded<RuntimeId>();
-    const runs = yield* Queue.unbounded<Rpc.Payload<Commands["Run"]>>();
-    const executions = yield* Queue.unbounded<Rpc.Payload<Commands["Execute"]>>();
-    const reportQueues = MutableHashMap.empty<RuntimeId, ReportQueue>();
-
-    const handlers = Runtimes.Rpcs.toLayer({
-      Start: Effect.fnUntraced(function* (command) {
-        const reports = yield* Queue.unbounded<Runtimes.Report, Cause.Done>();
-        MutableHashMap.set(reportQueues, command.runtime, reports);
-
-        yield* Queue.offer(starts, { ...command, reports });
-        yield* options.acceptStart ?? Effect.void;
-      }),
-      Stop: (command) => Effect.asVoid(Queue.offer(stops, command.runtime)),
-      Reports: (request) => {
-        const maybeReports = MutableHashMap.get(reportQueues, request.runtime);
-        if (Option.isNone(maybeReports)) {
-          return Stream.make(Runtimes.Report.cases.Exited.make({ message: "Unknown runtime" }));
+  const layer = Layer.succeed(Runtimes.Service, {
+    submit: Effect.fnUntraced(function* (command) {
+      switch (command._tag) {
+        case "Start": {
+          const queue = yield* Queue.unbounded<Runtimes.Report, Cause.Done>();
+          reports.set(command.runtime, queue);
+          yield* Queue.offer(starts, { ...command, reports: queue });
+          break;
         }
-
-        return Stream.fromQueue(maybeReports.value);
-      },
-      Run: (command) => Effect.asVoid(Queue.offer(runs, command)),
-      Execute: Effect.fnUntraced(function* (command) {
-        yield* Queue.offer(executions, command);
-        yield* options.acceptExecute ?? Effect.void;
-      }),
-      Cancel: unexpectedCommand,
-      Interrupt: unexpectedCommand,
-      Reply: unexpectedCommand,
-    });
-
-    return {
-      layer: Layer.provide(Runtimes.layerInProcess, handlers),
-      nextStart: Queue.take(starts),
-      nextStop: Queue.take(stops),
-      nextRun: Queue.take(runs),
-      nextExecute: Queue.take(executions),
-      pendingRunCount: Queue.size(runs),
-      pendingExecuteCount: Queue.size(executions),
-      pendingStartCount: Queue.size(starts),
-      pendingStopCount: Queue.size(stops),
-    };
+        case "Stop":
+          yield* Queue.offer(stops, command.runtime);
+          break;
+        default:
+          yield* Queue.offer(commands, command);
+      }
+    }),
+    reports: (runtime) => {
+      const queue = reports.get(runtime);
+      if (!queue) {
+        return Stream.make(Runtimes.Report.cases.Exited.make({ message: "Unknown runtime" }));
+      }
+      return Stream.fromQueue(queue);
+    },
   });
+
+  return {
+    layer,
+    nextStart: Queue.take(starts),
+    nextStop: Queue.take(stops),
+    pendingStartCount: Queue.size(starts),
+    pendingStopCount: Queue.size(stops),
+    commands,
+  };
+});
