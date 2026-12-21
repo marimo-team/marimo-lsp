@@ -21,6 +21,7 @@ import * as Catalog from "./Catalog.ts";
 import * as Host from "./Host.ts";
 import * as Id from "./Id.ts";
 import * as Document from "./Notebook/Document.ts";
+import * as Executions from "./Notebook/Executions.ts";
 import { make as makeOnce, Once } from "./Notebook/Once.ts";
 import { defaultOperations } from "./Notebook/Operations.ts";
 import { Rpcs } from "./Notebook/Rpcs.ts";
@@ -59,18 +60,6 @@ const Documents = Records.kind("document", Schemas.Document, {
   id: (document) => document.notebook_id,
 });
 const Cells = Records.kind("cell", Schemas.Cell, { id: (cell) => cell.id });
-const Executions = Records.kind("execution", Schemas.Execution, {
-  id: (execution) => execution.id,
-  run: (execution) => execution.run_id ?? undefined,
-});
-const Outputs = Records.kind("output", Schemas.Output, {
-  id: (output) => output.id,
-  owner: (output) => ({ kind: "execution", id: output.execution_id }),
-});
-const Console = Records.kind("console", Schemas.Console, {
-  id: (entry) => entry.id,
-  owner: (entry) => ({ kind: "execution", id: entry.execution_id }),
-});
 
 type NotebookId = typeof Schemas.NotebookId.Type;
 type StreamEvent = typeof Experimental.Notebook.StreamEvent.Type;
@@ -240,10 +229,7 @@ export const layer = Layer.effectContext(
           ...document.record,
           saved_etag: contents.saved ? document.record.etag : null,
         });
-        for (const execution of contents.executions ?? [])
-          yield* initial.put(Executions, execution);
-        for (const output of contents.outputs ?? []) yield* initial.put(Outputs, output);
-        for (const entry of contents.console ?? []) yield* initial.put(Console, entry);
+        yield* Executions.restore(initial, contents);
       }
 
       return { records, notebook };

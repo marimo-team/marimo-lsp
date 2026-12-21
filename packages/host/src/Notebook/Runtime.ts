@@ -12,6 +12,7 @@ import { SqlClient } from "effect/sql";
 import * as Id from "../Id.ts";
 import * as Records from "../Records.ts";
 import * as Runtimes from "../Runtimes/Rpcs.ts";
+import * as Executions from "./Executions.ts";
 
 type RuntimeId = typeof Schemas.RuntimeId.Type;
 type Runtime = typeof Schemas.Runtime.Type;
@@ -39,12 +40,22 @@ const requireLive = Effect.fnUntraced(function* (records: NotebookRecords) {
   return maybeRuntime.value;
 });
 
-const transition = (runtime: Runtime, report: Report) => {
+/** Writes execution events directly and returns any runtime update for the caller to publish. */
+const applyReport = (
+  records: NotebookRecords,
+  { runtime, report }: { readonly runtime: Runtime; readonly report: Report },
+) => {
+  const stopping = runtime.state.status === "stopping";
+
   const update = (state: typeof Schemas.RuntimeState.Type, version = runtime.marimo_version) =>
     Effect.succeedSome({ ...runtime, state, marimo_version: version });
 
   const ended = (outcome: typeof Schemas.RuntimeOutcome.Type) =>
-    Effect.flatMap(now, (endedAt) => update({ status: "ended", ended_at: endedAt, outcome }));
+    Effect.gen(function* () {
+      const endedAt = yield* now;
+
+      return yield* update({ status: "ended", ended_at: endedAt, outcome });
+    });
 
   return Match.valueTags(report, {
     Starting: ({ message }) =>
@@ -52,18 +63,15 @@ const transition = (runtime: Runtime, report: Report) => {
         ? update({ status: "starting", message })
         : Effect.succeedNone,
     Ready: ({ marimoVersion }) =>
-      runtime.state.status === "stopping"
-        ? Effect.succeedNone
-        : update({ status: "ready" }, marimoVersion),
+      stopping ? Effect.succeedNone : update({ status: "ready" }, marimoVersion),
     Stopped: () => ended({ kind: "stopped" }),
     // A kernel that exits during a requested shutdown counts as stopped.
     Exited: ({ message }) =>
-      runtime.state.status === "stopping"
-        ? ended({ kind: "stopped" })
-        : ended({ kind: "failed", message }),
+      stopping ? ended({ kind: "stopped" }) : ended({ kind: "failed", message }),
     "Runtimes.Unavailable": ({ message }) => ended({ kind: "failed", message }),
-    Record: () => Effect.succeedNone,
-    Reset: () => Effect.succeedNone,
+    Record: ({ event }) =>
+      Effect.as(Executions.applyEvent(records, { event, stopping }), Option.none()),
+    Reset: () => Effect.as(Executions.reset(records, runtime.id), Option.none()),
   });
 };
 
@@ -117,6 +125,7 @@ export const make = Effect.fnUntraced(function* (options: {
     );
   });
 
+  // Readers see a batch only after every change in it has committed.
   const applyReports = Effect.fn("Notebook.applyReports")(
     function* (runtime: Runtime, reports: ReadonlyArray<Report>) {
       const id = runtime.notebook_id;
@@ -135,12 +144,16 @@ export const make = Effect.fnUntraced(function* (options: {
       let maybeRequest = Array.head(requests);
 
       for (const report of reports) {
-        const maybeNext = yield* transition(active, report);
-        if (Option.isNone(maybeNext)) {
+        const maybeNextRuntime = yield* applyReport(records, { runtime: active, report });
+        if (Option.isNone(maybeNextRuntime)) {
           continue;
         }
 
-        active = maybeNext.value;
+        active = maybeNextRuntime.value;
+        if (active.state.status === "ended") {
+          yield* Executions.settle(records, { runtimeId: active.id, end: active.state });
+        }
+
         const key = Option.isSome(maybeRequest) ? maybeRequest.value.request_id : undefined;
         yield* records.put(runtimeRecords, active, key);
 
@@ -257,6 +270,7 @@ export const make = Effect.fnUntraced(function* (options: {
 
     const stopping: Runtime = { ...runtime, state: { status: "stopping" } };
     yield* records.put(runtimeRecords, stopping, key);
+    yield* Executions.cancelPendingInputs(records, key);
     yield* sql.afterCommit(maybeStop.value);
 
     return stopping;

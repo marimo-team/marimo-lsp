@@ -26,11 +26,6 @@ const eventNames = Schema.Literals([
 const isExecutionEvent = Schema.is(eventNames);
 type Member = (typeof Notebook.StreamEvent.members)[number];
 
-/**
- * Selects the notebook records and removals that a runtime can produce.
- *
- * The host assigns the stream cursor, timestamp and originating request ID.
- */
 const ExecutionEvent = Schema.Union(
   Notebook.StreamEvent.members.filter(
     (member): member is Extract<Member, { Type: { event: typeof eventNames.Type } }> =>
@@ -38,13 +33,26 @@ const ExecutionEvent = Schema.Union(
   ),
 );
 
+/**
+ * A notebook event that adds, updates or removes a run, execution or item.
+ *
+ * The host assigns its own cursor, timestamp and request ID when applicable.
+ * It ignores these fields on incoming events.
+ */
+export type ExecutionEvent = typeof ExecutionEvent.Type;
+
 /** Describes a change to a runtime or its work. */
 export const Report = Schema.TaggedUnion({
   /** The runtime is starting and may have a progress message. */
   Starting: { message: Schema.NullOr(Schema.String) },
   /** The runtime accepts work and reports its marimo version if known. */
   Ready: { marimoVersion: Schema.NullOr(Schema.String) },
-  /** The runtime added, updated or removed a run, execution or item. */
+  /**
+   * The runtime added, updated or removed a record.
+   *
+   * Send each execution before its items, including in snapshots. The host
+   * uses the execution to find the run each item belongs to.
+   */
   Record: { event: ExecutionEvent },
   /** The next snapshot replaces this runtime's runs, executions and items. */
   Reset: {},
