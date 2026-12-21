@@ -19,6 +19,7 @@ type Runtime = typeof Schemas.Runtime.Type;
 type Notebook = typeof Schemas.Notebook.Type;
 type NotebookRecords = Records.Interface<typeof Experimental.Notebook.StreamEvent.Type>;
 type Report = Runtimes.Report | Runtimes.Unavailable;
+type RuntimeRequestRow = { readonly request_id: string; readonly replacement: string | null };
 type OpenNotebook = { readonly notebook: Notebook; readonly records: NotebookRecords };
 
 const isTerminal = Runtimes.Report.isAnyOf(["Stopped", "Exited"]);
@@ -58,16 +59,29 @@ const applyReport = (
     });
 
   return Match.valueTags(report, {
-    Starting: ({ message }) =>
-      runtime.state.status === "starting"
-        ? update({ status: "starting", message })
-        : Effect.succeedNone,
-    Ready: ({ marimoVersion }) =>
-      stopping ? Effect.succeedNone : update({ status: "ready" }, marimoVersion),
+    Starting: ({ message }) => {
+      if (runtime.state.status !== "starting") {
+        return Effect.succeedNone;
+      }
+
+      return update({ status: "starting", message });
+    },
+    Ready: ({ marimoVersion }) => {
+      if (stopping) {
+        return Effect.succeedNone;
+      }
+
+      return update({ status: "ready" }, marimoVersion);
+    },
     Stopped: () => ended({ kind: "stopped" }),
-    // A kernel that exits during a requested shutdown counts as stopped.
-    Exited: ({ message }) =>
-      stopping ? ended({ kind: "stopped" }) : ended({ kind: "failed", message }),
+    Exited: ({ message }) => {
+      // A kernel that exits during a requested shutdown counts as stopped.
+      if (stopping) {
+        return ended({ kind: "stopped" });
+      }
+
+      return ended({ kind: "failed", message });
+    },
     "Runtimes.Unavailable": ({ message }) => ended({ kind: "failed", message }),
     Record: ({ event }) =>
       Effect.as(Executions.applyEvent(records, { event, stopping }), Option.none()),
@@ -136,12 +150,12 @@ export const make = Effect.fnUntraced(function* (options: {
       }
 
       let active = maybeRuntime.value;
-      const requests =
-        active.state.status === "ready"
-          ? []
-          : yield* sql<{ request_id: string; replacement: string | null }>`
-        SELECT request_id, replacement FROM host_runtime_requests WHERE runtime = ${runtime.id}`;
-      let maybeRequest = Array.head(requests);
+      let maybeRequest = Option.none<RuntimeRequestRow>();
+      if (active.state.status !== "ready") {
+        const requests = yield* sql<RuntimeRequestRow>`
+          SELECT request_id, replacement FROM host_runtime_requests WHERE runtime = ${runtime.id}`;
+        maybeRequest = Array.head(requests);
+      }
 
       for (const report of reports) {
         const maybeNextRuntime = yield* applyReport(records, { runtime: active, report });
@@ -154,7 +168,7 @@ export const make = Effect.fnUntraced(function* (options: {
           yield* Executions.settle(records, { runtimeId: active.id, end: active.state });
         }
 
-        const key = Option.isSome(maybeRequest) ? maybeRequest.value.request_id : undefined;
+        const key = Option.getOrUndefined(maybeRequest)?.request_id;
         yield* records.put(runtimeRecords, active, key);
 
         if (Option.isNone(maybeRequest) || active.state.status === "starting") {
@@ -215,7 +229,9 @@ export const make = Effect.fnUntraced(function* (options: {
       Effect.forkIn(scope),
     );
 
-    if (runtime.state.status === "stopping") yield* sendStop;
+    if (runtime.state.status === "stopping") {
+      yield* sendStop;
+    }
   });
 
   const stored = yield* Records.allInStreams(runtimeRecords, options.streamPrefix);
@@ -261,7 +277,11 @@ export const make = Effect.fnUntraced(function* (options: {
       });
     }
 
-    const encodedReplacement = replacement ? yield* runtimeRecords.encode(replacement) : null;
+    let encodedReplacement: string | null = null;
+    if (replacement) {
+      encodedReplacement = yield* runtimeRecords.encode(replacement);
+    }
+
     yield* Effect.orDie(sql`INSERT OR REPLACE INTO host_runtime_requests (runtime, request_id, replacement)
       VALUES (${runtime.id}, ${key}, ${encodedReplacement})`);
     if (runtime.state.status === "stopping") {

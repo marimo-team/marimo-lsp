@@ -43,9 +43,19 @@ export const restore = Effect.fnUntraced(function* (
   records: NotebookRecords,
   contents: Storage.Contents,
 ) {
-  for (const execution of contents.executions ?? []) yield* records.put(Executions, execution);
-  for (const output of contents.outputs ?? []) yield* records.put(Outputs, output);
-  for (const entry of contents.console ?? []) yield* records.put(Console, entry);
+  const { executions = [], outputs = [], console: entries = [] } = contents;
+
+  for (const execution of executions) {
+    yield* records.put(Executions, execution);
+  }
+
+  for (const output of outputs) {
+    yield* records.put(Outputs, output);
+  }
+
+  for (const entry of entries) {
+    yield* records.put(Console, entry);
+  }
 });
 
 /**
@@ -67,9 +77,11 @@ export const applyEvent = (
       input: ({ data }) => {
         const input = data.input;
 
-        return options.stopping && input.status === "pending"
-          ? records.put(Inputs, { ...input, status: "cancelled" as const })
-          : records.put(Inputs, input);
+        if (options.stopping && input.status === "pending") {
+          return records.put(Inputs, { ...input, status: "cancelled" as const });
+        }
+
+        return records.put(Inputs, input);
       },
       variable: ({ data }) => records.put(Variables, data.variable),
       "run.removed": ({ data }) => records.remove(Runs, data.id),
@@ -88,12 +100,16 @@ export const applyEvent = (
 export const reset = Effect.fnUntraced(function* (records: NotebookRecords, runtimeId: RuntimeId) {
   const executions = yield* records.all(Executions);
   for (const execution of executions) {
-    if (execution.runtime_id === runtimeId) yield* records.remove(Executions, execution.id);
+    if (execution.runtime_id === runtimeId) {
+      yield* records.remove(Executions, execution.id);
+    }
   }
 
   const runs = yield* records.all(Runs);
   for (const run of runs) {
-    if (run.runtime_id === runtimeId) yield* records.remove(Runs, run.id);
+    if (run.runtime_id === runtimeId) {
+      yield* records.remove(Runs, run.id);
+    }
   }
 });
 
@@ -110,6 +126,14 @@ export const cancelPendingInputs = Effect.fnUntraced(function* (
   }
 });
 
+const startedAt = (state: typeof Schemas.RunState.Type | typeof Schemas.ExecutionState.Type) => {
+  if (state.status === "queued") {
+    return null;
+  }
+
+  return state.started_at;
+};
+
 /**
  * Closes pending inputs, executions and runs in that order.
  *
@@ -124,41 +148,44 @@ export const settle = Effect.fn("Notebook.Executions.settle")(function* (
   yield* cancelPendingInputs(records);
 
   const { runtimeId, end } = options;
-  const runOutcome = (
-    end.outcome.kind === "failed"
-      ? { kind: "failed", message: end.outcome.message ?? "The kernel exited." }
-      : { kind: "cancelled" }
-  ) satisfies typeof Schemas.RunOutcome.Type;
-  const runningExecutionOutcome: typeof Schemas.ExecutionOutcome.Type =
-    runOutcome.kind === "cancelled"
-      ? runOutcome
-      : {
-          kind: "failed",
-          error: {
-            kind: "internal",
-            message: runOutcome.message,
-            name: null,
-            source: "marimo",
-            severity: "error",
-            traceback: null,
-            range: null,
-            related: [],
-          },
-        };
+  const cancelled = { kind: "cancelled" } as const;
+  let runOutcome: typeof Schemas.RunOutcome.Type = cancelled;
+  let runningOutcome: typeof Schemas.ExecutionOutcome.Type = cancelled;
 
+  if (end.outcome.kind === "failed") {
+    const message = end.outcome.message ?? "The kernel exited.";
+    runOutcome = { kind: "failed", message };
+    runningOutcome = {
+      kind: "failed",
+      error: {
+        kind: "internal",
+        message,
+        name: null,
+        source: "marimo",
+        severity: "error",
+        traceback: null,
+        range: null,
+        related: [],
+      },
+    };
+  }
+
+  const executionOutcomes = { queued: cancelled, running: runningOutcome };
   const executions = yield* records.all(Executions);
   for (const execution of executions) {
     const state = execution.state;
-    if (execution.runtime_id !== runtimeId || state.status === "completed") continue;
+    if (execution.runtime_id !== runtimeId || state.status === "completed") {
+      continue;
+    }
 
     yield* records.put(Executions, {
       ...execution,
       state: {
         status: "completed",
-        started_at: state.status === "running" ? state.started_at : null,
+        started_at: startedAt(state),
         completed_at: end.ended_at,
         depends_on: {},
-        outcome: state.status === "running" ? runningExecutionOutcome : { kind: "cancelled" },
+        outcome: executionOutcomes[state.status],
       },
     });
   }
@@ -166,13 +193,15 @@ export const settle = Effect.fn("Notebook.Executions.settle")(function* (
   const runs = yield* records.all(Runs);
   for (const run of runs) {
     const state = run.state;
-    if (run.runtime_id !== runtimeId || state.status === "completed") continue;
+    if (run.runtime_id !== runtimeId || state.status === "completed") {
+      continue;
+    }
 
     yield* records.put(Runs, {
       ...run,
       state: {
         status: "completed",
-        started_at: state.status === "running" ? state.started_at : null,
+        started_at: startedAt(state),
         completed_at: end.ended_at,
         outcome: runOutcome,
       },
