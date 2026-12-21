@@ -251,6 +251,8 @@ export const make = Effect.fnUntraced(function* (options: {
     sql.withTransaction,
     Semaphore.withPermit(options.writeLock),
     Effect.orDie,
+    // The backend may not replay this batch. Finish the transaction before detaching.
+    Effect.uninterruptible,
   );
 
   const followRuntime = Effect.fnUntraced(function* (runtime: Runtime) {

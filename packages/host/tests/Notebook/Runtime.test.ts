@@ -1,7 +1,7 @@
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import { assert, makeMethods } from "@effect/vitest";
 import { Schemas } from "@marimo-team/host-protocol";
-import { Array, Context, Effect, Exit, Layer, Queue, Stream } from "effect";
+import { Array, Context, Effect, Exit, Fiber, Layer, Queue, Scope, Stream } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
@@ -298,6 +298,38 @@ it.effect("an unexpected exit reaches live readers without a request key", () =>
       event: "runtime.removed",
       data: { id: first.runtime },
     });
+  }),
+);
+
+it.effect("closing the host waits for the current batch of reports to commit", () =>
+  Effect.gen(function* () {
+    const runtimes = yield* FakeRuntimes.make();
+    const services = yield* Layer.build(layerDependencies(runtimes.layer));
+    const layer = Layer.provide(Host.layer, Layer.succeedContext(services));
+    const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
+    const host = yield* Layer.buildWithScope(layer, scope);
+    const ctx = yield* Effect.provideContext(createNotebook(runtimes), host);
+    const start = yield* ctx.startRuntime;
+    yield* ctx.client.Stop({ id: ctx.notebook.id, key: "stop" });
+
+    // Hold the SQLite connection until the host starts closing.
+    const sql = Context.get(services, SqlClient.SqlClient);
+    const closeFiber = yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* Queue.offer(start.reports, stoppedReport);
+        yield* TestClock.adjust(0);
+        assert.strictEqual(yield* Queue.size(start.reports), 0);
+        const fiber = yield* Effect.forkChild(Scope.close(scope, Exit.void));
+        yield* TestClock.adjust(0);
+        return fiber;
+      }),
+    );
+    yield* Fiber.join(closeFiber);
+
+    const rebuilt = yield* Layer.build(layer);
+    const client = Context.get(rebuilt, Notebook.Client);
+    const next = yield* client.Start({ id: ctx.notebook.id, key: "again" });
+    assert.isTrue(next.started);
   }),
 );
 
