@@ -10,12 +10,13 @@
  */
 import type * as Protocol from "@marimo-team/host-protocol";
 import { Schemas } from "@marimo-team/host-protocol";
-import { Effect, Match } from "effect";
+import { Effect, Match, Option } from "effect";
 import { SqlClient } from "effect/sql";
 
 import * as Records from "../Records.ts";
 import type * as Runtimes from "../Runtimes/Rpcs.ts";
 import type * as Storage from "../Storage.ts";
+import * as Once from "./Once.ts";
 
 type NotebookRecords = Records.Interface<Protocol.Notebook.StreamEvent>;
 type RuntimeId = typeof Schemas.RuntimeId.Type;
@@ -42,9 +43,12 @@ const Variables = Records.kind("variable", Schemas.Variable, itemKeys);
 /** Indexes completed results by cell so a rerun only reads its own predecessor. */
 export const setup = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  yield* sql`CREATE INDEX IF NOT EXISTS host_results_by_cell
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS host_results_by_cell
     ON host_records (stream, json_extract(body, '$.cell_id'))
-    WHERE kind = 'execution' AND json_extract(body, '$.state.status') = 'completed'`;
+    WHERE kind = 'execution'
+      AND json_extract(body, '$.state.status') = 'completed'
+  `;
 }).pipe(Effect.orDie);
 
 /** Restores saved executions before the outputs and console entries that refer to them. */
@@ -67,6 +71,43 @@ export const restore = Effect.fnUntraced(function* (
   }
 });
 
+/** Publishes a queued run with the key of the request that created it. */
+export const begin = (records: NotebookRecords, run: typeof Schemas.Run.Type, key: string) =>
+  records.put(Runs, run, key);
+
+// An execution can outlive its run and still receive updates to its dependencies.
+const requestForRun = Effect.fnUntraced(function* (
+  records: NotebookRecords,
+  run: typeof Schemas.RunId.Type | null,
+  execution?: typeof Schemas.ExecutionId.Type,
+) {
+  if (run === null) {
+    return undefined;
+  }
+
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ request_id: string | null }>`
+    SELECT request_id
+    FROM host_records
+    WHERE stream = ${records.stream}
+      AND (kind, id) IN (('run', ${run}), ('execution', ${execution ?? null}))
+      AND request_id IS NOT NULL
+    LIMIT 1
+  `;
+  return row?.request_id ?? undefined;
+}, Effect.orDie);
+
+const putRun = Effect.fnUntraced(function* (
+  records: NotebookRecords,
+  run: typeof Schemas.Run.Type,
+) {
+  const key = yield* requestForRun(records, run.id);
+  yield* records.put(Runs, run, key);
+  if (key !== undefined) {
+    yield* Once.updateRun(key, run);
+  }
+});
+
 // Snapshots can list a running execution before the result it will replace.
 // Only a completed execution of the same cell can be the previous result.
 const putExecution = Effect.fnUntraced(function* (
@@ -74,18 +115,22 @@ const putExecution = Effect.fnUntraced(function* (
   execution: typeof Schemas.Execution.Type,
 ) {
   const state = execution.state;
+  const key = yield* requestForRun(records, execution.run_id, execution.id);
   if (execution.cell_id === null) {
-    yield* records.put(Executions, execution);
+    yield* records.put(Executions, execution, key);
     return;
   }
 
   const sql = yield* SqlClient.SqlClient;
   const previous = yield* sql<{ id: string }>`
-    SELECT id FROM host_records
-    WHERE stream = ${records.stream} AND kind = 'execution'
+    SELECT id
+    FROM host_records
+    WHERE stream = ${records.stream}
+      AND kind = 'execution'
       AND json_extract(body, '$.cell_id') = ${execution.cell_id}
       AND json_extract(body, '$.state.status') = 'completed'
-      AND id != ${execution.id}`;
+      AND id != ${execution.id}
+  `;
 
   for (const result of previous) {
     const variables = yield* records.all(Variables, { kind: Executions.name, id: result.id });
@@ -94,7 +139,7 @@ const putExecution = Effect.fnUntraced(function* (
     }
   }
 
-  yield* records.put(Executions, execution);
+  yield* records.put(Executions, execution, key);
   if (state.status !== "completed") {
     return;
   }
@@ -109,6 +154,49 @@ const putExecution = Effect.fnUntraced(function* (
   }
 });
 
+const applyRun = Effect.fnUntraced(function* (
+  records: NotebookRecords,
+  runtime: typeof Schemas.Runtime.Type,
+  run: typeof Schemas.Run.Type,
+) {
+  const current = yield* records.get(Runs, run.id);
+  if (Option.isNone(current)) {
+    if (run.origin.kind === "runtime") {
+      yield* records.put(Runs, {
+        ...run,
+        notebook_id: runtime.notebook_id,
+        runtime_id: runtime.id,
+      });
+    }
+    return;
+  }
+
+  const stored = current.value;
+  if (stored.runtime_id !== runtime.id || stored.state.status === "completed") {
+    return;
+  }
+
+  if (
+    run.state.status === "completed" ||
+    (stored.state.status === "queued" && run.state.status === "running")
+  ) {
+    yield* putRun(records, { ...stored, state: run.state });
+  }
+});
+
+const removeCompleted = Effect.fnUntraced(function* <
+  A extends typeof Schemas.Run.Type | typeof Schemas.Execution.Type,
+>(records: NotebookRecords, kind: Records.Kind<A>, id: string, runtime: RuntimeId) {
+  const current = yield* records.get(kind, id);
+  if (
+    Option.isSome(current) &&
+    current.value.runtime_id === runtime &&
+    current.value.state.status === "completed"
+  ) {
+    yield* records.remove(kind, id);
+  }
+});
+
 /**
  * Applies one execution event using the notebook's own cursor and timestamp.
  *
@@ -119,53 +207,39 @@ export const applyEvent = (
   records: NotebookRecords,
   options: {
     readonly event: Runtimes.ExecutionEvent;
-    readonly stopping: boolean;
+    readonly requestId: string | undefined;
+    readonly runtime: typeof Schemas.Runtime.Type;
   },
 ) =>
   Match.value(options.event).pipe(
     Match.discriminatorsExhaustive("event")({
-      run: ({ data }) => records.put(Runs, data.run),
+      run: ({ data }) => applyRun(records, options.runtime, data.run),
       execution: ({ data }) => putExecution(records, data.execution),
       output: ({ data }) => records.put(Outputs, data.output),
       console: ({ data }) => records.put(Console, data.console),
-      input: ({ data }) => {
+      input: Effect.fnUntraced(function* ({ data }) {
         const input = data.input;
-
-        if (options.stopping && input.status === "pending") {
-          return records.put(Inputs, { ...input, status: "cancelled" as const });
+        const current = yield* records.get(Inputs, input.id);
+        if (Option.isSome(current) && current.value.status !== "pending") {
+          return;
         }
 
-        return records.put(Inputs, input);
-      },
+        if (options.runtime.state.status === "stopping" && input.status !== "answered") {
+          yield* records.put(Inputs, { ...input, status: "cancelled" as const }, options.requestId);
+          return;
+        }
+
+        yield* records.put(Inputs, input);
+      }),
       variable: ({ data }) => records.put(Variables, data.variable),
-      "run.removed": ({ data }) => records.remove(Runs, data.id),
-      "execution.removed": ({ data }) => records.remove(Executions, data.id),
+      "run.removed": ({ data }) => removeCompleted(records, Runs, data.id, options.runtime.id),
+      "execution.removed": ({ data }) =>
+        removeCompleted(records, Executions, data.id, options.runtime.id),
       "console.removed": ({ data }) => records.remove(Console, data.id),
       "variable.removed": ({ data }) => records.remove(Variables, data.id),
     }),
     Effect.asVoid,
   );
-
-/**
- * Removes one runtime's runs and executions before a new snapshot.
- *
- * Results from earlier runtimes and results without a runtime ID stay available.
- */
-export const reset = Effect.fnUntraced(function* (records: NotebookRecords, runtimeId: RuntimeId) {
-  const executions = yield* records.all(Executions);
-  for (const execution of executions) {
-    if (execution.runtime_id === runtimeId) {
-      yield* records.remove(Executions, execution.id);
-    }
-  }
-
-  const runs = yield* records.all(Runs);
-  for (const run of runs) {
-    if (run.runtime_id === runtimeId) {
-      yield* records.remove(Runs, run.id);
-    }
-  }
-});
 
 /** Cancels pending prompts and leaves answered prompts unchanged. */
 export const cancelPendingInputs = Effect.fnUntraced(function* (
@@ -184,9 +258,39 @@ const startedAt = (state: typeof Schemas.RunState.Type | typeof Schemas.Executio
   if (state.status === "queued") {
     return null;
   }
-
   return state.started_at;
 };
+
+const completeRun = (
+  records: NotebookRecords,
+  run: typeof Schemas.Run.Type,
+  completedAt: typeof Schemas.Timestamp.Type,
+  outcome: typeof Schemas.RunOutcome.Type,
+) =>
+  putRun(records, {
+    ...run,
+    state: {
+      status: "completed",
+      started_at: startedAt(run.state),
+      completed_at: completedAt,
+      outcome,
+    },
+  });
+
+/** Fails a submission only while the host is still waiting for the run to start. */
+export const reject = Effect.fnUntraced(function* (
+  records: NotebookRecords,
+  id: typeof Schemas.RunId.Type,
+  message: string,
+  completedAt: typeof Schemas.Timestamp.Type,
+) {
+  const current = yield* records.get(Runs, id);
+  if (Option.isNone(current) || current.value.state.status !== "queued") {
+    return;
+  }
+
+  yield* completeRun(records, current.value, completedAt, { kind: "failed", message });
+});
 
 /**
  * Closes pending inputs, executions and runs in that order.
@@ -254,14 +358,6 @@ export const settle = Effect.fn("Notebook.Executions.settle")(function* (
       continue;
     }
 
-    yield* records.put(Runs, {
-      ...run,
-      state: {
-        status: "completed",
-        started_at: startedAt(state),
-        completed_at: end.ended_at,
-        outcome: runOutcome,
-      },
-    });
+    yield* completeRun(records, run, end.ended_at, runOutcome);
   }
 });

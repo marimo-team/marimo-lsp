@@ -148,6 +148,44 @@ export const Rpcs = RpcGroup.make(
       Problems.ConflictProblem,
     ]),
   }),
+
+  /**
+   * Queues the requested cells against the current document revision.
+   *
+   * A missing cell or stale etag rejects the whole request. A retry returns
+   * the latest state of the same run.
+   */
+  Rpc.make("Run", {
+    payload: {
+      id: Schemas.NotebookId,
+      key: Schema.String,
+      cells: Schemas.RunRequest.fields.cells,
+    },
+    primaryKey: (payload) => payload.key,
+    success: Schemas.Run,
+    error: Schema.Union([
+      ...Problems.Common.members,
+      Problems.NoRuntimeProblem,
+      Problems.ConflictProblem,
+      Problems.PreconditionFailedProblem,
+    ]),
+  }),
+
+  /** Queues scratch code alongside cell runs without editing the document. */
+  Rpc.make("Execute", {
+    payload: {
+      id: Schemas.NotebookId,
+      key: Schema.String,
+      code: Schemas.ExecuteRequest.fields.code,
+    },
+    primaryKey: (payload) => payload.key,
+    success: Schemas.Run,
+    error: Schema.Union([
+      ...Problems.Common.members,
+      Problems.NoRuntimeProblem,
+      Problems.ConflictProblem,
+    ]),
+  }),
 )
   // Only writes have a request key. Events can resume from a cursor.
   .middleware(Once)

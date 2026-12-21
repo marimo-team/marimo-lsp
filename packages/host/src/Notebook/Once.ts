@@ -2,7 +2,7 @@
  * Handles retries of notebook writes using replies stored in SQLite.
  * @module
  */
-import { Problems } from "@marimo-team/host-protocol";
+import { Problems, Schemas } from "@marimo-team/host-protocol";
 import { Clock, Duration, Effect, Function, PrimaryKey, Schema, Semaphore } from "effect";
 import { Digest } from "effect/crypto";
 import { type Rpc, RpcMiddleware } from "effect/rpc";
@@ -11,7 +11,10 @@ import { SqlClient } from "effect/sql";
 import * as Json from "./Json.ts";
 
 /**
- * Returns the original reply when a client retries a successful write.
+ * Replays a successful write without repeating its effects.
+ *
+ * Run and execute retries return the latest run state. Other writes
+ * return the original reply.
  *
  * Each key identifies one request across all notebooks on the host.
  * The five-minute retry window starts when the host records the reply.
@@ -32,11 +35,10 @@ const encoder = new TextEncoder();
 
 /** Builds one JSON codec per RPC for storing and replaying successful replies. */
 const getReplyCodec = Function.memoize((rpc: Rpc.AnyWithProps) => {
-  // SAFETY: `Once` only encodes the result of this RPC's own handler. It
-  // decodes a stored reply only after matching the hash of the RPC tag and
-  // payload, so reusing a key cannot select another RPC's reply.
-  // Every RPC wrapped by `Once` must return a single value whose schema
-  // needs no services to encode or decode. Keep streams outside `Once`.
+  // SAFETY: Each handler returns one value encoded by its RPC's success
+  // schema. The codec must work without additional services. Retries must
+  // match the original RPC tag and payload before decoding the reply.
+  // updateRun replaces only a matching run and uses the same Run schema.
   // @ts-expect-error Middleware erases the link between the RPC and its result.
   const success: Schema.Codec<RpcMiddleware.SuccessValue, unknown> = rpc.successSchema;
   const codec = Schema.fromJsonString(Schema.toCodecJson(success));
@@ -44,6 +46,22 @@ const getReplyCodec = Function.memoize((rpc: Rpc.AnyWithProps) => {
     encode: Schema.encodeEffect(codec),
     decode: Schema.decodeUnknownEffect(codec),
   };
+});
+
+const encodeRun = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson(Schemas.Run)));
+
+/** Keeps the latest run available to retries even after its records are removed. */
+export const updateRun = Effect.fnUntraced(function* (key: string, run: typeof Schemas.Run.Type) {
+  const sql = yield* SqlClient.SqlClient;
+  const reply = yield* Effect.orDie(encodeRun(run));
+  // A key may already belong to a new request after the retry window.
+  yield* sql`
+    UPDATE host_receipts
+    SET reply = ${reply}
+    WHERE key = ${key}
+      AND json_extract(reply, '$.id') = ${run.id}
+      AND json_extract(reply, '$.runtime_id') = ${run.runtime_id}
+  `;
 });
 
 /**
@@ -63,7 +81,8 @@ export const make = (writeLock: Semaphore.Semaphore) =>
         reply TEXT NOT NULL,
         created INTEGER NOT NULL,
         expires INTEGER NOT NULL
-      )`);
+      )
+    `);
 
     return Once.of(
       Effect.fnUntraced(function* (handleRequest, options) {
@@ -91,8 +110,11 @@ export const make = (writeLock: Semaphore.Semaphore) =>
             Effect.gen(function* () {
               const now = yield* Clock.currentTimeMillis;
               const rows = yield* sql<{ request: string; reply: string }>`
-                SELECT request, reply FROM host_receipts
-                WHERE key = ${key} AND expires > ${now}`;
+                SELECT request, reply
+                FROM host_receipts
+                WHERE key = ${key}
+                  AND expires > ${now}
+              `;
               const receipt = rows[0];
               if (receipt !== undefined) {
                 if (receipt.request !== requestHash) {
@@ -108,7 +130,10 @@ export const make = (writeLock: Semaphore.Semaphore) =>
               yield* sql`DELETE FROM host_receipts WHERE expires <= ${created}`;
               yield* sql`
                 INSERT INTO host_receipts (key, request, reply, created, expires)
-                VALUES (${key}, ${requestHash}, ${encodedReply}, ${created}, ${created + retryWindowMs})`;
+                VALUES (
+                  ${key}, ${requestHash}, ${encodedReply}, ${created}, ${created + retryWindowMs}
+                )
+              `;
               return reply;
             }),
           )

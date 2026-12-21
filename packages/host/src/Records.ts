@@ -29,7 +29,11 @@ export interface Kind<A> {
    * A record cannot change owners.
    */
   readonly owner?: (record: A) => Owner;
-  /** Identifies the run of a root record. Descendants inherit it and cannot change it. */
+  /**
+   * Identifies the run of a root record. Descendants inherit the run ID.
+   * Writes to descendants and removals inherit the request ID for that run
+   * unless the caller supplies one.
+   */
   readonly run?: (record: A) => string | undefined;
 }
 
@@ -103,7 +107,8 @@ export interface Opened<E> {
    * The initial events end with `ready`, whose ID is the cursor for this read.
    *
    * A snapshot lists owners before descendants and preserves write order
-   * at each depth. Snapshot records omit event IDs, timestamps and request IDs.
+   * at each depth. Snapshot records omit event IDs and timestamps. A run
+   * and its results carry the request ID while the run is in progress.
    *
    * A replay includes the latest version of each changed record, removals
    * and custom events in write order. If the host cannot resume, the first
@@ -236,47 +241,59 @@ export const setup = Effect.gen(function* () {
   const sql = (yield* SqlClient.SqlClient).withoutTransforms();
   yield* Effect.all(
     [
-      sql`CREATE TABLE IF NOT EXISTS host_streams (
-        stream TEXT PRIMARY KEY,
-        epoch TEXT NOT NULL,
-        last INTEGER NOT NULL,
-        floor INTEGER NOT NULL
-      )`,
-      sql`CREATE TABLE IF NOT EXISTS host_records (
-        stream TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        id TEXT NOT NULL,
-        sequence INTEGER NOT NULL,
-        time TEXT NOT NULL,
-        request_id TEXT,
-        run_id TEXT,
-        owner_kind TEXT,
-        owner_id TEXT,
-        body TEXT NOT NULL,
-        PRIMARY KEY (stream, kind, id)
-      )`,
-      sql`CREATE INDEX IF NOT EXISTS host_records_by_sequence
-        ON host_records (stream, sequence)`,
-      sql`CREATE INDEX IF NOT EXISTS host_records_by_owner
-        ON host_records (stream, owner_kind, owner_id)`,
-      sql`CREATE TABLE IF NOT EXISTS host_tombstones (
-        stream TEXT NOT NULL,
-        sequence INTEGER NOT NULL,
-        kind TEXT NOT NULL,
-        id TEXT NOT NULL,
-        time TEXT NOT NULL,
-        request_id TEXT,
-        run_id TEXT,
-        PRIMARY KEY (stream, sequence)
-      )`,
-      sql`CREATE TABLE IF NOT EXISTS host_custom_events (
-        stream TEXT NOT NULL,
-        sequence INTEGER NOT NULL,
-        time TEXT NOT NULL,
-        request_id TEXT,
-        body TEXT NOT NULL,
-        PRIMARY KEY (stream, sequence)
-      )`,
+      sql`
+        CREATE TABLE IF NOT EXISTS host_streams (
+          stream TEXT PRIMARY KEY,
+          epoch TEXT NOT NULL,
+          last INTEGER NOT NULL,
+          floor INTEGER NOT NULL
+        )
+      `,
+      sql`
+        CREATE TABLE IF NOT EXISTS host_records (
+          stream TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          id TEXT NOT NULL,
+          sequence INTEGER NOT NULL,
+          time TEXT NOT NULL,
+          request_id TEXT,
+          run_id TEXT,
+          owner_kind TEXT,
+          owner_id TEXT,
+          body TEXT NOT NULL,
+          PRIMARY KEY (stream, kind, id)
+        )
+      `,
+      sql`
+        CREATE INDEX IF NOT EXISTS host_records_by_sequence
+        ON host_records (stream, sequence)
+      `,
+      sql`
+        CREATE INDEX IF NOT EXISTS host_records_by_owner
+        ON host_records (stream, owner_kind, owner_id)
+      `,
+      sql`
+        CREATE TABLE IF NOT EXISTS host_tombstones (
+          stream TEXT NOT NULL,
+          sequence INTEGER NOT NULL,
+          kind TEXT NOT NULL,
+          id TEXT NOT NULL,
+          time TEXT NOT NULL,
+          request_id TEXT,
+          run_id TEXT,
+          PRIMARY KEY (stream, sequence)
+        )
+      `,
+      sql`
+        CREATE TABLE IF NOT EXISTS host_custom_events (
+          stream TEXT NOT NULL,
+          sequence INTEGER NOT NULL,
+          time TEXT NOT NULL,
+          request_id TEXT,
+          body TEXT NOT NULL,
+          PRIMARY KEY (stream, sequence)
+        )
+      `,
     ],
     { discard: true },
   );
@@ -287,9 +304,15 @@ export const allInStreams = Effect.fnUntraced(function* <A>(kind: Kind<A>, prefi
   const client = yield* SqlClient.SqlClient;
   const sql = client.withoutTransforms();
   const rows = yield* sql<{ readonly body: string }>`
-    SELECT body FROM host_records
-    WHERE stream IN (SELECT stream FROM host_streams WHERE instr(stream, ${prefix}) = 1)
-      AND kind = ${kind.name}`;
+    SELECT body
+    FROM host_records
+    WHERE stream IN (
+      SELECT stream
+      FROM host_streams
+      WHERE instr(stream, ${prefix}) = 1
+    )
+      AND kind = ${kind.name}
+  `;
 
   return yield* Effect.forEach(rows, (row) => kind.decode(row.body));
 }, Effect.orDie);
@@ -349,14 +372,18 @@ export const make = Effect.fnUntraced(function* <
       INSERT INTO host_streams (stream, epoch, last, floor)
       VALUES (${stream}, ${yield* newEpoch}, ${increment}, 0)
       ON CONFLICT (stream) DO UPDATE SET last = last + excluded.last
-      RETURNING epoch, last, floor`;
+      RETURNING epoch, last, floor
+    `;
     return initial;
   });
 
   const nextPosition = Effect.gen(function* () {
     const [current] = yield* sql<Pick<StreamPosition, "epoch" | "last">>`
-      UPDATE host_streams SET last = last + 1
-      WHERE stream = ${stream} RETURNING epoch, last`;
+      UPDATE host_streams
+      SET last = last + 1
+      WHERE stream = ${stream}
+      RETURNING epoch, last
+    `;
     const row = current ?? (yield* startStream(1));
     return { epoch: row.epoch, sequence: row.last };
   });
@@ -366,28 +393,39 @@ export const make = Effect.fnUntraced(function* <
   const prune = Effect.fnUntraced(function* (table: "host_tombstones" | "host_custom_events") {
     const dropped = yield* sql<Pick<EventRow, "sequence">>`
       DELETE FROM ${sql(table)}
-      WHERE stream = ${stream} AND sequence <= (
-        SELECT sequence FROM ${sql(table)} WHERE stream = ${stream}
-        ORDER BY sequence DESC LIMIT 1 OFFSET ${historyLimit}
-      )
-      RETURNING sequence`;
+      WHERE stream = ${stream}
+        AND sequence <= (
+          SELECT sequence
+          FROM ${sql(table)}
+          WHERE stream = ${stream}
+          ORDER BY sequence DESC
+          LIMIT 1 OFFSET ${historyLimit}
+        )
+      RETURNING sequence
+    `;
     if (dropped.length === 0) return;
     const floor = Math.max(...dropped.map((row) => row.sequence));
     yield* sql`
-      UPDATE host_streams SET floor = MAX(floor, ${floor})
-      WHERE stream = ${stream}`;
+      UPDATE host_streams
+      SET floor = MAX(floor, ${floor})
+      WHERE stream = ${stream}
+    `;
   });
 
   const getOwnerRun = Effect.fnUntraced(function* (owner: Owner) {
-    const [row] = yield* sql<Pick<Ownership, "run_id">>`
-      SELECT run_id FROM host_records
-      WHERE stream = ${stream} AND kind = ${owner.kind} AND id = ${owner.id}`;
+    const [row] = yield* sql<Pick<EventRow, "run_id" | "request_id">>`
+      SELECT run_id, request_id
+      FROM host_records
+      WHERE stream = ${stream}
+        AND kind = ${owner.kind}
+        AND id = ${owner.id}
+    `;
     if (row === undefined) {
       return yield* Effect.die(
         new Error(`The ${owner.kind} ${owner.id} is not stored, so it owns nothing`),
       );
     }
-    return row.run_id;
+    return row;
   });
 
   const removeDescendants: (owner: Owner) => Effect.Effect<void, SqlError.SqlError> =
@@ -395,26 +433,39 @@ export const make = Effect.fnUntraced(function* <
       const owned = yield* sql<Owner>`
         DELETE FROM host_records
         WHERE stream = ${stream}
-          AND owner_kind = ${owner.kind} AND owner_id = ${owner.id}
-        RETURNING kind, id`;
+          AND owner_kind = ${owner.kind}
+          AND owner_id = ${owner.id}
+        RETURNING kind, id
+      `;
       yield* Effect.forEach(owned, removeDescendants, { discard: true });
     });
 
   const snapshot = Effect.fnUntraced(function* (filters: Filters | undefined) {
-    const rows = yield* sql<Ownership & Pick<EventRow, "kind" | "id"> & { readonly body: string }>`
-      SELECT kind, id, owner_kind, owner_id, run_id, body FROM host_records
-      WHERE stream = ${stream}
-      ORDER BY sequence`;
+    const rows = yield* sql<
+      Ownership & Pick<EventRow, "kind" | "id" | "request_id"> & { readonly body: string }
+    >`
+      SELECT r.kind, r.id, r.owner_kind, r.owner_id, r.run_id, r.body, run.request_id
+      FROM host_records AS r
+      LEFT JOIN host_records AS run
+        ON run.stream = r.stream
+        AND run.kind = 'run'
+        AND run.id = r.run_id
+        AND json_extract(run.body, '$.state.status') != 'completed'
+      WHERE r.stream = ${stream}
+      ORDER BY r.sequence
+    `;
     // The sort is stable, so records at one depth stay in the order they
     // were last written.
     const depth = makeDepthLookup(rows);
     return yield* Effect.forEach(
       rows.filter(matchesRow(filters)).toSorted((a, b) => depth(a) - depth(b)),
-      (row) =>
-        decodeEvent({
-          event: row.kind,
-          data: { [row.kind]: JSON.parse(row.body) },
-        }),
+      (row) => {
+        const data = { [row.kind]: JSON.parse(row.body) };
+        if (row.request_id !== null) {
+          data.request_id = row.request_id;
+        }
+        return decodeEvent({ event: row.kind, data });
+      },
     );
   });
 
@@ -429,21 +480,29 @@ export const make = Effect.fnUntraced(function* <
     const after = Number(match[2]);
     if (after < position.floor || after > position.last) return Option.none();
     const rows = yield* sql<EventRow>`
-      SELECT sequence, 'record' AS what, kind, id, time, request_id,
-        run_id, body
+      SELECT sequence, 'record' AS what, kind, id,
+        time, request_id, run_id, body
       FROM host_records
-      WHERE stream = ${stream} AND sequence > ${after}
+      WHERE stream = ${stream}
+        AND sequence > ${after}
+
       UNION ALL
-      SELECT sequence, 'tombstone' AS what, kind, id, time, request_id,
-        run_id, NULL AS body
+
+      SELECT sequence, 'tombstone' AS what, kind, id,
+        time, request_id, run_id, NULL AS body
       FROM host_tombstones
-      WHERE stream = ${stream} AND sequence > ${after}
+      WHERE stream = ${stream}
+        AND sequence > ${after}
+
       UNION ALL
+
       SELECT sequence, 'custom' AS what, 'custom' AS kind, '' AS id,
         time, request_id, NULL AS run_id, body
       FROM host_custom_events
-      WHERE stream = ${stream} AND sequence > ${after}
-      ORDER BY sequence`;
+      WHERE stream = ${stream}
+        AND sequence > ${after}
+      ORDER BY sequence
+    `;
     return Option.some(
       yield* Effect.forEach(rows.filter(matchesRow(filters)), (row) =>
         decodeEvent(encodeEvent(position.epoch, row)),
@@ -457,16 +516,23 @@ export const make = Effect.fnUntraced(function* <
       const body = yield* kind.encode(record);
       const id = kind.id(record);
       const owner = kind.owner?.(record);
-      const run = owner === undefined ? (kind.run?.(record) ?? null) : yield* getOwnerRun(owner);
-      const request = requestId ?? null;
+      let run = kind.run?.(record) ?? null;
+      let request = requestId ?? null;
+      if (owner) {
+        const parent = yield* getOwnerRun(owner);
+        run = parent.run_id;
+        if (run !== null) {
+          request ??= parent.request_id;
+        }
+      }
       const position = yield* nextPosition;
       const time = yield* now;
       // Readers rely on stable ownership and run membership. SQLite's IS
       // treats two NULL values as equal when comparing unowned records.
       const [stored] = yield* sql<{ id: string }>`
         INSERT INTO host_records (
-          stream, kind, id, sequence, time, request_id, run_id,
-          owner_kind, owner_id, body
+          stream, kind, id, sequence, time, request_id,
+          run_id, owner_kind, owner_id, body
         ) VALUES (
           ${stream}, ${kind.name}, ${id}, ${position.sequence}, ${time}, ${request},
           ${run}, ${owner?.kind ?? null}, ${owner?.id ?? null}, ${body}
@@ -479,7 +545,8 @@ export const make = Effect.fnUntraced(function* <
         WHERE owner_kind IS excluded.owner_kind
           AND owner_id IS excluded.owner_id
           AND run_id IS excluded.run_id
-        RETURNING id`;
+        RETURNING id
+      `;
       if (stored === undefined) {
         return yield* Effect.die(
           new Error(`The ${kind.name} ${id} cannot change its owner or its run`),
@@ -498,22 +565,30 @@ export const make = Effect.fnUntraced(function* <
     }, atomic),
 
     remove: Effect.fn("Records.remove")(function* (kind, id, requestId) {
-      const [row] = yield* sql<Pick<EventRow, "run_id">>`
+      const [row] = yield* sql<Pick<EventRow, "run_id" | "request_id">>`
         DELETE FROM host_records
-        WHERE stream = ${stream} AND kind = ${kind.name} AND id = ${id}
-        RETURNING run_id`;
+        WHERE stream = ${stream}
+          AND kind = ${kind.name}
+          AND id = ${id}
+        RETURNING run_id, request_id
+      `;
       if (row === undefined) return false;
       yield* removeDescendants({ kind: kind.name, id });
-      const request = requestId ?? null;
+      let request = requestId ?? null;
+      if (row.run_id !== null) {
+        request ??= row.request_id;
+      }
       const position = yield* nextPosition;
       const time = yield* now;
       yield* sql`
         INSERT INTO host_tombstones (
-          stream, sequence, kind, id, time, request_id, run_id
+          stream, sequence, kind, id,
+          time, request_id, run_id
         ) VALUES (
-          ${stream}, ${position.sequence}, ${kind.name}, ${id}, ${time}, ${request},
-          ${row.run_id}
-        )`;
+          ${stream}, ${position.sequence}, ${kind.name}, ${id},
+          ${time}, ${request}, ${row.run_id}
+        )
+      `;
       yield* prune("host_tombstones");
       yield* publish(position.epoch, {
         sequence: position.sequence,
@@ -536,7 +611,8 @@ export const make = Effect.fnUntraced(function* <
       yield* sql`
         INSERT INTO host_custom_events (
           stream, sequence, time, request_id, body
-        ) VALUES (${stream}, ${position.sequence}, ${time}, ${request}, ${body})`;
+        ) VALUES (${stream}, ${position.sequence}, ${time}, ${request}, ${body})
+      `;
       yield* prune("host_custom_events");
       yield* publish(position.epoch, {
         sequence: position.sequence,
@@ -552,8 +628,12 @@ export const make = Effect.fnUntraced(function* <
 
     get: Effect.fn("Records.get")(function* (kind, id) {
       const [row] = yield* sql<{ readonly body: string }>`
-        SELECT body FROM host_records
-        WHERE stream = ${stream} AND kind = ${kind.name} AND id = ${id}`;
+        SELECT body
+        FROM host_records
+        WHERE stream = ${stream}
+          AND kind = ${kind.name}
+          AND id = ${id}
+      `;
       if (row === undefined) return Option.none();
       return Option.some(yield* kind.decode(row.body));
     }, Effect.orDie),
@@ -563,15 +643,22 @@ export const make = Effect.fnUntraced(function* <
         ? sql`AND owner_kind = ${owner.kind} AND owner_id = ${owner.id}`
         : sql``;
       const rows = yield* sql<{ readonly body: string }>`
-        SELECT body FROM host_records
-        WHERE stream = ${stream} AND kind = ${kind.name} ${ownerFilter}`;
+        SELECT body
+        FROM host_records
+        WHERE stream = ${stream}
+          AND kind = ${kind.name}
+          ${ownerFilter}
+      `;
       return yield* Effect.forEach(rows, (row) => kind.decode(row.body));
     }, Effect.orDie),
 
     // One transaction, so that the events and the position agree.
     open: Effect.fn("Records.open")(function* (cursor, filters) {
       const [current] = yield* sql<StreamPosition>`
-        SELECT epoch, last, floor FROM host_streams WHERE stream = ${stream}`;
+        SELECT epoch, last, floor
+        FROM host_streams
+        WHERE stream = ${stream}
+      `;
       const position = current ?? (yield* startStream(0));
       const ready = yield* decodeEvent({
         event: "ready",

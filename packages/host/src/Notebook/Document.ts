@@ -120,6 +120,26 @@ export const fromRecords = (record: DocumentRecord, cells: Iterable<Cell>): Docu
   cells: HashMap.fromIterable(Array.from(cells, (cell) => [cell.id, cell])),
 });
 
+/** Checks the requested cells and returns the entire document in display order. */
+export const cellsForRun = Effect.fn("Document.cellsForRun")(function* (
+  document: Document,
+  requested: (typeof Schemas.RunRequest.Type)["cells"],
+) {
+  for (const [index, target] of requested.entries()) {
+    const cell = Option.getOrNull(HashMap.get(document.cells, target.id));
+    if (cell === null || (target.etag !== undefined && cell.etag !== target.etag)) {
+      return yield* new Problems.PreconditionFailedProblem({
+        detail: `Cell ${target.id} is missing or has changed since it was read.`,
+        index,
+        cell,
+        document: document.record,
+      });
+    }
+  }
+
+  return document.record.order.map((id) => HashMap.getUnsafe(document.cells, id));
+});
+
 /**
  * Creates an unsaved document at version 1, using the input order as its display order.
  *
