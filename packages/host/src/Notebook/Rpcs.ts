@@ -214,6 +214,19 @@ export const Rpcs = RpcGroup.make(
       Problems.ConflictProblem,
     ]),
   }),
+
+  /** Answers a pending input and returns its updated record without the submitted text. */
+  Rpc.make("Reply", {
+    payload: {
+      id: Schemas.NotebookId,
+      key: Schema.String,
+      input: Schemas.ItemId,
+      value: Schemas.InputReplyRequest.fields.value,
+    },
+    primaryKey: (payload) => payload.key,
+    success: Schemas.Input,
+    error: Schema.Union([...Problems.Common.members, Problems.ConflictProblem]),
+  }),
 )
   // Only writes have a request key. Events can resume from a cursor.
   .middleware(Once)

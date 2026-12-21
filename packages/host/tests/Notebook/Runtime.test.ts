@@ -868,6 +868,88 @@ it.effect("interrupt reaches work without a run record only on a ready runtime",
   }),
 );
 
+it.effect("reply delivers the text once and replays the answer after execution removal", () =>
+  Effect.gen(function* () {
+    const ctx = yield* makeContext();
+    const work = yield* ctx.startWithPrompt;
+    const request = {
+      id: ctx.notebook.id,
+      key: "reply",
+      input: work.input.id,
+      value: "  a line of text\t",
+    };
+    const denied = yield* Effect.flip(ctx.client.Reply(request));
+    assert.strictEqual(denied._tag, "ForbiddenProblem");
+    yield* ctx.host.registerNotebook({
+      ...ctx.notebook,
+      operations: ["input.reply"],
+    });
+
+    const answered = { ...work.input, status: "answered" };
+    assert.deepStrictEqual(yield* ctx.client.Reply(request), answered);
+    const event = yield* Queue.take(ctx.events);
+    assert(event.event === "input");
+    assert.deepStrictEqual(event.data.input, answered);
+    assert.strictEqual(event.data.request_id, request.key);
+    const again = { ...request, key: "again" };
+    const conflict = yield* Effect.flip(ctx.client.Reply(again));
+    assert.strictEqual(conflict._tag, "ConflictProblem");
+
+    yield* Queue.offerAll(work.start.reports, [
+      ...work.completion,
+      record({ event: "execution.removed", data: { id: work.execution.id } }),
+    ]);
+    yield* Queue.takeN(ctx.events, 3);
+    assert.deepStrictEqual(yield* ctx.client.Reply(request), answered);
+    const missing = yield* Effect.flip(ctx.client.Reply(again));
+    assert.strictEqual(missing._tag, "NotFoundProblem");
+    assert.deepStrictEqual(yield* Queue.clear(ctx.runtimes.commands), [
+      { _tag: "Reply", runtime: work.start.runtime, input: work.input.id, value: request.value },
+    ]);
+  }),
+);
+
+it.effect("an empty answer stays answered when the runtime exits at the next prompt", () =>
+  Effect.gen(function* () {
+    const ctx = yield* makeContext();
+    const work = yield* ctx.startWithPrompt;
+    yield* ctx.host.registerNotebook({
+      ...ctx.notebook,
+      operations: ["input.reply"],
+    });
+    const request = {
+      id: ctx.notebook.id,
+      key: "empty",
+      input: work.input.id,
+      value: "",
+    };
+    const answered = yield* ctx.client.Reply(request);
+    const next = { ...work.input, id: Schemas.ItemId.make("next"), seq: 1 };
+    yield* Queue.offerAll(work.start.reports, [
+      record({ event: "input", data: { input: work.input } }),
+      record({ event: "input", data: { input: next } }),
+      Runtimes.Report.cases.Exited.make({ message: "Lost the kernel" }),
+    ]);
+    assertEvents(yield* Queue.takeN(ctx.events, 3), [
+      { event: "input", data: { input: answered } },
+      { event: "input", data: { input: next } },
+      { event: "input", data: { input: { id: next.id, status: "cancelled" } } },
+    ]);
+    const late = yield* Effect.flip(
+      ctx.client.Reply({
+        ...request,
+        key: "late",
+        input: next.id,
+      }),
+    );
+    assert.strictEqual(late._tag, "ConflictProblem");
+    assert.containsSubset(yield* ctx.readRun(work.run.id), [{ data: { input: answered } }]);
+    assert.deepStrictEqual(yield* Queue.clear(ctx.runtimes.commands), [
+      { _tag: "Reply", runtime: work.start.runtime, input: work.input.id, value: "" },
+    ]);
+  }),
+);
+
 it.effect("stop cancels queued work even if the runtime rejects a run during shutdown", () =>
   Effect.gen(function* () {
     const ctx = yield* makeContext();
