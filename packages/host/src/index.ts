@@ -59,6 +59,7 @@ import * as Catalog from "./Catalog.ts";
 import * as Notebook from "./Notebook.ts";
 
 export { type Interface, Service } from "./Host.ts";
+export * as Runtimes from "./Runtimes.ts";
 export { type Contents, Storage } from "./Storage.ts";
 
 /**
