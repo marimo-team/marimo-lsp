@@ -1,10 +1,12 @@
 /**
- * Supplies the runtime backend required by `Host.layer`.
+ * Provides the runtime layers an application can supply to `Host.layer`.
  * @module
  */
 import { Effect, Layer, Stream } from "effect";
 
 import * as Runtimes from "./Runtimes/Protocol.ts";
+
+export { fromMarimoServer, Unavailable } from "./Runtimes/MarimoServer/index.ts";
 
 /**
  * Lets an application serve notebooks without a kernel.

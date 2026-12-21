@@ -10,8 +10,9 @@
  */
 import { Problems, Schemas } from "@marimo-team/host-protocol";
 import { Data, Effect, HashMap, Option } from "effect";
-import { Digest } from "effect/crypto";
+import type { Digest } from "effect/crypto";
 
+import * as Code from "../Code.ts";
 import * as Json from "./Json.ts";
 
 type Cell = typeof Schemas.Cell.Type;
@@ -60,15 +61,8 @@ export interface Applied {
   readonly cells: typeof Schemas.EditResponse.Type.cells;
 }
 
-const encoder = new TextEncoder();
-
-const sha256 = Effect.fnUntraced(function* (text: string) {
-  const digest = yield* Digest.Digest;
-  return yield* digest.digestHex(Digest.sha256, encoder.encode(text));
-});
-
 const etag = (text: string) =>
-  Effect.map(sha256(text), (hex) => Schemas.Etag.make(hex.slice(0, 16)));
+  Effect.map(Code.sha256(text), (hex) => Schemas.Etag.make(hex.slice(0, 16)));
 
 const computeOrderEtag = (order: ReadonlyArray<CellId>) => etag(JSON.stringify(order));
 
@@ -82,7 +76,7 @@ const makeCell = Effect.fnUntraced(function* (
   input: CellInput,
   version: number,
 ) {
-  const code = input.code.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+  const source = yield* Code.identify(input.code);
   const name = input.name ?? "_";
   const config = {
     column: input.config?.column ?? null,
@@ -90,20 +84,19 @@ const makeCell = Effect.fnUntraced(function* (
     hide_code: input.config?.hide_code ?? false,
     expand_output: input.config?.expand_output ?? false,
   };
-  const sourceHash = yield* sha256(code);
   const parts = [
-    sourceHash.slice(0, 16),
+    source.hash.slice(0, 16),
     name,
     ...Object.values(config).map((value) => JSON.stringify(value)),
   ];
   const cell: Cell = {
     id: input.id,
     notebook_id: notebookId,
-    code,
+    code: source.code,
     name,
     config,
     etag: yield* etag(parts.join("\n")),
-    code_fingerprint: Schemas.CodeFingerprint.make(`source-sha256:${sourceHash}`),
+    code_fingerprint: source.fingerprint,
     version,
   };
   return cell;

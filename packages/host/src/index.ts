@@ -69,11 +69,13 @@ export { type Contents, Storage } from "./Storage.ts";
  *
  * Share this layer between registration and HTTP requests. Supply a SQLite
  * client, `Digest`, `SecureRandom` and a runtime backend from `Host.Runtimes`.
- * Use `Host.Runtimes.layerUnavailable` to serve notebooks without compute.
+ * Choose `Host.Runtimes.fromMarimoServer` to run notebooks on private marimo
+ * servers or `Host.Runtimes.layerUnavailable` to serve them without compute.
  *
  * A database without projects starts with a project named `Notebooks`.
  * A file-backed database preserves edits and runtime IDs across host restarts.
- * The host reconnects to active runtimes by ID. The backend owns kernel memory.
+ * The host looks up active runtimes by ID when it reopens the database.
+ * With `fromMarimoServer`, kernels live only as long as the runtime layer.
  *
  * Without `Host.Storage`, newly registered notebooks start empty and a save
  * marks the current revision as saved in SQLite.
